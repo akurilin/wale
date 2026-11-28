@@ -16,6 +16,8 @@ databases:
   - name: wale-db
     databaseName: wale
     user: wale
+    # US East. Cannot be changed after creation; must match the web service.
+    region: virginia
     # Smallest paid plan. `free` databases are deleted 30 days after creation.
     plan: 0.1c-256mb
     # Storage is billed per GB ($0.30/GB/month). It can grow later but never shrink.
@@ -31,6 +33,8 @@ services:
     name: wale
     runtime: node
     rootDir: web
+    # Same region as wale-db so they talk over Render's private network.
+    region: virginia
     # Smallest paid plan. Paid is required for preDeployCommand; on `free`,
     # move the migration into startCommand (`npm run db:migrate && npm run start`).
     plan: 0.5c-512mb

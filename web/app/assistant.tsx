@@ -6,52 +6,43 @@ import {
   AssistantChatTransport,
   useChatRuntime,
 } from "@assistant-ui/react-ai-sdk";
-import type { Editor } from "@tiptap/core";
+import type { PlateEditor } from "platejs/react";
 import { Thread } from "@/components/assistant-ui/thread";
-import { saveDocumentToApi } from "@/lib/document/api";
-import type { DocumentMeta } from "@/lib/document/envelope";
 import { DEFAULT_MODEL_ID } from "@/lib/assistant/model-ids";
 import { useChatPersistence } from "@/lib/assistant/use-chat-persistence";
+import type { DocumentMeta } from "@/lib/document/envelope";
 
-/**
- * Extracts the currently selected plain text from the editor for prompt
- * context. Empty selections intentionally collapse to `undefined` so the
- * assistant payload only includes focused context when it is actually useful.
- */
-function getSelectionText(editor: Editor | null): string | undefined {
-  if (!editor) {
+function getSelectionText(editor: PlateEditor): string | undefined {
+  if (!editor.selection || editor.api.isCollapsed()) {
     return undefined;
   }
 
-  const { from, to, empty } = editor.state.selection;
-  if (empty) {
-    return undefined;
-  }
-
-  const text = editor.state.doc.textBetween(from, to, "\n\n").trim();
+  const text = editor.api.string(editor.selection).trim();
   return text.length > 0 ? text : undefined;
 }
 
 /**
  * Hosts the assistant-ui runtime for the current editor session.
- * Before sending a message it flushes the latest editor content to storage so
- * server-side assistant tools always operate on the canonical document state.
+ * Flushes the latest Plate content to Postgres before sending so server-side
+ * assistant tools always operate on the canonical document state.
  */
 export const Assistant = ({
   editor,
-  filename,
+  docId,
   useTempStorage,
+  selectionText,
+  onFlushDocument,
 }: {
-  editor: Editor | null;
-  filename: string;
+  editor: PlateEditor;
+  docId: string;
   useTempStorage: boolean;
+  selectionText?: string;
+  onFlushDocument: () => Promise<void>;
 }) => {
-  const [selectionText, setSelectionText] = useState<string | undefined>();
   const [modelId, setModelId] = useState(DEFAULT_MODEL_ID);
 
-  // Load persisted model selection from document metadata on mount
   useEffect(() => {
-    const params = new URLSearchParams({ file: filename });
+    const params = new URLSearchParams({ id: docId });
     if (useTempStorage) params.set("tmp", "true");
 
     fetch(`/api/document/usage?${params.toString()}`)
@@ -60,13 +51,13 @@ export const Assistant = ({
         if (meta?.selectedModel) setModelId(meta.selectedModel);
       })
       .catch(() => {});
-  }, [filename, useTempStorage]);
+  }, [docId, useTempStorage]);
 
   const handleModelChange = useCallback(
     (id: string) => {
       setModelId(id);
 
-      const params = new URLSearchParams({ file: filename });
+      const params = new URLSearchParams({ id: docId });
       if (useTempStorage) params.set("tmp", "true");
 
       fetch(`/api/document/usage?${params.toString()}`, {
@@ -75,30 +66,14 @@ export const Assistant = ({
         body: JSON.stringify({ selectedModel: id }),
       }).catch(() => {});
     },
-    [filename, useTempStorage],
+    [docId, useTempStorage],
   );
-
-  useEffect(() => {
-    if (!editor) return;
-
-    const handleTransaction = () => {
-      setSelectionText(getSelectionText(editor));
-    };
-
-    editor.on("transaction", handleTransaction);
-    return () => {
-      editor.off("transaction", handleTransaction);
-    };
-  }, [editor]);
 
   const runtime = useChatRuntime({
     transport: new AssistantChatTransport({
       prepareSendMessagesRequest: async ({ messages }) => {
-        const selectionText = getSelectionText(editor);
-
-        if (editor) {
-          await saveDocumentToApi(filename, useTempStorage, editor.getJSON());
-        }
+        const currentSelection = getSelectionText(editor);
+        await onFlushDocument();
 
         return {
           body: {
@@ -106,13 +81,13 @@ export const Assistant = ({
             messages,
             model: modelId,
             document: {
-              filename,
+              id: docId,
               temporary: useTempStorage,
             },
-            ...(selectionText
+            ...(currentSelection
               ? {
                   documentContext: {
-                    selectionText,
+                    selectionText: currentSelection,
                   },
                 }
               : {}),
@@ -122,17 +97,15 @@ export const Assistant = ({
     }),
   });
 
-  useChatPersistence(runtime, filename, useTempStorage);
+  useChatPersistence(runtime, docId, useTempStorage);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <div className="h-full">
-        <Thread
-          selectionText={selectionText}
-          modelId={modelId}
-          onModelChange={handleModelChange}
-        />
-      </div>
+      <Thread
+        selectionText={selectionText}
+        modelId={modelId}
+        onModelChange={handleModelChange}
+      />
     </AssistantRuntimeProvider>
   );
 };

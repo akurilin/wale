@@ -58,7 +58,7 @@ export async function runAssistant(request: AssistantRequest) {
       );
 
       updateDocumentMeta(
-        request.document.filename,
+        request.document.id,
         { temporary: request.document.temporary },
         (meta) => {
           const existing = meta.usage[modelId];

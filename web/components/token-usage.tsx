@@ -28,16 +28,16 @@ function formatTokens(n: number): string {
  * Polls the document usage API and displays a small overlay in the editor.
  */
 export function TokenUsage({
-  filename,
+  docId,
   useTempStorage,
 }: {
-  filename: string;
+  docId: string;
   useTempStorage: boolean;
 }) {
   const [usage, setUsage] = useState<DocumentMeta["usage"] | null>(null);
 
   useEffect(() => {
-    const params = new URLSearchParams({ file: filename });
+    const params = new URLSearchParams({ id: docId });
     if (useTempStorage) params.set("tmp", "true");
     const url = `/api/document/usage?${params.toString()}`;
 
@@ -61,7 +61,7 @@ export function TokenUsage({
       cancelled = true;
       clearInterval(interval);
     };
-  }, [filename, useTempStorage]);
+  }, [docId, useTempStorage]);
 
   if (!usage || Object.keys(usage).length === 0) return null;
 

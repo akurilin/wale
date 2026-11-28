@@ -1,33 +1,33 @@
 import {
-  isValidFilename,
+  isValidDocumentId,
   readDocument,
   writeDocument,
 } from "@/lib/document/storage";
+import { DocumentNotFoundError } from "@/lib/document/errors";
 import { type NextRequest, NextResponse } from "next/server";
 
-const INVALID_FILE = NextResponse.json(
-  { error: "Invalid filename." },
+const INVALID_ID = NextResponse.json(
+  { error: "Invalid document id." },
   { status: 400 },
 );
 
-/**
- * Returns the raw TipTap JSON document for the requested file handle.
- * The editor reads this directly so the response intentionally stays close to
- * the on-disk representation instead of wrapping it in extra API metadata.
- */
+/** Returns the raw Plate JSON document for the requested document ID. */
 export async function GET(req: NextRequest) {
-  const file = req.nextUrl.searchParams.get("file");
+  const id = req.nextUrl.searchParams.get("id");
   const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
-  if (!file || !isValidFilename(file)) {
-    return INVALID_FILE;
+  if (!id || !isValidDocumentId(id)) {
+    return INVALID_ID;
   }
 
   try {
-    const raw = await readDocument(file, { temporary: useTempStorage });
+    const raw = await readDocument(id, { temporary: useTempStorage });
     return new NextResponse(raw, {
       headers: { "Content-Type": "application/json" },
     });
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof DocumentNotFoundError) {
+      return NextResponse.json({ error: "Document not found." }, { status: 404 });
+    }
     return NextResponse.json(
       { error: "Failed to read document." },
       { status: 500 },
@@ -35,16 +35,12 @@ export async function GET(req: NextRequest) {
   }
 }
 
-/**
- * Persists a full document snapshot from the client.
- * The write path is intentionally simple today: the caller sends the whole
- * TipTap JSON tree and storage replaces the previous file contents.
- */
+/** Persists a full Plate document snapshot from the client. */
 export async function PUT(req: NextRequest) {
-  const file = req.nextUrl.searchParams.get("file");
+  const id = req.nextUrl.searchParams.get("id");
   const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
-  if (!file || !isValidFilename(file)) {
-    return INVALID_FILE;
+  if (!id || !isValidDocumentId(id)) {
+    return INVALID_ID;
   }
 
   let body: { content?: unknown };
@@ -62,9 +58,12 @@ export async function PUT(req: NextRequest) {
   }
 
   try {
-    await writeDocument(file, body.content, { temporary: useTempStorage });
+    await writeDocument(id, body.content, { temporary: useTempStorage });
     return NextResponse.json({ ok: true });
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof DocumentNotFoundError) {
+      return NextResponse.json({ error: "Document not found." }, { status: 404 });
+    }
     return NextResponse.json(
       { error: "Failed to write document." },
       { status: 500 },

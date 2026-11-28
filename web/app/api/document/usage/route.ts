@@ -1,27 +1,31 @@
 import {
-  isValidFilename,
+  isValidDocumentId,
   readDocumentMeta,
   updateDocumentMeta,
 } from "@/lib/document/storage";
+import { DocumentNotFoundError } from "@/lib/document/errors";
 import { type NextRequest, NextResponse } from "next/server";
 
-const INVALID_FILE = NextResponse.json(
-  { error: "Invalid filename." },
+const INVALID_ID = NextResponse.json(
+  { error: "Invalid document id." },
   { status: 400 },
 );
 
 /** Returns the metadata envelope for a document, primarily token usage. */
 export async function GET(req: NextRequest) {
-  const file = req.nextUrl.searchParams.get("file");
+  const id = req.nextUrl.searchParams.get("id");
   const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
-  if (!file || !isValidFilename(file)) {
-    return INVALID_FILE;
+  if (!id || !isValidDocumentId(id)) {
+    return INVALID_ID;
   }
 
   try {
-    const meta = await readDocumentMeta(file, { temporary: useTempStorage });
+    const meta = await readDocumentMeta(id, { temporary: useTempStorage });
     return NextResponse.json(meta);
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof DocumentNotFoundError) {
+      return NextResponse.json({ error: "Document not found." }, { status: 404 });
+    }
     return NextResponse.json(
       { error: "Failed to read document metadata." },
       { status: 500 },
@@ -31,10 +35,10 @@ export async function GET(req: NextRequest) {
 
 /** Updates metadata fields on a document envelope. */
 export async function PUT(req: NextRequest) {
-  const file = req.nextUrl.searchParams.get("file");
+  const id = req.nextUrl.searchParams.get("id");
   const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
-  if (!file || !isValidFilename(file)) {
-    return INVALID_FILE;
+  if (!id || !isValidDocumentId(id)) {
+    return INVALID_ID;
   }
 
   let body: { selectedModel?: string };
@@ -45,13 +49,16 @@ export async function PUT(req: NextRequest) {
   }
 
   try {
-    await updateDocumentMeta(file, { temporary: useTempStorage }, (meta) => {
+    await updateDocumentMeta(id, { temporary: useTempStorage }, (meta) => {
       if (body.selectedModel !== undefined) {
         meta.selectedModel = body.selectedModel || undefined;
       }
     });
     return NextResponse.json({ ok: true });
-  } catch {
+  } catch (error: unknown) {
+    if (error instanceof DocumentNotFoundError) {
+      return NextResponse.json({ error: "Document not found." }, { status: 404 });
+    }
     return NextResponse.json(
       { error: "Failed to update document metadata." },
       { status: 500 },

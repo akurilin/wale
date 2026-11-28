@@ -4,7 +4,7 @@ import { z } from "zod";
 const invalidAssistantRequestMessage = "Invalid assistant request payload.";
 
 const documentHandleSchema = z.object({
-  filename: z.string().trim().min(1),
+  id: z.string().trim().min(1),
   temporary: z.boolean().default(false),
 });
 

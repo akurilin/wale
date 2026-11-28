@@ -1,37 +1,47 @@
-import type { JSONContent } from "@tiptap/core";
+import {
+  createEmptyDocument,
+  getNodeText,
+  type PlateValue,
+} from "../../lib/document/plate-doc";
 import {
   clearTemporaryDocuments,
-  readDocument,
+  createDocument,
+  type DocumentSummary,
+  readDocumentValue,
   writeDocument,
 } from "../../lib/document/storage";
 
-/**
- * Test-side access to the scratch document namespace (`?tmp=true`).
- * Specs seed fixtures and assert on saved content through the same storage
- * layer the app uses, so they never depend on how documents are persisted.
- */
 const TEMP = { temporary: true } as const;
 
-/** Creates or overwrites a scratch document with the given TipTap tree. */
+export { createEmptyDocument, getNodeText };
+
+/** Builds a minimal one-paragraph Plate document for test seeding. */
+export function createParagraphDocument(text: string, id = "b1"): PlateValue {
+  return [{ id, type: "p", children: [{ text }] }];
+}
+
+/** Creates a scratch document with a random ID and returns `{ id, title }`. */
 export async function seedDocument(
-  filename: string,
-  doc: JSONContent,
+  doc: PlateValue = createEmptyDocument(),
+  title = "Untitled",
+): Promise<DocumentSummary> {
+  return createDocument({ title, content: doc, temporary: true });
+}
+
+/** Overwrites an existing scratch document's Plate content by ID. */
+export async function updateSeededDocument(
+  id: string,
+  doc: PlateValue,
 ): Promise<void> {
-  await writeDocument(filename, doc, TEMP);
+  await writeDocument(id, doc, TEMP);
 }
 
-/** Returns the stored TipTap tree for a scratch document. */
-export async function readStoredDocument(
-  filename: string,
-): Promise<JSONContent> {
-  return JSON.parse(await readDocument(filename, TEMP)) as JSONContent;
+/** Returns the stored Plate value for a scratch document by ID. */
+export async function readStoredDocument(id: string): Promise<PlateValue> {
+  return readDocumentValue(id, TEMP);
 }
 
-/**
- * Removes every scratch document. Playwright runs specs serially (one worker),
- * so clearing the whole namespace after each test is safe and simpler than
- * tracking each file a test created.
- */
+/** Removes every scratch document after a test finishes. */
 export async function resetTemporaryDocuments(): Promise<void> {
   await clearTemporaryDocuments();
 }

@@ -1,22 +1,14 @@
 import {
+  createDocument,
   deleteDocument,
-  isValidFilename,
+  isValidDocumentId,
   listDocuments,
   renameDocument,
-  writeDocument,
 } from "@/lib/document/storage";
-import {
-  DocumentAlreadyExistsError,
-  DocumentNotFoundError,
-} from "@/lib/document/errors";
+import { DocumentNotFoundError } from "@/lib/document/errors";
 import { NextResponse } from "next/server";
 
-const EMPTY_DOCUMENT = {
-  type: "doc" as const,
-  content: [{ type: "paragraph" as const }],
-};
-
-/** Returns all document filenames in the requested namespace. */
+/** Returns all documents (`{ id, title }`) in the requested namespace. */
 export async function GET(req: Request) {
   const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
 
@@ -25,119 +17,91 @@ export async function GET(req: Request) {
     return NextResponse.json({ files });
   } catch {
     return NextResponse.json(
-      { error: "Failed to list files." },
+      { error: "Failed to list documents." },
       { status: 500 },
     );
   }
 }
 
-/**
- * Creates a new document. Accepts an optional `name` in the JSON body;
- * without one it auto-generates "untitled-N.json".
- */
+/** Creates a new document with a random ID and optional title. */
 export async function POST(req: Request) {
   const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
 
-  let body: { name?: string } = {};
+  let body: { title?: string } = {};
   try {
     body = await req.json();
   } catch {
-    // empty body is fine — we'll auto-generate a name
+    // Empty body is fine — defaults to "Untitled"
   }
 
   try {
-    const existing = await listDocuments({ temporary: useTempStorage });
-    let filename = body.name;
-
-    if (filename && !isValidFilename(filename)) {
-      return NextResponse.json({ error: "Invalid filename." }, { status: 400 });
-    }
-
-    if (!filename) {
-      let n = 1;
-      while (existing.includes(`untitled-${n}.json`)) {
-        n++;
-      }
-      filename = `untitled-${n}.json`;
-    } else if (existing.includes(filename)) {
-      return NextResponse.json(
-        { error: "File already exists." },
-        { status: 409 },
-      );
-    }
-
-    await writeDocument(filename, EMPTY_DOCUMENT, {
+    const file = await createDocument({
+      title: body.title,
       temporary: useTempStorage,
     });
-    return NextResponse.json({ file: filename }, { status: 201 });
+    return NextResponse.json({ file }, { status: 201 });
   } catch {
     return NextResponse.json(
-      { error: "Failed to create file." },
+      { error: "Failed to create document." },
       { status: 500 },
     );
   }
 }
 
-/** Renames a document. Expects `{ oldName, newName }` in the JSON body. */
+/** Renames a document's title by ID. Expects `{ id, title }`. */
 export async function PATCH(req: Request) {
   const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
 
-  let body: { oldName?: string; newName?: string };
+  let body: { id?: string; title?: string };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  if (!body.oldName || !body.newName) {
-    return NextResponse.json(
-      { error: "Both oldName and newName are required." },
-      { status: 400 },
-    );
+  if (!body.id || !isValidDocumentId(body.id)) {
+    return NextResponse.json({ error: "Invalid document id." }, { status: 400 });
   }
 
-  if (!isValidFilename(body.oldName) || !isValidFilename(body.newName)) {
-    return NextResponse.json({ error: "Invalid filename." }, { status: 400 });
+  if (!body.title || !body.title.trim()) {
+    return NextResponse.json({ error: "Title is required." }, { status: 400 });
   }
 
   try {
-    await renameDocument(body.oldName, body.newName, {
+    const file = await renameDocument(body.id, body.title, {
       temporary: useTempStorage,
     });
-    return NextResponse.json({ ok: true });
+    return NextResponse.json({ ok: true, file });
   } catch (error: unknown) {
-    if (error instanceof DocumentAlreadyExistsError) {
-      return NextResponse.json(
-        { error: "File already exists." },
-        { status: 409 },
-      );
+    if (error instanceof DocumentNotFoundError) {
+      return NextResponse.json({ error: "Document not found." }, { status: 404 });
     }
     return NextResponse.json(
-      { error: "Failed to rename file." },
+      { error: "Failed to rename document." },
       { status: 500 },
     );
   }
 }
 
-/** Deletes a document by name. */
+/** Deletes a document by ID (`?id=...`). */
 export async function DELETE(req: Request) {
   const { searchParams } = new URL(req.url);
-  const file = searchParams.get("file");
+  const id = searchParams.get("id");
   const useTempStorage = searchParams.get("tmp") === "true";
 
-  if (!file || !isValidFilename(file)) {
-    return NextResponse.json({ error: "Invalid filename." }, { status: 400 });
+  if (!id || !isValidDocumentId(id)) {
+    return NextResponse.json({ error: "Invalid document id." }, { status: 400 });
   }
 
   try {
-    await deleteDocument(file, { temporary: useTempStorage });
+    await deleteDocument(id, { temporary: useTempStorage });
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
-      return NextResponse.json({ error: "File not found." }, { status: 404 });
+      return NextResponse.json({ error: "Document not found." }, { status: 404 });
     }
     return NextResponse.json(
-      { error: "Failed to delete file." },
+      { error: "Failed to delete document." },
       { status: 500 },
     );
   }

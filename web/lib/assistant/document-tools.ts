@@ -6,6 +6,16 @@ import {
 } from "@/lib/document/agent-document";
 import type { AssistantDocumentHandle } from "./types";
 
+const editableBlockTypeSchema = z.enum(["p", "h1", "h2", "h3", "blockquote"]);
+const inlineMarkSchema = z.enum([
+  "bold",
+  "italic",
+  "underline",
+  "strikethrough",
+  "code",
+  "highlight",
+]);
+
 const readDocumentInputSchema = z.object({});
 
 const editDocumentInputSchema = z.object({
@@ -22,25 +32,23 @@ const editDocumentInputSchema = z.object({
         z.object({
           type: z.literal("set_block_type"),
           blockId: z.string().trim().min(1),
-          blockType: z.enum(["heading", "paragraph"]),
-          level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
+          blockType: editableBlockTypeSchema,
         }),
         z.object({
           type: z.literal("apply_mark"),
           blockId: z.string().trim().min(1),
           from: z.number().int().min(0),
           to: z.number().int().min(0),
-          mark: z.enum(["bold", "italic"]),
+          mark: inlineMarkSchema,
         }),
         z.object({
           type: z.literal("insert_block"),
           index: z.number().int().min(0),
-          blockType: z.enum(["heading", "paragraph"]),
+          blockType: editableBlockTypeSchema,
           text: z.string(),
-          level: z.union([z.literal(1), z.literal(2), z.literal(3)]).optional(),
         }),
         z.object({
-          type: z.literal("wrap_in_blockquote"),
+          type: z.literal("delete_block"),
           blockId: z.string().trim().min(1),
         }),
       ]),
@@ -57,19 +65,19 @@ export function buildDocumentTools(document: AssistantDocumentHandle) {
   return {
     read_document: tool({
       description:
-        "Read the current document's top-level paragraphs, headings, and blockquotes.",
+        "Read the current document's blocks with their stable IDs, types (p, h1, h2, h3, blockquote, code_block, hr, etc.), and plain text.",
       inputSchema: readDocumentInputSchema,
       execute: async () =>
-        readDocumentForAssistant(document.filename, {
+        readDocumentForAssistant(document.id, {
           temporary: document.temporary,
         }),
     }),
     edit_document: tool({
       description:
-        "Apply semantic document operations such as text replacement, block transforms, inline marks, inserts, and blockquotes.",
+        "Apply atomic semantic document operations: replace_text, set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), insert_block, or delete_block.",
       inputSchema: editDocumentInputSchema,
       execute: async (input) =>
-        editDocument(document.filename, input, {
+        editDocument(document.id, input, {
           temporary: document.temporary,
         }),
     }),

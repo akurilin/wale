@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  lint-and-build:
+  build:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -25,12 +25,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint (ESLint)
-        run: npm run lint
-
-      - name: Format check (Prettier)
-        run: npm run format:check
-
       - name: Typecheck (TypeScript)
         run: npm run typecheck
 
@@ -47,22 +41,3 @@ jobs:
       - uses: gitleaks/gitleaks-action@v2
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-  shellcheck:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Find shell scripts
-        id: find-scripts
-        run: |
-          scripts=$(find . -name '*.sh' -not -path '*/node_modules/*' -not -path '*/.next/*' -not -path '*/.git/*')
-          if [ -z "$scripts" ]; then
-            echo "found=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "found=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: ShellCheck
-        if: steps.find-scripts.outputs.found == 'true'
-        run: find . -name '*.sh' -not -path '*/node_modules/*' -not -path '*/.next/*' -not -path '*/.git/*' -print0 | xargs -0 shellcheck

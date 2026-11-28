@@ -10,7 +10,7 @@ export type ModelUsage = {
 };
 
 /**
- * Metadata stored beside the TipTap document in the `documents.meta` column:
+ * Metadata stored beside the Plate document in the `documents.meta` column:
  * token usage per model and the model the user picked for this document.
  */
 export type DocumentMeta = {

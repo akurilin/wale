@@ -3,17 +3,16 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { FileExplorer } from "@/components/file-explorer";
+import type { DocumentSummary } from "@/lib/document/storage";
 
-const LAST_FILE_KEY = "wale:lastOpenedFile";
+const LAST_DOC_KEY = "wale:lastOpenedDocId";
 
 /**
- * Shown when no valid file is active. Two modes:
- * - `autoResolve=true` (default): tries to reopen the last file from
- *   localStorage, falls back to the first file in the list, or shows the
- *   empty state. Used when the user lands on the bare URL with no `?file=`.
- * - `autoResolve=false`: skips resolution and shows the empty state
- *   immediately. Used when the URL contains an invalid or nonexistent file
- *   (i.e. a 404-style scenario).
+ * Shown when no valid document ID is active.
+ * - `autoResolve=true` (default): reopens the last opened document ID from
+ *   localStorage, falls back to the first available document, or shows the
+ *   empty state.
+ * - `autoResolve=false`: skips auto-resolution (used for invalid/missing IDs).
  */
 export function NoFileSelected({
   useTempStorage,
@@ -25,8 +24,8 @@ export function NoFileSelected({
   const router = useRouter();
   const [resolved, setResolved] = useState(!autoResolve);
 
-  const navigateToFile = (target: string) => {
-    const params = new URLSearchParams({ file: target });
+  const navigateToDoc = (targetId: string) => {
+    const params = new URLSearchParams({ doc: targetId });
     if (useTempStorage) params.set("tmp", "true");
     router.replace(`/?${params.toString()}`);
   };
@@ -37,7 +36,7 @@ export function NoFileSelected({
     let cancelled = false;
 
     async function resolve() {
-      const lastFile = localStorage.getItem(LAST_FILE_KEY);
+      const lastDocId = localStorage.getItem(LAST_DOC_KEY);
 
       const params = new URLSearchParams();
       if (useTempStorage) params.set("tmp", "true");
@@ -45,17 +44,17 @@ export function NoFileSelected({
       try {
         const res = await fetch(`/api/files?${params.toString()}`);
         if (res.ok) {
-          const { files } = (await res.json()) as { files: string[] };
+          const { files } = (await res.json()) as { files: DocumentSummary[] };
 
           if (cancelled) return;
 
-          if (lastFile && files.includes(lastFile)) {
-            navigateToFile(lastFile);
+          if (lastDocId && files.some((f) => f.id === lastDocId)) {
+            navigateToDoc(lastDocId);
             return;
           }
 
           if (files.length > 0) {
-            navigateToFile(files[0]);
+            navigateToDoc(files[0].id);
             return;
           }
         }
@@ -73,19 +72,19 @@ export function NoFileSelected({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [useTempStorage, autoResolve]);
 
-  const handleSelectFile = (target: string | null) => {
-    if (target) navigateToFile(target);
+  const handleSelectDoc = (targetId: string | null) => {
+    if (targetId) navigateToDoc(targetId);
   };
 
   if (!resolved) return null;
 
   return (
     <div className="flex h-screen">
-      <div className="w-[200px] border-r border-border">
+      <div className="w-[220px] border-r border-border">
         <FileExplorer
-          activeFile={null}
+          activeDocId={null}
           useTempStorage={useTempStorage}
-          onSelectFile={handleSelectFile}
+          onSelectDoc={handleSelectDoc}
         />
       </div>
       <div className="flex-1 bg-gray-50" />

@@ -1,65 +1,54 @@
 import { test, expect, type Page } from "@playwright/test";
-import type { JSONContent } from "@tiptap/core";
 import os from "os";
-import { resetTemporaryDocuments, seedDocument } from "./helpers/storage";
+import type { PlateValue } from "../lib/document/plate-doc";
+import {
+  createEmptyDocument,
+  getNodeText,
+  resetTemporaryDocuments,
+  seedDocument,
+} from "./helpers/storage";
 
 const mod = os.platform() === "darwin" ? "Meta" : "Control";
-const emptyDocument: JSONContent = {
-  type: "doc",
-  content: [{ type: "paragraph" }],
-};
 
-async function getEditorJSON(page: Page): Promise<JSONContent | null> {
-  return page.evaluate(() => window.tiptapEditor?.getJSON() ?? null);
+async function getEditorValue(page: Page): Promise<PlateValue> {
+  return page.evaluate(
+    () => (window.waleEditor?.children ?? []) as PlateValue,
+  );
 }
 
-function getChildNodes(node: JSONContent | undefined): JSONContent[] {
-  return node?.content ?? [];
-}
-
-function getNodeText(node: JSONContent | undefined): string | undefined {
-  return node?.text;
-}
-
-test.describe("TipTap Editor", () => {
+test.describe("Plate Editor", () => {
   test.afterEach(async () => {
     await resetTemporaryDocuments();
   });
 
   test.beforeEach(async ({ page }) => {
-    const filename = `editor-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2)}.json`;
-
-    await seedDocument(filename, emptyDocument);
-
-    await page.goto(`/?file=${filename}&tmp=true`);
-    await page.waitForFunction(() => !!window.tiptapEditor);
+    const doc = await seedDocument(createEmptyDocument(), "Draft Essay");
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
   });
 
-  test("renders empty document on load", async ({ page }) => {
-    const json = await getEditorJSON(page);
-
-    expect(json?.type).toBe("doc");
-    expect(json?.content).toHaveLength(1);
-    expect(json?.content?.[0]).toMatchObject({ type: "paragraph" });
-  });
-
-  test("types formatted content and validates document structure", async ({
+  test("renders empty document with a stable block id on load", async ({
     page,
   }) => {
-    await page.evaluate((doc) => {
-      window.tiptapEditor?.commands.setContent(doc);
-    }, emptyDocument);
+    const value = await getEditorValue(page);
 
-    const editor = page.locator(".tiptap");
+    expect(value).toHaveLength(1);
+    expect(value[0]).toMatchObject({
+      id: expect.any(String),
+      type: "p",
+      children: [{ text: "" }],
+    });
+  });
+
+  test("types formatted content via markdown shortcuts and hotkeys", async ({
+    page,
+  }) => {
+    const editor = page.getByTestId("plate-editor");
     await editor.click();
 
-    // H1 via markdown input rule
     await page.keyboard.type("# My Document Title");
     await page.keyboard.press("Enter");
 
-    // Paragraph with bold text
     await page.keyboard.type("This is ");
     await page.keyboard.press(`${mod}+b`);
     await page.keyboard.type("bold text");
@@ -67,7 +56,6 @@ test.describe("TipTap Editor", () => {
     await page.keyboard.type(" in a paragraph.");
     await page.keyboard.press("Enter");
 
-    // Paragraph with italic text
     await page.keyboard.type("And some ");
     await page.keyboard.press(`${mod}+i`);
     await page.keyboard.type("italic words");
@@ -75,62 +63,65 @@ test.describe("TipTap Editor", () => {
     await page.keyboard.type(" here.");
     await page.keyboard.press("Enter");
 
-    // H2 via markdown input rule
     await page.keyboard.type("## A Subheading");
     await page.keyboard.press("Enter");
 
-    // Blockquote via markdown input rule
     await page.keyboard.type("> This is a blockquote.");
-    await page.keyboard.press("Enter");
-    await page.keyboard.press("Enter"); // exit blockquote
 
-    const json = await getEditorJSON(page);
-    const content = json?.content ?? [];
+    const value = await getEditorValue(page);
+    expect(value.length).toBeGreaterThanOrEqual(5);
 
-    expect(content.length).toBeGreaterThanOrEqual(5);
+    for (const block of value.slice(0, 5)) {
+      expect(typeof block.id).toBe("string");
+      expect(block.id.length).toBeGreaterThan(0);
+    }
 
-    // H1
-    expect(content[0]).toMatchObject({
-      type: "heading",
-      attrs: { level: 1 },
+    expect(value[0]).toMatchObject({ type: "h1" });
+    expect(getNodeText(value[0])).toBe("My Document Title");
+
+    expect(value[1]).toMatchObject({
+      type: "p",
+      children: [
+        { text: "This is " },
+        { text: "bold text", bold: true },
+        { text: " in a paragraph." },
+      ],
     });
-    expect(getNodeText(getChildNodes(content[0])[0])).toBe("My Document Title");
 
-    // Paragraph with bold
-    expect(content[1]?.type).toBe("paragraph");
-    const p1 = getChildNodes(content[1]);
-    expect(p1[0]).toMatchObject({ type: "text", text: "This is " });
-    expect(p1[1]).toMatchObject({
-      type: "text",
-      text: "bold text",
-      marks: [{ type: "bold" }],
+    expect(value[2]).toMatchObject({
+      type: "p",
+      children: [
+        { text: "And some " },
+        { text: "italic words", italic: true },
+        { text: " here." },
+      ],
     });
-    expect(p1[2]).toMatchObject({ type: "text", text: " in a paragraph." });
 
-    // Paragraph with italic
-    expect(content[2]?.type).toBe("paragraph");
-    const p2 = getChildNodes(content[2]);
-    expect(p2[0]).toMatchObject({ type: "text", text: "And some " });
-    expect(p2[1]).toMatchObject({
-      type: "text",
-      text: "italic words",
-      marks: [{ type: "italic" }],
+    expect(value[3]).toMatchObject({ type: "h2" });
+    expect(getNodeText(value[3])).toBe("A Subheading");
+
+    expect(value[4]).toMatchObject({ type: "blockquote" });
+    expect(getNodeText(value[4])).toBe("This is a blockquote.");
+  });
+
+  test("shows a quiet floating toolbar when selecting text", async ({
+    page,
+  }) => {
+    const editor = page.getByTestId("plate-editor");
+    await editor.click();
+    await page.keyboard.type("Highlight this phrase.");
+
+    await page.keyboard.press(`${mod}+a`);
+
+    const toolbar = page.getByTestId("floating-toolbar");
+    await expect(toolbar).toBeVisible();
+
+    await toolbar.getByRole("button", { name: "Highlight" }).click();
+
+    const value = await getEditorValue(page);
+    expect(value[0]).toMatchObject({
+      type: "p",
+      children: [{ text: "Highlight this phrase.", highlight: true }],
     });
-    expect(p2[2]).toMatchObject({ type: "text", text: " here." });
-
-    // H2
-    expect(content[3]).toMatchObject({
-      type: "heading",
-      attrs: { level: 2 },
-    });
-    expect(getNodeText(getChildNodes(content[3])[0])).toBe("A Subheading");
-
-    // Blockquote
-    expect(content[4]?.type).toBe("blockquote");
-    const blockquoteParagraph = getChildNodes(content[4])[0];
-    expect(blockquoteParagraph?.type).toBe("paragraph");
-    expect(getNodeText(getChildNodes(blockquoteParagraph)[0])).toBe(
-      "This is a blockquote.",
-    );
   });
 });

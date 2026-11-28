@@ -2,109 +2,117 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { useEditor, EditorContent } from "@tiptap/react";
-import type { Editor } from "@tiptap/core";
-import StarterKit from "@tiptap/starter-kit";
-import Placeholder from "@tiptap/extension-placeholder";
-import { TokenUsage } from "@/components/token-usage";
+import type { Value } from "platejs";
+import { type PlateEditor, usePlateEditor } from "platejs/react";
+import { WaleEditor } from "@/components/editor/wale-editor";
+import { waleEditorPlugins } from "@/components/editor/plate-plugins";
 import { FileExplorer } from "@/components/file-explorer";
+import { TokenUsage } from "@/components/token-usage";
 import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import { useDocumentSync } from "@/lib/document/use-document-sync";
-import { useDirtyTracker } from "@/lib/document/use-dirty-tracker";
 import { Assistant } from "./assistant";
 
-const LAST_FILE_KEY = "wale:lastOpenedFile";
+const LAST_DOC_KEY = "wale:lastOpenedDocId";
 
 declare global {
   interface Window {
-    tiptapEditor?: Editor;
+    waleEditor?: PlateEditor;
   }
 }
 
 /**
  * Client-side shell for the writing experience.
- * It owns the TipTap instance, wires document synchronization, and renders the
- * file explorer, editor, and assistant side by side around the same live state.
+ * Owns the Plate instance, wires unified document sync + dirty tracking, and
+ * renders the document list, editor, and assistant side by side.
  */
 export function EditorPageClient({
-  filename,
+  docId,
+  initialValue,
   useTempStorage,
 }: {
-  filename: string;
+  docId: string;
+  initialValue: Value;
   useTempStorage: boolean;
 }) {
   const router = useRouter();
   const [pendingNavigation, setPendingNavigation] = useState<string | null>(
     null,
   );
+  const [selectionText, setSelectionText] = useState<string | undefined>();
   const didPersist = useRef(false);
 
-  const editor = useEditor({
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3] },
-      }),
-      Placeholder.configure({
-        placeholder: "Start writing...",
-      }),
-    ],
-    autofocus: true,
-    immediatelyRender: false,
+  const editor = usePlateEditor({
+    plugins: waleEditorPlugins,
+    value: initialValue,
+    nodeId: {
+      filterText: true,
+    },
   });
 
-  useDocumentSync(editor, filename, useTempStorage);
-  const { isDirty, markClean } = useDirtyTracker(editor);
+  const handleSelectionChange = useCallback(() => {
+    if (!editor.selection || editor.api.isCollapsed()) {
+      setSelectionText(undefined);
+      return;
+    }
+    const text = editor.api.string(editor.selection).trim();
+    setSelectionText(text.length > 0 ? text : undefined);
+  }, [editor]);
 
-  // Remember the last opened file so we can reopen it on next visit.
+  const { isDirty, handleChange, save, markClean } = useDocumentSync({
+    editor,
+    initialValue,
+    docId,
+    useTempStorage,
+  });
+
   useEffect(() => {
     if (!didPersist.current) {
-      localStorage.setItem(LAST_FILE_KEY, filename);
+      localStorage.setItem(LAST_DOC_KEY, docId);
       didPersist.current = true;
     }
-  }, [filename]);
+  }, [docId]);
 
   useEffect(() => {
-    if (editor && process.env.NODE_ENV !== "production") {
-      window.tiptapEditor = editor;
+    if (process.env.NODE_ENV !== "production") {
+      window.waleEditor = editor;
     }
     return () => {
-      delete window.tiptapEditor;
+      delete window.waleEditor;
     };
   }, [editor]);
 
-  const navigateToFile = useCallback(
-    (targetFile: string) => {
-      if (targetFile === filename) return;
+  const navigateToDoc = useCallback(
+    (targetId: string) => {
+      if (targetId === docId) return;
 
-      localStorage.setItem(LAST_FILE_KEY, targetFile);
-      const params = new URLSearchParams({ file: targetFile });
+      localStorage.setItem(LAST_DOC_KEY, targetId);
+      const params = new URLSearchParams({ doc: targetId });
       if (useTempStorage) params.set("tmp", "true");
       router.push(`/?${params.toString()}`);
     },
-    [filename, useTempStorage, router],
+    [docId, useTempStorage, router],
   );
 
-  /** Navigate to the empty state (no file selected). */
   const navigateHome = useCallback(() => {
-    localStorage.removeItem(LAST_FILE_KEY);
+    localStorage.removeItem(LAST_DOC_KEY);
     router.push(useTempStorage ? "/?tmp=true" : "/");
   }, [useTempStorage, router]);
 
-  const handleSelectFile = useCallback(
-    (targetFile: string | null) => {
-      if (targetFile === null) {
+  const handleSelectDoc = useCallback(
+    (targetId: string | null) => {
+      if (targetId === null) {
         navigateHome();
         return;
       }
-      if (targetFile === filename) return;
+      if (targetId === docId) return;
 
       if (isDirty) {
-        setPendingNavigation(targetFile);
+        setPendingNavigation(targetId);
       } else {
-        navigateToFile(targetFile);
+        navigateToDoc(targetId);
       }
     },
-    [filename, isDirty, navigateToFile, navigateHome],
+    [docId, isDirty, navigateToDoc, navigateHome],
   );
 
   const handleDiscardAndNavigate = useCallback(() => {
@@ -112,9 +120,9 @@ export function EditorPageClient({
     setPendingNavigation(null);
     if (target) {
       markClean();
-      navigateToFile(target);
+      navigateToDoc(target);
     }
-  }, [pendingNavigation, navigateToFile, markClean]);
+  }, [pendingNavigation, navigateToDoc, markClean]);
 
   const handleCancelNavigation = useCallback(() => {
     setPendingNavigation(null);
@@ -122,24 +130,30 @@ export function EditorPageClient({
 
   return (
     <div className="flex h-screen">
-      <div className="w-[200px] border-r border-border">
+      <div className="w-[220px] border-r border-border">
         <FileExplorer
-          activeFile={filename}
+          activeDocId={docId}
           useTempStorage={useTempStorage}
-          onSelectFile={handleSelectFile}
+          onSelectDoc={handleSelectDoc}
         />
       </div>
       <div className="flex-1 overflow-y-auto bg-gray-50 px-4 py-12">
         <div className="paper">
-          <EditorContent editor={editor} />
+          <WaleEditor
+            editor={editor}
+            onChange={handleChange}
+            onSelectionChange={handleSelectionChange}
+          />
         </div>
       </div>
-      <TokenUsage filename={filename} useTempStorage={useTempStorage} />
+      <TokenUsage docId={docId} useTempStorage={useTempStorage} />
       <div className="w-[400px] border-l border-border">
         <Assistant
           editor={editor}
-          filename={filename}
+          docId={docId}
           useTempStorage={useTempStorage}
+          selectionText={selectionText}
+          onFlushDocument={save}
         />
       </div>
       <UnsavedChangesDialog

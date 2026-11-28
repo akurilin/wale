@@ -4,35 +4,29 @@ import { useEffect, useRef } from "react";
 import type { AssistantRuntime } from "@assistant-ui/react";
 
 /**
- * Persists chat messages per-file by loading from and saving to the document
- * envelope via the /api/files/messages endpoint.
- *
- * On mount: fetches saved messages and hydrates the runtime thread via
- * importExternalState (the AI SDK round-trip format).
- * On runEnd: exports current state and saves to storage.
+ * Persists chat messages per document by loading from and saving to Postgres
+ * via `/api/files/messages?id=<docId>`.
  */
 export function useChatPersistence(
   runtime: AssistantRuntime,
-  filename: string,
+  docId: string,
   useTempStorage: boolean,
 ): void {
-  const loadedFileRef = useRef<string | null>(null);
+  const loadedDocRef = useRef<string | null>(null);
 
-  // Load persisted messages on mount or file change
   useEffect(() => {
-    // Avoid re-loading if we already loaded for this file
-    if (loadedFileRef.current === filename) return;
+    if (loadedDocRef.current === docId) return;
 
     let cancelled = false;
 
-    const params = new URLSearchParams({ file: filename });
+    const params = new URLSearchParams({ id: docId });
     if (useTempStorage) params.set("tmp", "true");
 
     fetch(`/api/files/messages?${params.toString()}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((body: { messages: unknown[] } | null) => {
         if (cancelled || !body?.messages?.length) return;
-        loadedFileRef.current = filename;
+        loadedDocRef.current = docId;
         try {
           runtime.thread.importExternalState(body.messages);
         } catch {
@@ -44,9 +38,8 @@ export function useChatPersistence(
     return () => {
       cancelled = true;
     };
-  }, [runtime, filename, useTempStorage]);
+  }, [runtime, docId, useTempStorage]);
 
-  // Save messages after each completed assistant turn
   useEffect(() => {
     const saveMessages = () => {
       let externalState: unknown;
@@ -63,7 +56,7 @@ export function useChatPersistence(
         return;
       }
 
-      const params = new URLSearchParams({ file: filename });
+      const params = new URLSearchParams({ id: docId });
       if (useTempStorage) params.set("tmp", "true");
 
       fetch(`/api/files/messages?${params.toString()}`, {
@@ -75,5 +68,5 @@ export function useChatPersistence(
 
     const unsubscribe = runtime.thread.unstable_on("runEnd", saveMessages);
     return unsubscribe;
-  }, [runtime, filename, useTempStorage]);
+  }, [runtime, docId, useTempStorage]);
 }

@@ -24,12 +24,12 @@ Wale is trying to close that gap with a web-native editor that is:
 The live codebase is still early, but it already includes:
 
 - a Next.js App Router application
-- a TipTap-based rich text editor
+- a Plate-based prose editor
 - a document-aware assistant panel
 - backend document editing for assistant-driven rewrites and formatting changes
 - Postgres-backed document storage
 - a Render Blueprint (`render.yaml`) for deployment
-- unit and end-to-end test coverage
+- Playwright end-to-end smoke tests
 
 Today the app is centered on a single-document editing loop. Some larger product ideas exist elsewhere in the repo, but this README is meant to describe what is actually implemented now.
 
@@ -38,11 +38,10 @@ Today the app is centered on a single-document editing loop. Some larger product
 - Next.js 16
 - React 19
 - TypeScript
-- TipTap
+- Plate
 - Tailwind CSS 4
 - Vercel AI SDK
 - Playwright
-- Vitest
 
 ## Repository Layout
 
@@ -53,44 +52,36 @@ Today the app is centered on a single-document editing loop. Some larger product
 
 ## Getting Started
 
-This project uses Node 22. Run Node-based commands from `web/` through the repository wrapper script.
+Run everything from the repository root with `make` (it handles Node 22 and the `web/` subdirectory automatically).
 
-You also need a Postgres 17+ database. Copy `web/.env.example` to `web/.env`, set `DATABASE_URL` and `OPENROUTER_API_KEY`, then:
+You need a Postgres 17+ database. Run `make setup` (which creates `web/.env` if missing, installs dependencies, and runs migrations), set `DATABASE_URL` and `OPENROUTER_API_KEY` in `web/.env`, then start the app:
 
 ```bash
-cd web
-./scripts/with-node.sh npm install
-./scripts/with-node.sh npm run db:migrate
-./scripts/with-node.sh npm run dev
+make setup
+make dev
 ```
 
 Then open [http://localhost:3000](http://localhost:3000).
 
-If no file is specified, the app opens the first available document. Documents are stored as TipTap JSON (`jsonb`) in Postgres.
+If no file is specified, the app opens the first available document. Documents are stored as Plate JSON (`jsonb`) in Postgres.
 
 ## Common Commands
 
-Run these from `web/`:
+Run `make` with no arguments to see all commands:
 
 ```bash
-./scripts/with-node.sh npm run dev
-./scripts/with-node.sh npm run build
-./scripts/with-node.sh npm run lint
-./scripts/with-node.sh npm run format
-./scripts/with-node.sh npm run typecheck
-./scripts/with-node.sh npm run db:migrate
-./scripts/with-node.sh npm run test:unit
-./scripts/with-node.sh npm run test:e2e
+make dev       # Start the dev server (http://localhost:3000)
+make stop      # Stop any server on port 3000
+make setup     # Install deps, create web/.env if needed, run DB migrations
+make migrate   # Run Postgres migrations
+make build     # Typecheck and build for production
+make test      # Run Playwright E2E smoke tests
+make test-ui   # Open Playwright interactive runner
 ```
 
 ## Testing
 
-The repository has two main test layers:
-
-- `test:unit` for backend coverage with Vitest; storage tests run against the real database
-- `test:e2e` for full browser coverage with Playwright
-
-Both test runners are configured to run sequentially by default for predictable local results.
+Playwright end-to-end smoke tests live in `web/e2e/` and run sequentially by default for predictable local results.
 
 ## How The App Works Today
 

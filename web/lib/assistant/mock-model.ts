@@ -158,19 +158,21 @@ function buildRequestedOperations(
   readResult: ReadDocumentResult,
 ) {
   const targetBlock =
-    readResult.blocks.find((block) => block.type === "paragraph") ??
+    readResult.blocks.find((block) => block.type === "p") ??
     readResult.blocks[0];
 
   const headingMatch = userText.match(
     /turn the first paragraph into a level\s*(\d)\s*heading/i,
   );
   if (headingMatch) {
+    const level = Number(headingMatch[1]);
+    const blockType =
+      level === 2 ? ("h2" as const) : level === 3 ? ("h3" as const) : ("h1" as const);
     return [
       {
         type: "set_block_type" as const,
         blockId: targetBlock?.id ?? "0",
-        blockType: "heading" as const,
-        level: Number(headingMatch[1]) as 1 | 2 | 3,
+        blockType,
       },
     ];
   }

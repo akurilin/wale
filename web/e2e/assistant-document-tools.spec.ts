@@ -1,20 +1,16 @@
 import { test, expect, type Page } from "@playwright/test";
-import type { JSONContent } from "@tiptap/core";
-import { resetTemporaryDocuments, seedDocument } from "./helpers/storage";
+import type { PlateValue } from "../lib/document/plate-doc";
+import {
+  createParagraphDocument,
+  getNodeText,
+  resetTemporaryDocuments,
+  seedDocument,
+} from "./helpers/storage";
 
-async function getEditorJSON(page: Page): Promise<JSONContent | null> {
-  return page.evaluate(() => window.tiptapEditor?.getJSON() ?? null);
-}
-
-function extractText(node: JSONContent | null): string {
-  if (!node) return "";
-
-  let text = node.text ?? "";
-  for (const child of node.content ?? []) {
-    text += extractText(child);
-  }
-
-  return text;
+async function getEditorValue(page: Page): Promise<PlateValue> {
+  return page.evaluate(
+    () => (window.waleEditor?.children ?? []) as PlateValue,
+  );
 }
 
 test.describe("Assistant Document Tools", () => {
@@ -25,27 +21,14 @@ test.describe("Assistant Document Tools", () => {
   test("reads and performs a semantic block edit through backend tools", async ({
     page,
   }) => {
-    const filename = `assistant-tools-${Date.now()}.json`;
+    const doc = await seedDocument(
+      createParagraphDocument("Original paragraph written by the user."),
+      "Essay Draft",
+    );
 
-    const docWithParagraph = {
-      type: "doc",
-      content: [
-        {
-          type: "paragraph",
-          content: [
-            {
-              type: "text",
-              text: "Original paragraph written by the user.",
-            },
-          ],
-        },
-      ],
-    };
-    await seedDocument(filename, docWithParagraph);
-
-    await page.goto(`/?file=${filename}&tmp=true`);
-    await page.waitForFunction(() => !!window.tiptapEditor);
-    await expect(page.locator(".tiptap")).toContainText(
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+    await expect(page.getByTestId("plate-editor")).toContainText(
       "Original paragraph written by the user.",
     );
 
@@ -59,12 +42,9 @@ test.describe("Assistant Document Tools", () => {
     ).toBeVisible();
 
     await expect(async () => {
-      const json = await getEditorJSON(page);
-      expect(json?.content?.[0]).toMatchObject({
-        type: "heading",
-        attrs: { level: 2 },
-      });
-      expect(extractText(json)).toContain(
+      const value = await getEditorValue(page);
+      expect(value[0]).toMatchObject({ type: "h2" });
+      expect(getNodeText(value)).toContain(
         "Original paragraph written by the user.",
       );
     }).toPass({ timeout: 10_000 });

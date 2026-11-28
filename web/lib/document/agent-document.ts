@@ -10,6 +10,10 @@ import {
   type PlateValue,
 } from "./plate-doc";
 import {
+  splitElementAtOffset,
+  splitElementOnBlankLines,
+} from "./split-blocks";
+import {
   type DocumentStorageOptions,
   readDocumentValue,
   writeDocument,
@@ -82,6 +86,12 @@ export type DocumentOperation =
   | {
       type: "delete_block";
       blockId: string;
+    }
+  | {
+      type: "split_block";
+      blockId: string;
+      /** Character offset to split at; omit to split on all blank lines (`\n\n`). */
+      at?: number;
     };
 
 export type EditDocumentInput = {
@@ -448,6 +458,47 @@ function applyOperation(
         doc.push(...createEmptyDocument());
       }
       return { ok: true, touchedIds: [] };
+    }
+
+    case "split_block": {
+      const idx = doc.findIndex((block) => block.id === op.blockId);
+      if (idx === -1) {
+        return {
+          ok: false,
+          conflict: `Block "${op.blockId}" does not exist.`,
+        };
+      }
+
+      const block = doc[idx];
+      if (!EDITABLE_TEXT_BLOCK_TYPES.has(block.type)) {
+        return {
+          ok: false,
+          conflict: `Block "${op.blockId}" cannot be split.`,
+        };
+      }
+
+      if (typeof op.at === "number") {
+        const pair = splitElementAtOffset(block, op.at, generateBlockId);
+        if (!pair) {
+          return {
+            ok: false,
+            conflict: `Split offset ${op.at} is out of bounds for block "${op.blockId}".`,
+          };
+        }
+        doc.splice(idx, 1, pair[0], pair[1]);
+        return { ok: true, touchedIds: [pair[0].id, pair[1].id] };
+      }
+
+      const pieces = splitElementOnBlankLines(block, generateBlockId);
+      if (pieces.length <= 1) {
+        return {
+          ok: false,
+          conflict: `Block "${op.blockId}" has no blank lines to split on.`,
+        };
+      }
+
+      doc.splice(idx, 1, ...pieces);
+      return { ok: true, touchedIds: pieces.map((piece) => piece.id) };
     }
   }
 }

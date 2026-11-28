@@ -32,7 +32,7 @@ const buildChatContextPrompt = (
         "Use read_document to inspect the canonical document before making document-specific claims.",
         "Use edit_document to modify the document.",
         "Do not claim an edit was made unless edit_document returned ok: true.",
-        "Prefer semantic operations such as set_block_type, apply_mark, insert_block, and delete_block using each block's stable id from read_document.",
+        "Prefer semantic operations such as set_block_type, apply_mark, insert_block, delete_block, and split_block using each block's stable id from read_document. If multiple sections or stanzas live inside one block separated by blank lines, use split_block before turning section titles into headings.",
         "When replacing text, copy the exact expectedText from read_document so conflicts are detected cleanly.",
       ].join(" "),
     );

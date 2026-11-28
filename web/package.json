@@ -6,11 +6,11 @@
     "node": "22.x"
   },
   "scripts": {
-    "dev": "next dev",
+    "dev": "node scripts/dev.mjs",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "stop": "lsof -ti:3000 | xargs kill -9 2>/dev/null; echo 'Stopped all processes on port 3000'",
+    "stop": "node scripts/stop.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "db:migrate": "node --env-file-if-exists=.env db/migrate.mjs"

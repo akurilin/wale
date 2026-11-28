@@ -74,7 +74,7 @@ make setup
 make dev
 ```
 
-Then open [http://localhost:3000](http://localhost:3000).
+Then Wale opens in your browser automatically (default [http://localhost:3000](http://localhost:3000), or the next available port if `3000` is busy). Pass `NO_OPEN=1` (e.g. `make dev NO_OPEN=1`) or `npm run dev -- --no-open` to skip opening the browser.
 
 If no file is specified, the app opens the first available document. Documents are stored as Plate JSON (`jsonb`) in Postgres.
 
@@ -83,8 +83,9 @@ If no file is specified, the app opens the first available document. Documents a
 Run `make` with no arguments to see all commands:
 
 ```bash
-make dev       # Start the dev server (http://localhost:3000)
-make stop      # Stop any server on port 3000
+make dev              # Start the dev server (auto-picks a free port) and open browser
+make dev NO_OPEN=1    # Start the dev server without opening the browser
+make stop             # Stop the running local Wale dev server
 make setup     # Install deps, create web/.env if needed, run DB migrations
 make migrate   # Run Postgres migrations
 make build     # Typecheck and build for production

@@ -124,4 +124,152 @@ test.describe("Plate Editor", () => {
       children: [{ text: "Highlight this phrase.", highlight: true }],
     });
   });
+
+  test("splits pasted multi-stanza HTML (<br><br>) and plain text on blank lines into separate blocks", async ({
+    page,
+  }) => {
+    const editor = page.getByTestId("plate-editor");
+    await editor.click();
+
+    // Simulate pasting Genius-style HTML with <br><br> stanza breaks and inline formatting
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const dt = new DataTransfer();
+      dt.setData(
+        "text/html",
+        "<div>CANTO 1<br><br>First <em>italic</em> line<br>Second line of stanza<br><br>Next stanza line</div>",
+      );
+      dt.setData(
+        "text/plain",
+        "CANTO 1\n\nFirst italic line\nSecond line of stanza\n\nNext stanza line",
+      );
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertFromPaste",
+          dataTransfer: dt,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      const nonEmpty = value.filter((b) => getNodeText(b).trim().length > 0);
+      expect(nonEmpty).toHaveLength(3);
+      expect(getNodeText(nonEmpty[0])).toBe("CANTO 1");
+      expect(getNodeText(nonEmpty[1])).toBe(
+        "First italic line\nSecond line of stanza",
+      );
+      expect(nonEmpty[1]).toMatchObject({
+        type: "p",
+        children: [
+          { text: "First " },
+          { text: "italic", italic: true },
+          { text: " line\nSecond line of stanza" },
+        ],
+      });
+      expect(getNodeText(nonEmpty[2])).toBe("Next stanza line");
+    }).toPass({ timeout: 5000 });
+
+    // Turning only "CANTO 1" into a heading leaves the stanzas as separate paragraphs
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 0 },
+        focus: { path: [0, 0], offset: 7 },
+      });
+    });
+    const toolbar = page.getByTestId("floating-toolbar");
+    await expect(toolbar).toBeVisible();
+    await toolbar.getByRole("button", { name: "Heading 2" }).click();
+
+    const afterHeading = await getEditorValue(page);
+    expect(afterHeading[0]).toMatchObject({ type: "h2" });
+    expect(getNodeText(afterHeading[0])).toBe("CANTO 1");
+    expect(afterHeading[1]).toMatchObject({ type: "p" });
+    expect(afterHeading[2]).toMatchObject({ type: "p" });
+
+    // Now clear and test plain-text-only paste (no text/html on clipboard)
+    await page.keyboard.press(`${mod}+a`);
+    await page.keyboard.press("Backspace");
+
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const dt = new DataTransfer();
+      dt.setData(
+        "text/plain",
+        "Stanza one line A\nStanza one line B\n\nStanza two",
+      );
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertFromPaste",
+          dataTransfer: dt,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      const nonEmpty = value.filter((b) => getNodeText(b).trim().length > 0);
+      expect(nonEmpty).toHaveLength(2);
+      expect(getNodeText(nonEmpty[0])).toBe(
+        "Stanza one line A\nStanza one line B",
+      );
+      expect(getNodeText(nonEmpty[1])).toBe("Stanza two");
+    }).toPass({ timeout: 5000 });
+  });
+
+  test("supports Notion-style Cmd/Ctrl + Option/Shift + 0..6 block shortcuts", async ({
+    page,
+  }) => {
+    const editor = page.getByTestId("plate-editor");
+    await editor.click();
+    await page.keyboard.type("Convertible line");
+
+    // Option/Alt + 1/2/3 for headings
+    await page.keyboard.press(`${mod}+Alt+Digit1`);
+    expect((await getEditorValue(page))[0]).toMatchObject({ type: "h1" });
+
+    await page.keyboard.press(`${mod}+Alt+Digit2`);
+    expect((await getEditorValue(page))[0]).toMatchObject({ type: "h2" });
+
+    await page.keyboard.press(`${mod}+Alt+Digit3`);
+    expect((await getEditorValue(page))[0]).toMatchObject({ type: "h3" });
+
+    // Option/Alt + 5/6 for bulleted and numbered lists
+    await page.keyboard.press(`${mod}+Alt+Digit5`);
+    expect((await getEditorValue(page))[0]).toMatchObject({
+      type: "p",
+      listStyleType: "disc",
+    });
+
+    await page.keyboard.press(`${mod}+Alt+Digit6`);
+    expect((await getEditorValue(page))[0]).toMatchObject({
+      type: "p",
+      listStyleType: "decimal",
+    });
+
+    // Option/Alt + 0 resets list back to plain text
+    await page.keyboard.press(`${mod}+Alt+Digit0`);
+    const afterReset = (await getEditorValue(page))[0] as Record<
+      string,
+      unknown
+    >;
+    expect(afterReset.type).toBe("p");
+    expect(afterReset.listStyleType).toBeUndefined();
+    expect(afterReset.indent).toBeUndefined();
+
+    // Shift variant works too (e.g. Shift+1 -> H1, Shift+0 -> plain text)
+    await page.keyboard.press(`${mod}+Shift+Digit1`);
+    expect((await getEditorValue(page))[0]).toMatchObject({ type: "h1" });
+
+    await page.keyboard.press(`${mod}+Shift+Digit0`);
+    expect((await getEditorValue(page))[0]).toMatchObject({ type: "p" });
+    expect(getNodeText((await getEditorValue(page))[0])).toBe(
+      "Convertible line",
+    );
+  });
 });

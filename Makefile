@@ -11,10 +11,13 @@ setup: ## Install dependencies, bootstrap .env, and run DB migrations
 	$(WEB) npm install
 	$(WEB) npm run db:migrate
 
-dev: ## Start the Wale dev server (http://localhost:3000)
-	$(WEB) npm run dev
+NO_OPEN ?=
+OPEN ?=
 
-stop: ## Stop any local Wale server running on port 3000
+dev: ## Start the Wale dev server and open browser (use NO_OPEN=1 or OPEN=0 to skip)
+	NO_OPEN=$(NO_OPEN) OPEN=$(OPEN) $(WEB) npm run dev
+
+stop: ## Stop the running local Wale dev server
 	$(WEB) npm run stop
 
 migrate: ## Run Postgres database migrations

@@ -36,9 +36,9 @@ const MARK_BUTTONS = [
 ] as const;
 
 const BLOCK_BUTTONS = [
-  { type: KEYS.h1, label: "Heading 1", icon: Heading1 },
-  { type: KEYS.h2, label: "Heading 2", icon: Heading2 },
-  { type: KEYS.blockquote, label: "Quote", icon: Quote },
+  { type: KEYS.h1, label: "Heading 1", title: "Heading 1 (⌘⌥1)", icon: Heading1 },
+  { type: KEYS.h2, label: "Heading 2", title: "Heading 2 (⌘⌥2)", icon: Heading2 },
+  { type: KEYS.blockquote, label: "Quote", title: "Quote", icon: Quote },
 ] as const;
 
 /**
@@ -109,13 +109,13 @@ export function FloatingToolbar() {
 
       <div className="mx-1 h-4 w-px bg-[#E1EBF4]" />
 
-      {BLOCK_BUTTONS.map(({ type, label, icon: Icon }) => {
+      {BLOCK_BUTTONS.map(({ type, label, title, icon: Icon }) => {
         const isActive = activeBlockType === type;
         return (
           <button
             key={type}
             type="button"
-            title={label}
+            title={title}
             aria-label={label}
             aria-pressed={isActive}
             onMouseDown={(e) => {

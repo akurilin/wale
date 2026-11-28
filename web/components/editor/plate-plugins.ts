@@ -24,17 +24,27 @@ import {
 import { getCommentKeys, getDraftCommentKey } from "@platejs/comment";
 import { CommentPlugin } from "@platejs/comment/react";
 import { IndentPlugin } from "@platejs/indent/react";
-import { BulletedListRules, OrderedListRules } from "@platejs/list";
+import {
+  BulletedListRules,
+  ListStyleType,
+  OrderedListRules,
+  toggleList,
+} from "@platejs/list";
 import { ListPlugin } from "@platejs/list/react";
 import {
+  createSlatePlugin,
+  ElementApi,
   ExitBreakPlugin,
   KEYS,
   NodeApi,
   TextApi,
   TrailingBlockPlugin,
+  type SlateEditor,
+  type TElement,
   type TText,
 } from "platejs";
-import { ParagraphPlugin } from "platejs/react";
+import { createPlatePlugin, ParagraphPlugin } from "platejs/react";
+import { splitElementOnBlankLines } from "@/lib/document/split-blocks";
 import {
   BlockList,
   BlockquoteElement,
@@ -115,6 +125,169 @@ const WaleCommentPlugin = CommentPlugin.withComponent(CommentLeaf).overrideEdito
 );
 
 /**
+ * Splits pasted content on blank lines (`\n\n` or `<br><br>` from web pages
+ * like Genius) into real separate blocks while preserving single line breaks
+ * inside stanzas/paragraphs and all inline formatting marks.
+ */
+const SPLITTABLE_PASTE_TYPES = new Set<string>([KEYS.p, KEYS.blockquote]);
+const BLANK_LINE_RE = /\r?\n[ \t]*\r?\n+/;
+
+const WalePastePlugin = createSlatePlugin({
+  key: "walePaste",
+}).overrideEditor(({ editor, tf: { insertData, insertFragment } }) => ({
+  transforms: {
+    insertFragment(fragment, options) {
+      const normalized = fragment.flatMap((node) => {
+        if (
+          ElementApi.isElement(node) &&
+          SPLITTABLE_PASTE_TYPES.has(node.type as string)
+        ) {
+          return splitElementOnBlankLines(node as TElement) as typeof fragment;
+        }
+        return [node];
+      });
+      insertFragment(normalized, options);
+    },
+    insertData(data) {
+      const hasSlateFragment = Boolean(
+        data.getData("application/x-slate-fragment"),
+      );
+      const hasHtml = Boolean(data.getData("text/html"));
+      const plainText = data.getData("text/plain");
+
+      if (!hasSlateFragment && !hasHtml && plainText && BLANK_LINE_RE.test(plainText)) {
+        const blocks = plainText
+          .replace(/\r\n/g, "\n")
+          .split(/\n[ \t]*\n+/)
+          .filter((part) => part.trim().length > 0)
+          .map((part) => ({
+            type: KEYS.p,
+            children: [{ text: part }],
+          }));
+
+        if (blocks.length > 1) {
+          editor.tf.insertFragment(blocks);
+          return;
+        }
+      }
+
+      insertData(data);
+    },
+  },
+}));
+
+/**
+ * Notion-style block shortcuts:
+ * - Cmd/Ctrl + Option/Shift + 0 → plain text (resets headings, quotes, lists)
+ * - Cmd/Ctrl + Option/Shift + 1 → Heading 1
+ * - Cmd/Ctrl + Option/Shift + 2 → Heading 2
+ * - Cmd/Ctrl + Option/Shift + 3 → Heading 3
+ * - Cmd/Ctrl + Option/Shift + 5 → Bulleted list
+ * - Cmd/Ctrl + Option/Shift + 6 → Numbered list
+ *
+ * Matches on `event.code` (`Digit0`..`Digit6`) so macOS Option+digit dead/symbol
+ * keys (`º`, `¡`, `™`, `£`, `∞`, `§`) and Shift+digit symbols (`)`, `!`, ...)
+ * work reliably across platforms.
+ */
+const LIST_NODE_PROPS = [
+  KEYS.listType,
+  KEYS.indent,
+  "listStart",
+  "listRestart",
+  "listRestartPolite",
+];
+
+function getDigitFromKeyboardEvent(event: {
+  code: string;
+  key: string;
+}): string | null {
+  const codeMatch = /^Digit([0-9])$/.exec(event.code);
+  if (codeMatch) return codeMatch[1];
+  if (/^[0-9]$/.test(event.key)) return event.key;
+  return null;
+}
+
+function unwrapBlockquotes(editor: SlateEditor) {
+  editor.tf.unwrapNodes({
+    match: (n) =>
+      ElementApi.isElement(n) &&
+      n.type === KEYS.blockquote &&
+      Array.isArray(n.children) &&
+      n.children.some((c) => ElementApi.isElement(c)),
+    split: true,
+  });
+}
+
+function setBlockToTextType(editor: SlateEditor, targetType: string) {
+  editor.tf.withoutNormalizing(() => {
+    unwrapBlockquotes(editor);
+    editor.tf.unsetNodes(LIST_NODE_PROPS, {
+      match: (n) => ElementApi.isElement(n) && editor.api.isBlock(n),
+    });
+    editor.tf.setNodes(
+      { type: targetType },
+      { match: (n) => ElementApi.isElement(n) && editor.api.isBlock(n) },
+    );
+  });
+}
+
+function setBlockToList(editor: SlateEditor, listStyleType: string) {
+  editor.tf.withoutNormalizing(() => {
+    unwrapBlockquotes(editor);
+    editor.tf.setNodes(
+      { type: KEYS.p },
+      { match: (n) => ElementApi.isElement(n) && editor.api.isBlock(n) },
+    );
+  });
+  toggleList(editor, { listStyleType });
+}
+
+const WaleShortcutsPlugin = createPlatePlugin({
+  key: "waleShortcuts",
+  handlers: {
+    onKeyDown: ({ editor, event }) => {
+      const hasPrimaryMod = event.metaKey || event.ctrlKey;
+      if (!hasPrimaryMod || (event.metaKey && event.ctrlKey)) return;
+
+      // Require exactly one of Option/Alt or Shift (Notion's cmd/ctrl + option/shift + digit)
+      if (event.altKey === event.shiftKey) return;
+
+      const digit = getDigitFromKeyboardEvent(event);
+      if (!digit) return;
+
+      switch (digit) {
+        case "0":
+          event.preventDefault();
+          setBlockToTextType(editor, KEYS.p);
+          return;
+        case "1":
+          event.preventDefault();
+          setBlockToTextType(editor, KEYS.h1);
+          return;
+        case "2":
+          event.preventDefault();
+          setBlockToTextType(editor, KEYS.h2);
+          return;
+        case "3":
+          event.preventDefault();
+          setBlockToTextType(editor, KEYS.h3);
+          return;
+        case "5":
+          event.preventDefault();
+          setBlockToList(editor, ListStyleType.Disc);
+          return;
+        case "6":
+          event.preventDefault();
+          setBlockToList(editor, ListStyleType.Decimal);
+          return;
+        default:
+          return;
+      }
+    },
+  },
+});
+
+/**
  * Wale's prose-first Plate v53 plugin kit for essays and long-form writing.
  */
 export const waleEditorPlugins = [
@@ -144,8 +317,10 @@ export const waleEditorPlugins = [
     inputRules: [HighlightRules.markdown()],
   }),
 
-  // Google Docs-style inline comments
+  // Google Docs-style inline comments, smart paste splitting, and Notion block shortcuts
   WaleCommentPlugin,
+  WalePastePlugin,
+  WaleShortcutsPlugin,
 
   // Simple bulleted & numbered lists
   IndentPlugin.configure({

@@ -51,6 +51,18 @@ const editDocumentInputSchema = z.object({
           type: z.literal("delete_block"),
           blockId: z.string().trim().min(1),
         }),
+        z.object({
+          type: z.literal("split_block"),
+          blockId: z.string().trim().min(1),
+          at: z
+            .number()
+            .int()
+            .positive()
+            .optional()
+            .describe(
+              "Optional character offset to split at. Omit to split the block on all blank lines (\\n\\n) into separate blocks.",
+            ),
+        }),
       ]),
     )
     .min(1),
@@ -74,7 +86,7 @@ export function buildDocumentTools(document: AssistantDocumentHandle) {
     }),
     edit_document: tool({
       description:
-        "Apply atomic semantic document operations: replace_text, set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), insert_block, or delete_block.",
+        "Apply atomic semantic document operations: replace_text, set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), insert_block, delete_block, or split_block (split a block on blank lines or at an offset).",
       inputSchema: editDocumentInputSchema,
       execute: async (input) =>
         editDocument(document.id, input, {

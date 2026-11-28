@@ -4,6 +4,17 @@ Wale is a web-based writing editor built around a simple idea: drafting and AI-a
 
 Instead of treating the document as something you paste into a chat window, Wale keeps the editor and the assistant side by side. The assistant works against the current document state on the backend, so it can discuss the draft and make targeted edits without leaving the writing flow.
 
+## Interface
+
+### Full Workspace — Editor, Margin Comments, and Assistant
+![Wale full workspace with essay editor, inline margin comments, and assistant chat](docs/screenshots/wale-workspace.png)
+
+### Selection Toolbar & Focused Context
+![Wale selection floating toolbar with formatting controls and Comment action](docs/screenshots/wale-floating-toolbar.png)
+
+### Distraction-Free Margin Commenting
+![Wale focused writing layout with assistant panel collapsed and inline comment threads](docs/screenshots/wale-margin-comments.png)
+
 ## What Problem It Is Trying To Solve
 
 Most writing tools force an awkward tradeoff:
@@ -24,10 +35,12 @@ Wale is trying to close that gap with a web-native editor that is:
 The live codebase is still early, but it already includes:
 
 - a Next.js App Router application
-- a Plate-based prose editor
-- a document-aware assistant panel
+- a Plate-based prose editor with a selection floating toolbar and Markdown shortcuts
+- Google Docs-style inline comments with vertically aligned margin bubbles and on-demand **Ask Wale** threads
+- a document-aware assistant panel with OpenRouter model selection and usage tracking
+- collapsible left/right panels from a VS Code-style top application bar
 - backend document editing for assistant-driven rewrites and formatting changes
-- Postgres-backed document storage
+- Postgres-backed document storage with stable random document IDs and freeform titles
 - a Render Blueprint (`render.yaml`) for deployment
 - Playwright end-to-end smoke tests
 

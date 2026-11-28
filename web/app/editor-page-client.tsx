@@ -513,7 +513,7 @@ export function EditorPageClient({
 
       <div className="flex min-h-0 flex-1">
         {leftOpen && (
-          <div className="w-[220px] shrink-0 border-r border-border">
+          <div className="w-[220px] shrink-0 border-r border-border bg-sidebar">
             <FileExplorer
               activeDocId={docId}
               useTempStorage={useTempStorage}
@@ -524,7 +524,7 @@ export function EditorPageClient({
         )}
 
         <div
-          className="relative flex-1 overflow-y-auto bg-gray-50 px-6 py-10"
+          className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10"
           onClick={() => setActiveCommentId(null)}
         >
           <CommentInteractionProvider value={commentInteraction}>

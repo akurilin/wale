@@ -91,12 +91,15 @@ export function AppTopBar({
     >
       {/* Left: brand + active document title */}
       <div className="flex min-w-0 items-center gap-2 text-sm">
-        <span className="font-semibold tracking-tight text-foreground">
+        <span className="inline-flex items-center gap-1.5 font-semibold tracking-tight text-foreground">
+          <span className="inline-flex size-5 items-center justify-center rounded-[5px] bg-[#129472] text-[11px] font-bold text-white shadow-2xs">
+            W
+          </span>
           Wale
         </span>
         {title && (
           <>
-            <span className="text-muted-foreground/40">/</span>
+            <span className="text-muted-foreground/45">/</span>
             <span className="truncate text-muted-foreground" title={title}>
               {title}
             </span>
@@ -104,7 +107,7 @@ export function AppTopBar({
               <span
                 title="Unsaved changes"
                 aria-label="Unsaved changes"
-                className="size-1.5 shrink-0 rounded-full bg-amber-500"
+                className="size-1.5 shrink-0 rounded-full bg-[#E66A86]"
               />
             )}
           </>

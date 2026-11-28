@@ -87,7 +87,7 @@ export function NoFileSelected({
       />
       <div className="flex min-h-0 flex-1">
         {leftOpen && (
-          <div className="w-[220px] shrink-0 border-r border-border">
+          <div className="w-[220px] shrink-0 border-r border-border bg-sidebar">
             <FileExplorer
               activeDocId={null}
               useTempStorage={useTempStorage}
@@ -95,9 +95,9 @@ export function NoFileSelected({
             />
           </div>
         )}
-        <div className="flex-1 bg-gray-50" />
+        <div className="wale-canvas flex-1" />
         {rightOpen && (
-          <div className="w-[360px] shrink-0 border-l border-border" />
+          <div className="w-[360px] shrink-0 border-l border-border bg-background" />
         )}
       </div>
     </div>

@@ -144,11 +144,11 @@ function DraftCommentBubble({
   return (
     <div
       data-testid="draft-comment-bubble"
-      className="rounded-xl border border-amber-400 bg-amber-50 p-3 shadow-md ring-1 ring-amber-300/60"
+      className="rounded-xl border border-[#F3C85E] bg-[#FFFBEB] p-3 shadow-md ring-1 ring-[#FDE68A]/70"
       onClick={(e) => e.stopPropagation()}
     >
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="truncate text-[11px] font-medium text-amber-900/75">
+        <span className="truncate text-[11px] font-medium text-[#8B6214]/80">
           &ldquo;{quotedText.slice(0, 48)}
           {quotedText.length > 48 ? "…" : ""}&rdquo;
         </span>
@@ -156,7 +156,7 @@ function DraftCommentBubble({
           type="button"
           onClick={onCancel}
           aria-label="Cancel comment"
-          className="cursor-pointer rounded p-0.5 text-amber-800/60 hover:bg-amber-200/60 hover:text-amber-950"
+          className="cursor-pointer rounded p-0.5 text-[#8B6214]/60 hover:bg-[#FEF3C7] hover:text-[#5C3F0A]"
         >
           <X className="size-3.5" />
         </button>
@@ -169,7 +169,7 @@ function DraftCommentBubble({
         onKeyDown={handleKeyDown}
         placeholder="Add a comment…"
         aria-label="New comment"
-        className="w-full resize-none rounded-lg border border-amber-200 bg-white/90 px-2.5 py-1.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:border-amber-400 focus:outline-none"
+        className="w-full resize-none rounded-lg border border-[#F3DC9B] bg-white px-2.5 py-1.5 text-sm text-[#1B2838] placeholder:text-[#98ABC0] focus:border-[#129472] focus:outline-none"
       />
       <div className="mt-2 flex items-center justify-between gap-1.5">
         <button
@@ -177,16 +177,16 @@ function DraftCommentBubble({
           disabled={!text.trim() || submitting}
           onClick={() => void submit(true)}
           title="Post comment and ask Wale (⌘↵)"
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-amber-300 bg-amber-100/90 px-2 py-1 text-xs font-medium text-amber-950 transition-colors hover:bg-amber-200/80 disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#129472]/30 bg-[#E3F7F0] px-2 py-1 text-xs font-medium text-[#0E6E54] transition-colors hover:bg-[#D0F1E6] disabled:cursor-not-allowed disabled:opacity-40"
         >
-          <Sparkles className="size-3" />
+          <Sparkles className="size-3 text-[#129472]" />
           Ask Wale
         </button>
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={onCancel}
-            className="cursor-pointer rounded-md px-2 py-1 text-xs text-amber-900/70 hover:bg-amber-100"
+            className="cursor-pointer rounded-md px-2 py-1 text-xs text-[#8B6214]/75 hover:bg-[#FEF3C7]"
           >
             Cancel
           </button>
@@ -194,7 +194,7 @@ function DraftCommentBubble({
             type="button"
             disabled={!text.trim() || submitting}
             onClick={() => void submit(false)}
-            className="cursor-pointer rounded-md bg-amber-500 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+            className="cursor-pointer rounded-md bg-[#E66A86] px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-[#D45271] disabled:cursor-not-allowed disabled:opacity-40"
           >
             Comment
           </button>
@@ -314,15 +314,15 @@ function CommentBubbleCard({
       className={cn(
         "cursor-pointer rounded-xl border p-3 transition-shadow",
         isActive
-          ? "border-amber-400 bg-amber-50 shadow-md ring-1 ring-amber-300/60"
+          ? "border-[#F3C85E] bg-[#FFFBEB] shadow-md ring-1 ring-[#FDE68A]/70"
           : isHovered
-            ? "border-amber-300 bg-amber-50/95 shadow-sm"
-            : "border-amber-200/90 bg-amber-50/80 shadow-xs hover:border-amber-300",
+            ? "border-[#F5D67B] bg-[#FFFDF4] shadow-sm"
+            : "border-[#F4E3B2] bg-[#FFFDF5]/95 shadow-xs hover:border-[#F3C85E]",
       )}
     >
       {/* Header */}
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold tracking-wide text-amber-900/70 uppercase">
+        <span className="text-[11px] font-semibold tracking-wide text-[#9A6F1B]/75 uppercase">
           Comment
         </span>
         <div className="flex items-center gap-0.5">
@@ -334,7 +334,7 @@ function CommentBubbleCard({
             }}
             title="Resolve comment"
             aria-label="Resolve comment"
-            className="cursor-pointer rounded p-1 text-amber-900/60 transition-colors hover:bg-amber-200/70 hover:text-amber-950"
+            className="cursor-pointer rounded p-1 text-[#8B6214]/60 transition-colors hover:bg-[#E3F7F0] hover:text-[#129472]"
           >
             <Check className="size-3.5" />
           </button>
@@ -346,7 +346,7 @@ function CommentBubbleCard({
             }}
             title="Delete comment"
             aria-label="Delete comment"
-            className="cursor-pointer rounded p-1 text-amber-900/60 transition-colors hover:bg-amber-200/70 hover:text-red-700"
+            className="cursor-pointer rounded p-1 text-[#8B6214]/60 transition-colors hover:bg-[#FDEBF0] hover:text-[#D44466]"
           >
             <Trash2 className="size-3.5" />
           </button>
@@ -378,15 +378,23 @@ function CommentBubbleCard({
               className={cn(
                 "rounded-lg px-2.5 py-1.5 text-xs leading-relaxed",
                 msg.role === "assistant"
-                  ? "border border-amber-200/80 bg-white/95 text-neutral-800"
-                  : "bg-amber-100/70 text-neutral-900",
+                  ? "border border-[#129472]/20 bg-white text-[#1B2838]"
+                  : "bg-[#FEF3C7]/75 text-[#1B2838]",
                 isEditableUserMsg &&
                   !isEditingThis &&
-                  "cursor-text transition-colors hover:bg-amber-200/55",
+                  "cursor-text transition-colors hover:bg-[#FDE68A]/70",
               )}
             >
-              <div className="mb-0.5 flex items-center justify-between text-[10px] font-medium text-amber-900/60">
-                <span>{msg.role === "assistant" ? "Wale" : "You"}</span>
+              <div className="mb-0.5 flex items-center justify-between text-[10px] font-medium">
+                <span
+                  className={
+                    msg.role === "assistant"
+                      ? "text-[#129472]"
+                      : "text-[#9A6F1B]/80"
+                  }
+                >
+                  {msg.role === "assistant" ? "Wale" : "You"}
+                </span>
               </div>
               {isEditingThis ? (
                 <textarea
@@ -406,13 +414,13 @@ function CommentBubbleCard({
                       void commitEditingMessage();
                     }
                   }}
-                  className="w-full resize-none rounded border border-amber-400 bg-white px-2 py-1 text-xs leading-relaxed text-neutral-900 outline-none"
+                  className="w-full resize-none rounded border border-[#129472] bg-white px-2 py-1 text-xs leading-relaxed text-[#1B2838] outline-none"
                 />
               ) : (
                 <p className="whitespace-pre-wrap break-words">{msg.content}</p>
               )}
               {msg.edit && (
-                <div className="mt-1.5 flex items-center justify-between gap-2 rounded border border-amber-200 bg-amber-50/90 px-2 py-1 text-[11px] text-amber-950">
+                <div className="mt-1.5 flex items-center justify-between gap-2 rounded border border-[#129472]/20 bg-[#E3F7F0]/80 px-2 py-1 text-[11px] text-[#0E6E54]">
                   <span className="truncate font-medium">
                     Edited highlighted text
                   </span>
@@ -422,7 +430,7 @@ function CommentBubbleCard({
                       e.stopPropagation();
                       onUndoEdit();
                     }}
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-amber-900 hover:bg-amber-200/70"
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-[#129472] hover:bg-[#D0F1E6]"
                   >
                     <RotateCcw className="size-2.5" />
                     Undo
@@ -434,17 +442,17 @@ function CommentBubbleCard({
         })}
 
         {isAsking && (
-          <div className="flex items-center gap-1.5 px-1 py-1 text-xs text-amber-900/70">
+          <div className="flex items-center gap-1.5 px-1 py-1 text-xs text-[#129472]">
             <Loader2 className="size-3 animate-spin" />
             <span>Wale is thinking…</span>
           </div>
         )}
       </div>
 
-      {/* Reply + Ask Wale controls (always shown when active, or compact Ask button) */}
+      {/* Reply + Ask Wale controls */}
       {isActive ? (
         <div
-          className="mt-2.5 space-y-1.5 border-t border-amber-200/80 pt-2"
+          className="mt-2.5 space-y-1.5 border-t border-[#F4E3B2] pt-2"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center gap-1">
@@ -455,7 +463,7 @@ function CommentBubbleCard({
               onKeyDown={handleKeyDown}
               placeholder="Reply or ask Wale…"
               aria-label="Reply to comment"
-              className="min-w-0 flex-1 rounded-md border border-amber-200 bg-white/95 px-2 py-1 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-amber-400 focus:outline-none"
+              className="min-w-0 flex-1 rounded-md border border-[#F3DC9B] bg-white px-2 py-1 text-xs text-[#1B2838] placeholder:text-[#98ABC0] focus:border-[#129472] focus:outline-none"
             />
             <button
               type="button"
@@ -463,7 +471,7 @@ function CommentBubbleCard({
               onClick={() => void handleSendNote()}
               title="Add reply note (↵)"
               aria-label="Send reply"
-              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-amber-500 text-white hover:bg-amber-600 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-[#E66A86] text-white hover:bg-[#D45271] disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Send className="size-3" />
             </button>
@@ -473,15 +481,15 @@ function CommentBubbleCard({
               type="button"
               disabled={sending || isAsking}
               onClick={() => void handleAsk()}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-amber-300 bg-amber-100/90 px-2 py-1 text-[11px] font-medium text-amber-950 transition-colors hover:bg-amber-200/80 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#129472]/30 bg-[#E3F7F0] px-2 py-1 text-[11px] font-medium text-[#0E6E54] transition-colors hover:bg-[#D0F1E6] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              <Sparkles className="size-3" />
+              <Sparkles className="size-3 text-[#129472]" />
               Ask Wale
             </button>
           </div>
         </div>
       ) : (
-        <div className="mt-2 flex items-center justify-between border-t border-amber-200/50 pt-1.5 text-[11px] text-amber-900/60">
+        <div className="mt-2 flex items-center justify-between border-t border-[#F4E3B2]/70 pt-1.5 text-[11px] text-[#9A6F1B]/75">
           <span>Click to reply</span>
           <button
             type="button"
@@ -491,7 +499,7 @@ function CommentBubbleCard({
               onSelect();
               void onAskWale();
             }}
-            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium text-amber-900 hover:bg-amber-200/60"
+            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[#129472] hover:bg-[#E3F7F0]"
           >
             <Sparkles className="size-3" />
             Ask Wale

@@ -81,7 +81,7 @@ export function FloatingToolbar() {
       data-testid="floating-toolbar"
       role="toolbar"
       aria-label="Text formatting"
-      className="z-50 flex items-center gap-0.5 rounded-lg border border-neutral-200 bg-white/95 p-1 shadow-md backdrop-blur"
+      className="z-50 flex items-center gap-0.5 rounded-lg border border-[#D8E6F2] bg-white/95 p-1 shadow-md backdrop-blur"
     >
       {MARK_BUTTONS.map(({ key, label, icon: Icon }) => {
         const isActive = Boolean(activeMarks[key]);
@@ -97,9 +97,9 @@ export function FloatingToolbar() {
               editor.tf.toggleMark(key);
             }}
             className={cn(
-              "flex size-7 items-center justify-center rounded-md text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-950",
+              "flex size-7 items-center justify-center rounded-md text-[#54687B] transition-colors hover:bg-[#FDEBF0] hover:text-[#A83353]",
               isActive &&
-                "bg-neutral-900 text-white hover:bg-neutral-800 hover:text-white",
+                "bg-[#129472] text-white hover:bg-[#0E7A5E] hover:text-white",
             )}
           >
             <Icon className="size-3.5" />
@@ -107,7 +107,7 @@ export function FloatingToolbar() {
         );
       })}
 
-      <div className="mx-1 h-4 w-px bg-neutral-200" />
+      <div className="mx-1 h-4 w-px bg-[#E1EBF4]" />
 
       {BLOCK_BUTTONS.map(({ type, label, icon: Icon }) => {
         const isActive = activeBlockType === type;
@@ -123,9 +123,9 @@ export function FloatingToolbar() {
               editor.tf.setNodes({ type: isActive ? KEYS.p : type });
             }}
             className={cn(
-              "flex size-7 items-center justify-center rounded-md text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-950",
+              "flex size-7 items-center justify-center rounded-md text-[#54687B] transition-colors hover:bg-[#FDEBF0] hover:text-[#A83353]",
               isActive &&
-                "bg-neutral-900 text-white hover:bg-neutral-800 hover:text-white",
+                "bg-[#129472] text-white hover:bg-[#0E7A5E] hover:text-white",
             )}
           >
             <Icon className="size-3.5" />
@@ -135,7 +135,7 @@ export function FloatingToolbar() {
 
       {commentInteraction && (
         <>
-          <div className="mx-1 h-4 w-px bg-neutral-200" />
+          <div className="mx-1 h-4 w-px bg-[#E1EBF4]" />
           <button
             type="button"
             title="Add comment (⌘⌥M)"
@@ -144,9 +144,9 @@ export function FloatingToolbar() {
               e.preventDefault();
               commentInteraction.startDraftComment();
             }}
-            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100"
+            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[#A83353] transition-colors hover:bg-[#FDEBF0]"
           >
-            <MessageSquarePlus className="size-3.5 text-amber-700" />
+            <MessageSquarePlus className="size-3.5 text-[#E66A86]" />
             <span>Comment</span>
           </button>
         </>

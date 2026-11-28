@@ -26,7 +26,7 @@ export function ParagraphElement(props: PlateElementProps) {
     <PlateElement
       {...props}
       as="p"
-      className="my-2 text-[1.0625rem] leading-[1.8] text-neutral-800"
+      className="my-2 text-[1.0625rem] leading-[1.8] text-[#1B2838]"
     >
       {props.children}
     </PlateElement>
@@ -38,7 +38,7 @@ export function H1Element(props: PlateElementProps) {
     <PlateElement
       {...props}
       as="h1"
-      className="mt-8 mb-3 first:mt-0 text-[2rem] font-bold leading-tight tracking-tight text-neutral-950"
+      className="mt-8 mb-3 first:mt-0 text-[2rem] font-bold leading-tight tracking-tight text-[#14202E]"
     >
       {props.children}
     </PlateElement>
@@ -50,7 +50,7 @@ export function H2Element(props: PlateElementProps) {
     <PlateElement
       {...props}
       as="h2"
-      className="mt-7 mb-2 first:mt-0 text-[1.5rem] font-semibold leading-snug tracking-tight text-neutral-950"
+      className="mt-7 mb-2 first:mt-0 text-[1.5rem] font-semibold leading-snug tracking-tight text-[#172534]"
     >
       {props.children}
     </PlateElement>
@@ -62,7 +62,7 @@ export function H3Element(props: PlateElementProps) {
     <PlateElement
       {...props}
       as="h3"
-      className="mt-6 mb-1.5 first:mt-0 text-[1.2rem] font-semibold leading-snug text-neutral-900"
+      className="mt-6 mb-1.5 first:mt-0 text-[1.2rem] font-semibold leading-snug text-[#1B2838]"
     >
       {props.children}
     </PlateElement>
@@ -74,7 +74,7 @@ export function BlockquoteElement(props: PlateElementProps) {
     <PlateElement
       {...props}
       as="blockquote"
-      className="my-4 border-l-[3px] border-neutral-300 pl-5 italic text-neutral-600"
+      className="my-4 border-l-[3px] border-[#EE89A0] pl-5 italic text-[#516478]"
     >
       {props.children}
     </PlateElement>
@@ -90,8 +90,8 @@ export function HrElement(props: PlateElementProps) {
       <div className="py-5" contentEditable={false}>
         <hr
           className={cn(
-            "mx-auto h-px w-24 border-0 bg-neutral-300 transition-colors",
-            selected && focused && "bg-neutral-500 ring-2 ring-neutral-300",
+            "mx-auto h-px w-24 border-0 bg-[#F3C2CE] transition-colors",
+            selected && focused && "bg-[#129472] ring-2 ring-[#129472]/25",
           )}
         />
       </div>
@@ -105,7 +105,7 @@ export function HighlightLeaf(props: PlateLeafProps) {
     <PlateLeaf
       {...props}
       as="mark"
-      className="rounded-sm bg-amber-100/90 px-0.5 text-inherit"
+      className="rounded-sm bg-[#FDDCE5]/80 px-0.5 text-inherit"
     >
       {props.children}
     </PlateLeaf>
@@ -173,12 +173,12 @@ export function CommentLeaf(props: PlateLeafProps) {
       className={cn(
         "rounded-[2px] border-b-2 transition-colors cursor-pointer",
         isActive
-          ? "bg-amber-300/75 border-amber-500"
+          ? "bg-[#FDE68A]/80 border-[#E0A526]"
           : isHovered
-            ? "bg-amber-200/75 border-amber-400"
+            ? "bg-[#FEF0B3]/80 border-[#E8B84B]"
             : overlapCount > 1
-              ? "bg-amber-300/45 border-amber-300/90"
-              : "bg-amber-200/40 border-amber-300/70 hover:bg-amber-200/65",
+              ? "bg-[#FDE68A]/55 border-[#E8B84B]/90"
+              : "bg-[#FEF3C7]/65 border-[#F3D06E]/80 hover:bg-[#FDE68A]/65",
       )}
     >
       {props.children}

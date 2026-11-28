@@ -3,8 +3,6 @@
 /* Keep the `shadcn` package installed while we import its shared Tailwind helpers here. */
 @import "shadcn/tailwind.css";
 
-@custom-variant dark (&:is(.dark *));
-
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -48,6 +46,49 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+:root {
+  /* Daylight palette: crisp white, pastel sky blue, flamingo pink, and emerald */
+  --brand: #129472;
+  --emerald: #129472;
+  --flamingo: #e66a86;
+  --sky: #8dc2eb;
+
+  --background: #ffffff;
+  --foreground: #1b2838;
+  --card: #ffffff;
+  --card-foreground: #1b2838;
+  --popover: #ffffff;
+  --popover-foreground: #1b2838;
+  --primary: #129472;
+  --primary-foreground: #ffffff;
+  --secondary: #f2f7fc;
+  --secondary-foreground: #1b2838;
+  --muted: #f2f6fb;
+  --muted-foreground: #607285;
+  --accent: #fdebf0;
+  --accent-foreground: #a83353;
+  --destructive: #d44466;
+  --border: #e1ebf4;
+  --input: #d6e4f0;
+  --ring: #129472;
+
+  --chart-1: #129472;
+  --chart-2: #e66a86;
+  --chart-3: #6faee0;
+  --chart-4: #f2a7b8;
+  --chart-5: #607285;
+
+  --radius: 0.625rem;
+  --sidebar: #f6fafe;
+  --sidebar-foreground: #1b2838;
+  --sidebar-primary: #129472;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #fdebf0;
+  --sidebar-accent-foreground: #a83353;
+  --sidebar-border: #e1ebf4;
+  --sidebar-ring: #129472;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
@@ -58,94 +99,33 @@ body {
     sans-serif;
 }
 
-/* Paper */
+/* Luminous pastel sky-blue gently warming into flamingo blush */
+.wale-canvas {
+  background: linear-gradient(155deg, #dfeefb 0%, #eef6fd 52%, #fcecf1 100%);
+}
+
+/* Pure sunlit white essay sheet */
 .paper {
   max-width: 720px;
   background: #ffffff;
-  border-radius: 8px;
+  border: 1px solid #dbe8f3;
+  border-radius: 12px;
   box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.08),
-    0 1px 2px rgba(0, 0, 0, 0.06);
+    0 4px 20px rgba(38, 76, 115, 0.06),
+    0 1px 3px rgba(38, 76, 115, 0.04);
   padding: 3rem 3.5rem;
-  min-height: calc(100vh - 6rem);
+  min-height: calc(100vh - 7rem);
 }
 
 /* Plate editor */
 .wale-editor [data-slate-placeholder="true"] {
-  color: #9ca3af;
+  color: #98abc0;
   opacity: 1 !important;
   top: 0 !important;
 }
 
-:root {
-  --brand: oklch(0.623 0.214 259.815);
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent: oklch(0.97 0 0);
-  --accent-foreground: oklch(0.205 0 0);
-  --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.922 0 0);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
-  --chart-1: oklch(0.809 0.105 251.813);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.546 0.245 262.881);
-  --chart-4: oklch(0.488 0.243 264.376);
-  --chart-5: oklch(0.424 0.199 265.638);
-  --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.145 0 0);
-  --sidebar-primary: oklch(0.205 0 0);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.97 0 0);
-  --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
-  --sidebar-ring: oklch(0.708 0 0);
-}
-
-.dark {
-  --brand: oklch(0.707 0.165 254.624);
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.205 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.205 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.922 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
-  --destructive: oklch(0.704 0.191 22.216);
-  --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.556 0 0);
-  --chart-1: oklch(0.809 0.105 251.813);
-  --chart-2: oklch(0.623 0.214 259.815);
-  --chart-3: oklch(0.546 0.245 262.881);
-  --chart-4: oklch(0.488 0.243 264.376);
-  --chart-5: oklch(0.424 0.199 265.638);
-  --sidebar: oklch(0.205 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.488 0.243 264.376);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.269 0 0);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.556 0 0);
+.wale-editor ::selection {
+  background: rgba(242, 135, 160, 0.24);
 }
 
 @layer base {

@@ -155,6 +155,7 @@ function DraftCommentBubble({
         <button
           type="button"
           onClick={onCancel}
+          title="Cancel (Esc)"
           aria-label="Cancel comment"
           className="cursor-pointer rounded p-0.5 text-[#8B6214]/60 hover:bg-[#FEF3C7] hover:text-[#5C3F0A]"
         >
@@ -171,34 +172,38 @@ function DraftCommentBubble({
         aria-label="New comment"
         className="w-full resize-none rounded-lg border border-[#F3DC9B] bg-white px-2.5 py-1.5 text-sm text-[#1B2838] placeholder:text-[#98ABC0] focus:border-[#129472] focus:outline-none"
       />
-      <div className="mt-2 flex items-center justify-between gap-1.5">
+      <div className="mt-2 flex items-center justify-between gap-2">
         <button
           type="button"
           disabled={!text.trim() || submitting}
           onClick={() => void submit(true)}
           title="Post comment and ask Wale (⌘↵)"
-          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#129472]/30 bg-[#E3F7F0] px-2 py-1 text-xs font-medium text-[#0E6E54] transition-colors hover:bg-[#D0F1E6] disabled:cursor-not-allowed disabled:opacity-40"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#129472]/30 bg-[#E3F7F0] px-2 py-1 text-xs font-medium text-[#0E6E54] transition-colors hover:bg-[#D0F1E6] disabled:cursor-not-allowed disabled:opacity-40"
         >
           <Sparkles className="size-3 text-[#129472]" />
-          Ask Wale
+          <span>Ask Wale</span>
+          <kbd
+            aria-hidden="true"
+            className="rounded bg-[#129472]/12 px-1 py-px font-sans text-[10px] leading-none font-medium text-[#0E6E54]/85"
+          >
+            ⌘↵
+          </kbd>
         </button>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="cursor-pointer rounded-md px-2 py-1 text-xs text-[#8B6214]/75 hover:bg-[#FEF3C7]"
+        <button
+          type="button"
+          disabled={!text.trim() || submitting}
+          onClick={() => void submit(false)}
+          title="Post comment (↵)"
+          className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#E66A86] px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-[#D45271] disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <span>Comment</span>
+          <kbd
+            aria-hidden="true"
+            className="rounded bg-white/20 px-1 py-px font-sans text-[10px] leading-none font-medium text-white/95"
           >
-            Cancel
-          </button>
-          <button
-            type="button"
-            disabled={!text.trim() || submitting}
-            onClick={() => void submit(false)}
-            className="cursor-pointer rounded-md bg-[#E66A86] px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-[#D45271] disabled:cursor-not-allowed disabled:opacity-40"
-          >
-            Comment
-          </button>
-        </div>
+            ↵
+          </kbd>
+        </button>
       </div>
     </div>
   );
@@ -481,10 +486,17 @@ function CommentBubbleCard({
               type="button"
               disabled={sending || isAsking}
               onClick={() => void handleAsk()}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#129472]/30 bg-[#E3F7F0] px-2 py-1 text-[11px] font-medium text-[#0E6E54] transition-colors hover:bg-[#D0F1E6] disabled:cursor-not-allowed disabled:opacity-50"
+              title="Ask Wale (⌘↵)"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#129472]/30 bg-[#E3F7F0] px-2 py-1 text-[11px] font-medium text-[#0E6E54] transition-colors hover:bg-[#D0F1E6] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Sparkles className="size-3 text-[#129472]" />
-              Ask Wale
+              <span>Ask Wale</span>
+              <kbd
+                aria-hidden="true"
+                className="rounded bg-[#129472]/12 px-1 py-px font-sans text-[10px] leading-none font-medium text-[#0E6E54]/85"
+              >
+                ⌘↵
+              </kbd>
             </button>
           </div>
         </div>

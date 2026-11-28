@@ -12,6 +12,7 @@ import {
   Heading2,
   Highlighter,
   Italic,
+  MessageSquarePlus,
   Quote,
   Strikethrough,
   Underline,
@@ -24,6 +25,7 @@ import {
   useEventEditorValue,
 } from "platejs/react";
 import { cn } from "@/lib/utils";
+import { useCommentInteraction } from "./comment-context";
 
 const MARK_BUTTONS = [
   { key: KEYS.bold, label: "Bold", icon: Bold },
@@ -41,12 +43,13 @@ const BLOCK_BUTTONS = [
 
 /**
  * Quiet, selection-anchored formatting pill powered by `@platejs/floating`.
- * Stays completely invisible while drafting and appears only when highlighting text.
+ * Includes formatting controls and a Google Docs-style Comment trigger.
  */
 export function FloatingToolbar() {
   const editor = useEditorRef();
   const editorId = useEditorId();
   const focusedEditorId = useEventEditorValue("focus");
+  const commentInteraction = useCommentInteraction();
 
   const floatingToolbarState = useFloatingToolbarState({
     editorId,
@@ -129,6 +132,25 @@ export function FloatingToolbar() {
           </button>
         );
       })}
+
+      {commentInteraction && (
+        <>
+          <div className="mx-1 h-4 w-px bg-neutral-200" />
+          <button
+            type="button"
+            title="Add comment (⌘⌥M)"
+            aria-label="Comment"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              commentInteraction.startDraftComment();
+            }}
+            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-amber-900 transition-colors hover:bg-amber-100"
+          >
+            <MessageSquarePlus className="size-3.5 text-amber-700" />
+            <span>Comment</span>
+          </button>
+        </>
+      )}
     </div>
   );
 }

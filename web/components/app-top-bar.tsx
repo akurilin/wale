@@ -1,0 +1,150 @@
+"use client";
+
+import { cn } from "@/lib/utils";
+
+/**
+ * VS Code-inspired pane icon: rounded frame with left or right panel section
+ * filled when open and outlined when collapsed.
+ */
+function SidebarPaneIcon({
+  side,
+  active,
+}: {
+  side: "left" | "right";
+  active: boolean;
+}) {
+  return (
+    <svg
+      viewBox="0 0 18 16"
+      fill="none"
+      aria-hidden="true"
+      className="size-[17px]"
+    >
+      <rect
+        x="1.25"
+        y="1.25"
+        width="15.5"
+        height="13.5"
+        rx="2.75"
+        stroke="currentColor"
+        strokeWidth="1.4"
+      />
+      {side === "left" ? (
+        active ? (
+          <path
+            d="M1.25 4C1.25 2.48122 2.48122 1.25 4 1.25H6.5V14.75H4C2.48122 14.75 1.25 13.5188 1.25 12V4Z"
+            fill="currentColor"
+          />
+        ) : (
+          <line
+            x1="6.5"
+            y1="1.5"
+            x2="6.5"
+            y2="14.5"
+            stroke="currentColor"
+            strokeWidth="1.4"
+          />
+        )
+      ) : active ? (
+        <path
+          d="M11.5 1.25H14C15.5188 1.25 16.75 2.48122 16.75 4V12C16.75 13.5188 15.5188 14.75 14 14.75H11.5V1.25Z"
+          fill="currentColor"
+        />
+      ) : (
+        <line
+          x1="11.5"
+          y1="1.5"
+          x2="11.5"
+          y2="14.5"
+          stroke="currentColor"
+          strokeWidth="1.4"
+        />
+      )}
+    </svg>
+  );
+}
+
+/**
+ * Persistent top application bar inspired by VS Code's title bar.
+ * Houses the document identity on the left and unified layout panel toggles
+ * on the right, giving the app one consistent place for workspace chrome.
+ */
+export function AppTopBar({
+  title,
+  isDirty = false,
+  leftOpen,
+  rightOpen,
+  onToggleLeft,
+  onToggleRight,
+}: {
+  title?: string;
+  isDirty?: boolean;
+  leftOpen: boolean;
+  rightOpen: boolean;
+  onToggleLeft: () => void;
+  onToggleRight: () => void;
+}) {
+  return (
+    <header
+      data-testid="app-top-bar"
+      className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-background px-3 select-none"
+    >
+      {/* Left: brand + active document title */}
+      <div className="flex min-w-0 items-center gap-2 text-sm">
+        <span className="font-semibold tracking-tight text-foreground">
+          Wale
+        </span>
+        {title && (
+          <>
+            <span className="text-muted-foreground/40">/</span>
+            <span className="truncate text-muted-foreground" title={title}>
+              {title}
+            </span>
+            {isDirty && (
+              <span
+                title="Unsaved changes"
+                aria-label="Unsaved changes"
+                className="size-1.5 shrink-0 rounded-full bg-amber-500"
+              />
+            )}
+          </>
+        )}
+      </div>
+
+      {/* Right: VS Code-style layout controls */}
+      <div
+        role="group"
+        aria-label="Layout controls"
+        className="flex items-center gap-1"
+      >
+        <button
+          type="button"
+          onClick={onToggleLeft}
+          aria-pressed={leftOpen}
+          aria-label="Toggle documents panel"
+          title={`${leftOpen ? "Hide" : "Show"} documents panel (⌘⇧B)`}
+          className={cn(
+            "flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground",
+            leftOpen ? "text-foreground" : "text-muted-foreground",
+          )}
+        >
+          <SidebarPaneIcon side="left" active={leftOpen} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleRight}
+          aria-pressed={rightOpen}
+          aria-label="Toggle assistant panel"
+          title={`${rightOpen ? "Hide" : "Show"} assistant panel (⌘⌥B)`}
+          className={cn(
+            "flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground",
+            rightOpen ? "text-foreground" : "text-muted-foreground",
+          )}
+        >
+          <SidebarPaneIcon side="right" active={rightOpen} />
+        </button>
+      </div>
+    </header>
+  );
+}

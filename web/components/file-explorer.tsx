@@ -19,10 +19,12 @@ export function FileExplorer({
   activeDocId,
   useTempStorage,
   onSelectDoc,
+  onRenameActive,
 }: {
   activeDocId: string | null;
   useTempStorage: boolean;
   onSelectDoc: (docId: string | null) => void;
+  onRenameActive?: (newTitle: string) => void;
 }) {
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -131,6 +133,9 @@ export function FileExplorer({
     setDocs((prev) =>
       prev.map((d) => (d.id === targetId ? { ...d, title: trimmed } : d)),
     );
+    if (targetId === activeDocId) {
+      onRenameActive?.(trimmed);
+    }
     cancelRename();
 
     const params = new URLSearchParams();

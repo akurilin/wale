@@ -1,7 +1,7 @@
+import { listComments } from "@/lib/document/comments";
 import {
-  documentExists,
   isValidDocumentId,
-  readDocumentValue,
+  readDocumentRecord,
 } from "@/lib/document/storage";
 import { EditorPageClient } from "./editor-page-client";
 import { NoFileSelected } from "./no-file-selected";
@@ -16,8 +16,8 @@ function getSingleParam(
 
 /**
  * Server entry point for the editor page.
- * Documents are addressed by their stable random ID (`?doc=<id>`), so renaming
- * a document's title never changes its URL or reloads the editor.
+ * Loads the document record (title + Plate value) and its open inline comments
+ * directly from Postgres so the editor and margin bubbles mount immediately.
  */
 export default async function Home({
   searchParams,
@@ -32,16 +32,20 @@ export default async function Home({
     return <NoFileSelected useTempStorage={useTempStorage} />;
   }
 
-  if (
-    !isValidDocumentId(docId) ||
-    !(await documentExists(docId, { temporary: useTempStorage }))
-  ) {
+  if (!isValidDocumentId(docId)) {
     return (
       <NoFileSelected useTempStorage={useTempStorage} autoResolve={false} />
     );
   }
 
-  const initialValue = await readDocumentValue(docId, {
+  const record = await readDocumentRecord(docId, { temporary: useTempStorage });
+  if (!record) {
+    return (
+      <NoFileSelected useTempStorage={useTempStorage} autoResolve={false} />
+    );
+  }
+
+  const initialComments = await listComments(docId, {
     temporary: useTempStorage,
   });
 
@@ -49,7 +53,9 @@ export default async function Home({
     <EditorPageClient
       key={docId}
       docId={docId}
-      initialValue={initialValue}
+      initialTitle={record.title}
+      initialValue={record.value}
+      initialComments={initialComments}
       useTempStorage={useTempStorage}
     />
   );

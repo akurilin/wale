@@ -130,21 +130,30 @@ function toAssistantBlock(block: PlateBlock): AssistantDocumentBlock {
   return summary;
 }
 
-function getMarks(leaf: PlateLeaf): Partial<Record<InlineMarkType, true>> {
-  const marks: Partial<Record<InlineMarkType, true>> = {};
+function getLeafFormatProps(leaf: PlateLeaf): Record<string, true> {
+  const props: Record<string, true> = {};
   for (const key of MARK_KEYS) {
-    if (leaf[key]) marks[key] = true;
+    if (leaf[key]) props[key] = true;
   }
-  return marks;
+  for (const [key, value] of Object.entries(leaf)) {
+    if ((key === "comment" || key.startsWith("comment_")) && value === true) {
+      props[key] = true;
+    }
+  }
+  return props;
 }
 
 function sameMarks(a: PlateLeaf, b: PlateLeaf): boolean {
-  return MARK_KEYS.every((key) => Boolean(a[key]) === Boolean(b[key]));
+  const aProps = getLeafFormatProps(a);
+  const bProps = getLeafFormatProps(b);
+  const aKeys = Object.keys(aProps);
+  const bKeys = Object.keys(bProps);
+  return aKeys.length === bKeys.length && aKeys.every((k) => bProps[k]);
 }
 
 function makeLeaf(
   text: string,
-  marks: Partial<Record<InlineMarkType, true>> = {},
+  marks: Record<string, true> = {},
 ): PlateLeaf {
   return { text, ...marks };
 }
@@ -231,7 +240,7 @@ function replaceTextPreservingMarks(
       continue;
     }
 
-    const marks = getMarks(node);
+    const marks = getLeafFormatProps(node);
     if (start < editStart) {
       result.push(makeLeaf(node.text.slice(0, editStart - start), marks));
     }
@@ -276,7 +285,7 @@ function applyMarkToChildren(
       continue;
     }
 
-    const marks = getMarks(node);
+    const marks = getLeafFormatProps(node);
     if (start < from) {
       result.push(makeLeaf(node.text.slice(0, from - start), marks));
     }

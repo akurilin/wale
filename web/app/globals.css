@@ -61,7 +61,6 @@ body {
 /* Paper */
 .paper {
   max-width: 720px;
-  margin: 0 auto;
   background: #ffffff;
   border-radius: 8px;
   box-shadow:

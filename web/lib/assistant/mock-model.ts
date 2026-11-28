@@ -196,6 +196,60 @@ export function createMockAssistantModel() {
   return new MockLanguageModelV3({
     provider: "mock",
     modelId: "mock-document-edit",
+    doGenerate: async ({ prompt }) => {
+      const hasToolResult = Boolean(
+        getToolResult(prompt, "replace_highlighted_text"),
+      );
+      if (hasToolResult) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: "I updated the highlighted passage as requested.",
+            },
+          ],
+          finishReason: { unified: "stop" as const, raw: "stop" },
+          usage: createUsage(),
+          warnings: [],
+        };
+      }
+
+      const userText = getLastUserText(prompt);
+      const rewriteMatch = userText.match(
+        /(?:replace|rewrite|change)\s+(?:this\s+)?(?:to|with)\s*:?\s*(.+)$/i,
+      );
+      if (rewriteMatch) {
+        const newText = rewriteMatch[1].trim().replace(/^"(.*)"$/, "$1");
+        return {
+          content: [
+            {
+              type: "tool-call" as const,
+              toolCallId: "tool-replace-highlighted",
+              toolName: "replace_highlighted_text",
+              input: JSON.stringify({
+                newText,
+                summary: "Revised the highlighted text",
+              }),
+            },
+          ],
+          finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
+          usage: createUsage(),
+          warnings: [],
+        };
+      }
+
+      return {
+        content: [
+          {
+            type: "text" as const,
+            text: "Mock feedback on the highlighted passage.",
+          },
+        ],
+        finishReason: { unified: "stop" as const, raw: "stop" },
+        usage: createUsage(),
+        warnings: [],
+      };
+    },
     doStream: async ({ prompt }) => {
       const readResult = getToolResult<ReadDocumentResult>(
         prompt,

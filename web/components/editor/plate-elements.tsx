@@ -1,8 +1,14 @@
 "use client";
 
 import type { ReactNode } from "react";
+import {
+  getCommentCount,
+  getCommentKeyId,
+  getCommentKeys,
+  getDraftCommentKey,
+} from "@platejs/comment";
 import { isOrderedList } from "@platejs/list";
-import type { TElement } from "platejs";
+import type { TElement, TText } from "platejs";
 import {
   PlateElement,
   type PlateElementProps,
@@ -13,6 +19,7 @@ import {
   useSelected,
 } from "platejs/react";
 import { cn } from "@/lib/utils";
+import { useCommentInteraction } from "./comment-context";
 
 export function ParagraphElement(props: PlateElementProps) {
   return (
@@ -99,6 +106,80 @@ export function HighlightLeaf(props: PlateLeafProps) {
       {...props}
       as="mark"
       className="rounded-sm bg-amber-100/90 px-0.5 text-inherit"
+    >
+      {props.children}
+    </PlateLeaf>
+  );
+}
+
+/**
+ * Renders inline Google Docs-style yellow highlights for commented spans.
+ * Supports overlapping comments (deeper amber tint), active/hover states, and
+ * attaches `data-comment-id` / `data-comment-ids` so the right margin rail can
+ * measure each comment's exact vertical anchor position.
+ */
+export function CommentLeaf(props: PlateLeafProps) {
+  const interaction = useCommentInteraction();
+  const leaf = props.leaf as TText & Record<string, unknown>;
+  const draftKey = getDraftCommentKey();
+  const isDraft = Boolean(leaf[draftKey]);
+
+  const commentIds = getCommentKeys(leaf)
+    .filter((key) => key !== draftKey && leaf[key] === true)
+    .map(getCommentKeyId);
+
+  const primaryId = isDraft ? "draft" : (commentIds.at(-1) ?? null);
+  const overlapCount = getCommentCount(leaf);
+
+  const isActive =
+    isDraft ||
+    (interaction?.activeCommentId !== null &&
+      interaction?.activeCommentId !== undefined &&
+      commentIds.includes(interaction.activeCommentId));
+
+  const isHovered =
+    interaction?.hoveredCommentId !== null &&
+    interaction?.hoveredCommentId !== undefined &&
+    commentIds.includes(interaction.hoveredCommentId);
+
+  return (
+    <PlateLeaf
+      {...props}
+      as="span"
+      attributes={{
+        ...props.attributes,
+        ...(primaryId ? { "data-comment-id": primaryId } : {}),
+        ...(commentIds.length > 0
+          ? { "data-comment-ids": commentIds.join(" ") }
+          : {}),
+        ...(isDraft ? { "data-comment-draft": "true" } : {}),
+        onClick: (e: React.MouseEvent<HTMLSpanElement>) => {
+          if (!isDraft && primaryId && interaction) {
+            e.stopPropagation();
+            interaction.selectComment(primaryId);
+          }
+        },
+        onMouseEnter: () => {
+          if (!isDraft && primaryId && interaction) {
+            interaction.hoverComment(primaryId);
+          }
+        },
+        onMouseLeave: () => {
+          if (!isDraft && primaryId && interaction) {
+            interaction.hoverComment(null);
+          }
+        },
+      }}
+      className={cn(
+        "rounded-[2px] border-b-2 transition-colors cursor-pointer",
+        isActive
+          ? "bg-amber-300/75 border-amber-500"
+          : isHovered
+            ? "bg-amber-200/75 border-amber-400"
+            : overlapCount > 1
+              ? "bg-amber-300/45 border-amber-300/90"
+              : "bg-amber-200/40 border-amber-300/70 hover:bg-amber-200/65",
+      )}
     >
       {props.children}
     </PlateLeaf>

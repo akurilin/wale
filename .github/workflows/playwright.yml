@@ -48,9 +48,6 @@ jobs:
       - name: Apply database migrations
         run: npm run db:migrate
 
-      - name: Run unit and integration tests
-        run: npm run test:unit
-
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 

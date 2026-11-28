@@ -106,6 +106,25 @@ export async function documentExists(
   return rows.length > 0;
 }
 
+/** Loads a document's ID, title, and normalized Plate value in one query. */
+export async function readDocumentRecord(
+  id: string,
+  options: DocumentStorageOptions = {},
+): Promise<{ id: string; title: string; value: PlateValue } | null> {
+  const sql = getSql();
+  const [row] = await sql<Pick<DocumentRow, "id" | "title" | "doc">[]>`
+    select id, title, doc from documents
+    where id = ${id} and is_temporary = ${isTemporary(options)}
+    limit 1
+  `;
+  if (!row) return null;
+  return {
+    id: row.id,
+    title: row.title,
+    value: normalizeDocument(row.doc),
+  };
+}
+
 /** Returns a document's normalized Plate value. */
 export async function readDocumentValue(
   id: string,

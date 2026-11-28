@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AppTopBar } from "@/components/app-top-bar";
 import { FileExplorer } from "@/components/file-explorer";
 import type { DocumentSummary } from "@/lib/document/storage";
 
@@ -9,10 +10,6 @@ const LAST_DOC_KEY = "wale:lastOpenedDocId";
 
 /**
  * Shown when no valid document ID is active.
- * - `autoResolve=true` (default): reopens the last opened document ID from
- *   localStorage, falls back to the first available document, or shows the
- *   empty state.
- * - `autoResolve=false`: skips auto-resolution (used for invalid/missing IDs).
  */
 export function NoFileSelected({
   useTempStorage,
@@ -23,6 +20,8 @@ export function NoFileSelected({
 }) {
   const router = useRouter();
   const [resolved, setResolved] = useState(!autoResolve);
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
 
   const navigateToDoc = (targetId: string) => {
     const params = new URLSearchParams({ doc: targetId });
@@ -79,16 +78,28 @@ export function NoFileSelected({
   if (!resolved) return null;
 
   return (
-    <div className="flex h-screen">
-      <div className="w-[220px] border-r border-border">
-        <FileExplorer
-          activeDocId={null}
-          useTempStorage={useTempStorage}
-          onSelectDoc={handleSelectDoc}
-        />
+    <div className="flex h-screen flex-col">
+      <AppTopBar
+        leftOpen={leftOpen}
+        rightOpen={rightOpen}
+        onToggleLeft={() => setLeftOpen((v) => !v)}
+        onToggleRight={() => setRightOpen((v) => !v)}
+      />
+      <div className="flex min-h-0 flex-1">
+        {leftOpen && (
+          <div className="w-[220px] shrink-0 border-r border-border">
+            <FileExplorer
+              activeDocId={null}
+              useTempStorage={useTempStorage}
+              onSelectDoc={handleSelectDoc}
+            />
+          </div>
+        )}
+        <div className="flex-1 bg-gray-50" />
+        {rightOpen && (
+          <div className="w-[360px] shrink-0 border-l border-border" />
+        )}
       </div>
-      <div className="flex-1 bg-gray-50" />
-      <div className="w-[400px] border-l border-border" />
     </div>
   );
 }

@@ -1,24 +1,12 @@
 import { test, expect } from "@playwright/test";
-import fs from "fs/promises";
-import path from "path";
-import { TEMP_DATA_DIR } from "../lib/document/storage";
-import { serializeEnvelope, emptyMeta } from "../lib/document/envelope";
+import { resetTemporaryDocuments, seedDocument } from "./helpers/storage";
 
 test.describe("File Explorer", () => {
-  const filesToCleanup: string[] = [];
-
   test.afterEach(async () => {
-    for (const filepath of filesToCleanup) {
-      await fs.unlink(filepath).catch(() => {});
-    }
-    filesToCleanup.length = 0;
+    await resetTemporaryDocuments();
   });
 
-  function trackFile(filename: string) {
-    filesToCleanup.push(path.join(TEMP_DATA_DIR, filename));
-  }
-
-  async function createFileOnDisk(filename: string) {
+  async function createDocument(filename: string) {
     const doc = {
       type: "doc",
       content: [
@@ -28,19 +16,14 @@ test.describe("File Explorer", () => {
         },
       ],
     };
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(
-      path.join(TEMP_DATA_DIR, filename),
-      serializeEnvelope(emptyMeta(), doc),
-    );
-    trackFile(filename);
+    await seedDocument(filename, doc);
   }
 
-  test("displays existing files in the data directory", async ({ page }) => {
+  test("displays existing documents", async ({ page }) => {
     const f1 = `test-list-a-${Date.now()}.json`;
     const f2 = `test-list-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     await page.goto(`/?file=${f1}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -52,7 +35,7 @@ test.describe("File Explorer", () => {
 
   test("highlights the currently active file", async ({ page }) => {
     const filename = `test-active-${Date.now()}.json`;
-    await createFileOnDisk(filename);
+    await createDocument(filename);
 
     await page.goto(`/?file=${filename}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -66,8 +49,8 @@ test.describe("File Explorer", () => {
   test("clicking a file navigates to it", async ({ page }) => {
     const f1 = `test-nav-a-${Date.now()}.json`;
     const f2 = `test-nav-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     await page.goto(`/?file=${f1}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -86,7 +69,7 @@ test.describe("File Explorer", () => {
     page,
   }) => {
     const existing = `test-create-ctx-${Date.now()}.json`;
-    await createFileOnDisk(existing);
+    await createDocument(existing);
 
     await page.goto(`/?file=${existing}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -100,18 +83,13 @@ test.describe("File Explorer", () => {
     await expect(async () => {
       expect(page.url()).toContain("file=untitled-");
     }).toPass({ timeout: 5000 });
-
-    // Track for cleanup
-    const url = new URL(page.url());
-    const newFile = url.searchParams.get("file");
-    if (newFile) trackFile(newFile);
   });
 
   test("deleting a file removes it from the list", async ({ page }) => {
     const f1 = `test-del-a-${Date.now()}.json`;
     const f2 = `test-del-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     await page.goto(`/?file=${f1}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -133,8 +111,7 @@ test.describe("File Explorer", () => {
   }) => {
     const original = `test-rename-${Date.now()}.json`;
     const renamed = `test-renamed-${Date.now()}.json`;
-    await createFileOnDisk(original);
-    trackFile(renamed);
+    await createDocument(original);
 
     await page.goto(`/?file=${original}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -168,7 +145,7 @@ test.describe("File Explorer", () => {
 
   test("Escape cancels rename without changing the file", async ({ page }) => {
     const filename = `test-esc-rename-${Date.now()}.json`;
-    await createFileOnDisk(filename);
+    await createDocument(filename);
 
     await page.goto(`/?file=${filename}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -190,8 +167,8 @@ test.describe("File Explorer", () => {
   test("rename shows error for duplicate name", async ({ page }) => {
     const f1 = `test-dup-a-${Date.now()}.json`;
     const f2 = `test-dup-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     await page.goto(`/?file=${f1}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);

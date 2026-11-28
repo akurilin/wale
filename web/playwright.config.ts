@@ -1,7 +1,12 @@
 import { execSync } from "child_process";
 import os from "os";
 import path from "path";
+import { loadEnvConfig } from "@next/env";
 import { defineConfig, devices } from "@playwright/test";
+
+// Specs seed and read documents through the storage layer directly, so the
+// test process needs DATABASE_URL from web/.env just like the dev server.
+loadEnvConfig(__dirname);
 
 const workspaceRoot = path.resolve(__dirname, "..");
 

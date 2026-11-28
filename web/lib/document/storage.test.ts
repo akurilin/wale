@@ -1,10 +1,9 @@
-import fs from "fs/promises";
-import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
-import { parseEnvelope, serializeEnvelope } from "./envelope";
+import { DocumentAlreadyExistsError, DocumentNotFoundError } from "./errors";
 import {
-  TEMP_DATA_DIR,
+  clearTemporaryDocuments,
   deleteDocument,
+  documentExists,
   listDocuments,
   readDocument,
   readDocumentMessages,
@@ -15,428 +14,147 @@ import {
   writeDocumentMessages,
 } from "./storage";
 
-/** All tests use TEMP_DATA_DIR to avoid writing into the repo's data/ folder. */
+/**
+ * Integration tests against the real Postgres database in DATABASE_URL.
+ * Everything runs in the scratch namespace, which is wiped after each test, so
+ * real documents are never touched.
+ */
 const TEMP = { temporary: true } as const;
 
-const testFiles: string[] = [];
-
-function testPath(name: string, baseDir = TEMP_DATA_DIR): string {
-  const filepath = path.join(baseDir, name);
-  testFiles.push(filepath);
-  return filepath;
-}
+const HELLO_DOC = {
+  type: "doc",
+  content: [
+    {
+      type: "paragraph",
+      attrs: { textAlign: null },
+      content: [{ type: "text", text: "Hello" }],
+    },
+  ],
+};
 
 afterEach(async () => {
-  for (const filepath of testFiles) {
-    await fs.unlink(filepath).catch(() => {});
-  }
-  testFiles.length = 0;
+  await clearTemporaryDocuments();
 });
 
-describe("readDocument", () => {
-  it("creates an empty document when file does not exist", async () => {
-    const filename = `test-read-create-${Date.now()}.json`;
-    testPath(filename);
+describe("document lifecycle", () => {
+  it("creates an empty document on first read", async () => {
+    expect(await documentExists("fresh.json", TEMP)).toBe(false);
 
-    const raw = await readDocument(filename, TEMP);
-    const content = JSON.parse(raw);
+    const doc = JSON.parse(await readDocument("fresh.json", TEMP));
 
-    expect(content).toEqual({
-      type: "doc",
-      content: [{ type: "paragraph" }],
+    expect(doc).toEqual({ type: "doc", content: [{ type: "paragraph" }] });
+    expect(await documentExists("fresh.json", TEMP)).toBe(true);
+    expect(await readDocumentMeta("fresh.json", TEMP)).toEqual({ usage: {} });
+    expect(await readDocumentMessages("fresh.json", TEMP)).toEqual([]);
+  });
+
+  it("round-trips content and keeps meta and messages across writes", async () => {
+    await writeDocument("doc.json", HELLO_DOC, TEMP);
+    await updateDocumentMeta("doc.json", TEMP, (meta) => {
+      meta.selectedModel = "claude-sonnet-5-5";
     });
+    await writeDocumentMessages("doc.json", [{ id: "m1" }], TEMP);
 
-    // File should now exist on disk as an envelope
-    const onDisk = await fs.readFile(
-      path.join(TEMP_DATA_DIR, filename),
-      "utf-8",
-    );
-    const envelope = parseEnvelope(onDisk);
-    expect(envelope.doc).toEqual(content);
+    const updated = { type: "doc", content: [{ type: "heading" }] };
+    await writeDocument("doc.json", updated, TEMP);
+
+    expect(JSON.parse(await readDocument("doc.json", TEMP))).toEqual(updated);
+    expect(await readDocumentMeta("doc.json", TEMP)).toEqual({
+      usage: {},
+      selectedModel: "claude-sonnet-5-5",
+    });
+    expect(await readDocumentMessages("doc.json", TEMP)).toEqual([
+      { id: "m1" },
+    ]);
   });
 
-  it("returns content from an existing file", async () => {
-    const filename = `test-read-existing-${Date.now()}.json`;
-    const filepath = testPath(filename);
-    const doc = { type: "doc", content: [{ type: "heading" }] };
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(filepath, JSON.stringify(doc, null, 2));
+  it("writing messages leaves the document content alone", async () => {
+    await writeDocument("doc.json", HELLO_DOC, TEMP);
+    await writeDocumentMessages("doc.json", [{ id: "m1" }, { id: "m2" }], TEMP);
 
-    const raw = await readDocument(filename, TEMP);
-    expect(JSON.parse(raw)).toEqual(doc);
-  });
-});
-
-describe("writeDocument", () => {
-  it("writes pretty-printed JSON and creates the directory", async () => {
-    const filename = `test-write-${Date.now()}.json`;
-    const filepath = testPath(filename);
-    const doc = {
-      type: "doc",
-      content: [
-        {
-          type: "paragraph",
-          content: [{ type: "text", text: "Hello" }],
-        },
-      ],
-    };
-
-    await writeDocument(filename, doc, TEMP);
-
-    const raw = await fs.readFile(filepath, "utf-8");
-    const envelope = parseEnvelope(raw);
-    expect(envelope.doc).toEqual(doc);
-  });
-});
-
-describe("path sanitization", () => {
-  it("strips directory traversal from filename", async () => {
-    const filename = `test-safe-${Date.now()}.json`;
-    testPath(filename);
-
-    // Attempting traversal should still write inside TEMP_DATA_DIR
-    await writeDocument(
-      `../../etc/${filename}`,
-      { type: "doc", content: [] },
-      TEMP,
-    );
-    const raw = await fs.readFile(path.join(TEMP_DATA_DIR, filename), "utf-8");
-    const envelope = parseEnvelope(raw);
-    expect(envelope.doc).toEqual({ type: "doc", content: [] });
-  });
-});
-
-describe("envelope integration", () => {
-  it("writeDocument wraps content in an envelope on disk", async () => {
-    const filename = `test-envelope-write-${Date.now()}.json`;
-    testPath(filename);
-    const doc = { type: "doc", content: [{ type: "paragraph" }] };
-
-    await writeDocument(filename, doc, TEMP);
-
-    const raw = await fs.readFile(path.join(TEMP_DATA_DIR, filename), "utf-8");
-    const envelope = parseEnvelope(raw);
-    expect(envelope.doc).toEqual(doc);
-    expect(envelope.meta).toEqual({ usage: {} });
+    expect(JSON.parse(await readDocument("doc.json", TEMP))).toEqual(HELLO_DOC);
   });
 
-  it("writeDocument preserves existing meta when overwriting content", async () => {
-    const filename = `test-envelope-preserve-${Date.now()}.json`;
-    const filepath = testPath(filename);
-    const doc = { type: "doc", content: [{ type: "paragraph" }] };
-    const meta = {
-      usage: { "claude-haiku-4-5": { inputTokens: 100, outputTokens: 50 } },
-    };
+  it("lists documents alphabetically within the namespace", async () => {
+    await writeDocument("b.json", HELLO_DOC, TEMP);
+    await writeDocument("a.json", HELLO_DOC, TEMP);
 
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(filepath, serializeEnvelope(meta, doc));
-
-    const newDoc = {
-      type: "doc",
-      content: [
-        { type: "paragraph", content: [{ type: "text", text: "Updated" }] },
-      ],
-    };
-    await writeDocument(filename, newDoc, TEMP);
-
-    const raw = await fs.readFile(filepath, "utf-8");
-    const envelope = parseEnvelope(raw);
-    expect(envelope.doc).toEqual(newDoc);
-    expect(envelope.meta).toEqual(meta);
-  });
-
-  it("readDocument returns only the doc portion from an envelope file", async () => {
-    const filename = `test-envelope-read-${Date.now()}.json`;
-    const filepath = testPath(filename);
-    const doc = { type: "doc", content: [{ type: "heading" }] };
-    const meta = {
-      usage: { "claude-haiku-4-5": { inputTokens: 10, outputTokens: 5 } },
-    };
-
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(filepath, serializeEnvelope(meta, doc));
-
-    const raw = await readDocument(filename, TEMP);
-    expect(JSON.parse(raw)).toEqual(doc);
-  });
-});
-
-describe("readDocumentMeta", () => {
-  it("returns meta from an envelope file", async () => {
-    const filename = `test-read-meta-${Date.now()}.json`;
-    const filepath = testPath(filename);
-    const doc = { type: "doc", content: [{ type: "paragraph" }] };
-    const meta = {
-      usage: { "claude-sonnet-4-5": { inputTokens: 200, outputTokens: 80 } },
-    };
-
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(filepath, serializeEnvelope(meta, doc));
-
-    const result = await readDocumentMeta(filename, TEMP);
-    expect(result).toEqual(meta);
-  });
-
-  it("returns empty meta for a bare TipTap file", async () => {
-    const filename = `test-read-meta-bare-${Date.now()}.json`;
-    const filepath = testPath(filename);
-    const doc = { type: "doc", content: [{ type: "paragraph" }] };
-
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(filepath, JSON.stringify(doc, null, 2));
-
-    const result = await readDocumentMeta(filename, TEMP);
-    expect(result).toEqual({ usage: {} });
-  });
-});
-
-describe("listDocuments", () => {
-  it("returns filenames of JSON files in the data directory", async () => {
-    const f1 = `test-list-a-${Date.now()}.json`;
-    const f2 = `test-list-b-${Date.now()}.json`;
-    testPath(f1);
-    testPath(f2);
-
-    await writeDocument(f1, { type: "doc", content: [] }, TEMP);
-    await writeDocument(f2, { type: "doc", content: [] }, TEMP);
-
-    const files = await listDocuments(TEMP);
-    expect(files).toContain(f1);
-    expect(files).toContain(f2);
-  });
-
-  it("ignores non-JSON files", async () => {
-    const jsonFile = `test-list-json-${Date.now()}.json`;
-    const txtFile = `test-list-txt-${Date.now()}.txt`;
-    testPath(jsonFile);
-    testPath(txtFile);
-
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(path.join(TEMP_DATA_DIR, jsonFile), "{}");
-    await fs.writeFile(path.join(TEMP_DATA_DIR, txtFile), "hello");
-
-    const files = await listDocuments(TEMP);
-    expect(files).toContain(jsonFile);
-    expect(files).not.toContain(txtFile);
-  });
-
-  it("returns empty array for an empty directory", async () => {
-    const files = await listDocuments(TEMP);
-    expect(Array.isArray(files)).toBe(true);
-  });
-});
-
-describe("renameDocument", () => {
-  it("renames the file on disk and preserves content", async () => {
-    const oldName = `test-rename-old-${Date.now()}.json`;
-    const newName = `test-rename-new-${Date.now()}.json`;
-    testPath(oldName);
-    testPath(newName);
-
-    const doc = {
-      type: "doc",
-      content: [
-        { type: "paragraph", content: [{ type: "text", text: "Keep me" }] },
-      ],
-    };
-    await writeDocument(oldName, doc, TEMP);
-
-    await renameDocument(oldName, newName, TEMP);
-
-    // Old file should be gone
-    await expect(
-      fs.access(path.join(TEMP_DATA_DIR, oldName)),
-    ).rejects.toThrow();
-
-    // New file should exist with same content
-    const raw = await readDocument(newName, TEMP);
-    expect(JSON.parse(raw)).toEqual(doc);
-  });
-
-  it("throws when target name already exists", async () => {
-    const oldName = `test-rename-src-${Date.now()}.json`;
-    const newName = `test-rename-dst-${Date.now()}.json`;
-    testPath(oldName);
-    testPath(newName);
-
-    await writeDocument(oldName, { type: "doc", content: [] }, TEMP);
-    await writeDocument(newName, { type: "doc", content: [] }, TEMP);
-
-    await expect(renameDocument(oldName, newName, TEMP)).rejects.toThrow(
-      /already exists/,
-    );
-  });
-
-  it("throws when source file does not exist", async () => {
-    await expect(
-      renameDocument(`nonexistent-${Date.now()}.json`, "target.json", TEMP),
-    ).rejects.toThrow();
-  });
-});
-
-describe("deleteDocument", () => {
-  it("removes the file from disk", async () => {
-    const filename = `test-delete-${Date.now()}.json`;
-    const filepath = testPath(filename);
-
-    await writeDocument(filename, { type: "doc", content: [] }, TEMP);
-    await expect(fs.access(filepath)).resolves.toBeUndefined();
-
-    await deleteDocument(filename, TEMP);
-    await expect(fs.access(filepath)).rejects.toThrow();
-  });
-
-  it("throws when file does not exist", async () => {
-    await expect(
-      deleteDocument(`nonexistent-${Date.now()}.json`, TEMP),
-    ).rejects.toThrow();
-  });
-});
-
-describe("readDocumentMessages", () => {
-  it("returns messages from an existing envelope", async () => {
-    const filename = `test-read-msgs-${Date.now()}.json`;
-    const filepath = testPath(filename);
-    const doc = { type: "doc", content: [{ type: "paragraph" }] };
-    const messages = [
-      { id: "1", role: "user", content: "Hello" },
-      { id: "2", role: "assistant", content: "Hi!" },
-    ];
-
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(
-      filepath,
-      serializeEnvelope({ usage: {} }, doc, messages),
-    );
-
-    const result = await readDocumentMessages(filename, TEMP);
-    expect(result).toEqual(messages);
-  });
-
-  it("returns empty array for a file with no messages", async () => {
-    const filename = `test-read-msgs-empty-${Date.now()}.json`;
-    const filepath = testPath(filename);
-    const doc = { type: "doc", content: [{ type: "paragraph" }] };
-
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(filepath, serializeEnvelope({ usage: {} }, doc));
-
-    const result = await readDocumentMessages(filename, TEMP);
-    expect(result).toEqual([]);
-  });
-
-  it("returns empty array for a newly created file", async () => {
-    const filename = `test-read-msgs-new-${Date.now()}.json`;
-    testPath(filename);
-
-    const result = await readDocumentMessages(filename, TEMP);
-    expect(result).toEqual([]);
-  });
-});
-
-describe("writeDocumentMessages", () => {
-  it("persists messages without touching doc content", async () => {
-    const filename = `test-write-msgs-${Date.now()}.json`;
-    testPath(filename);
-    const doc = {
-      type: "doc",
-      content: [
-        { type: "paragraph", content: [{ type: "text", text: "Keep me" }] },
-      ],
-    };
-
-    await writeDocument(filename, doc, TEMP);
-
-    const messages = [{ id: "1", role: "user", content: "Hello" }];
-    await writeDocumentMessages(filename, messages, TEMP);
-
-    const raw = await readDocument(filename, TEMP);
-    expect(JSON.parse(raw)).toEqual(doc);
-
-    const result = await readDocumentMessages(filename, TEMP);
-    expect(result).toEqual(messages);
-  });
-
-  it("preserves existing meta when writing messages", async () => {
-    const filename = `test-write-msgs-meta-${Date.now()}.json`;
-    testPath(filename);
-    const doc = { type: "doc", content: [{ type: "paragraph" }] };
-    const meta = {
-      usage: { "claude-haiku-4-5": { inputTokens: 100, outputTokens: 50 } },
-    };
-
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(
-      path.join(TEMP_DATA_DIR, filename),
-      serializeEnvelope(meta, doc),
-    );
-
-    const messages = [{ id: "1", role: "user", content: "test" }];
-    await writeDocumentMessages(filename, messages, TEMP);
-
-    const readMeta = await readDocumentMeta(filename, TEMP);
-    expect(readMeta).toEqual(meta);
+    expect(await listDocuments(TEMP)).toEqual(["a.json", "b.json"]);
   });
 });
 
 describe("updateDocumentMeta", () => {
-  it("accumulates token usage for a model", async () => {
-    const filename = `test-update-meta-${Date.now()}.json`;
-    testPath(filename);
-    const doc = { type: "doc", content: [{ type: "paragraph" }] };
+  it("does not lose updates when several run at once", async () => {
+    const MODEL = "claude-sonnet-5-5";
+    const CONCURRENT_UPDATES = 10;
+    await writeDocument("usage.json", HELLO_DOC, TEMP);
 
-    await writeDocument(filename, doc, TEMP);
+    // Mirrors several assistant replies finishing together and each adding its
+    // token usage. Without the row lock, some increments would be lost.
+    await Promise.all(
+      Array.from({ length: CONCURRENT_UPDATES }, () =>
+        updateDocumentMeta("usage.json", TEMP, (meta) => {
+          const usage = meta.usage[MODEL] ?? {
+            inputTokens: 0,
+            outputTokens: 0,
+          };
+          meta.usage[MODEL] = {
+            inputTokens: usage.inputTokens + 1,
+            outputTokens: usage.outputTokens + 2,
+          };
+        }),
+      ),
+    );
 
-    await updateDocumentMeta(filename, TEMP, (meta) => {
-      const existing = meta.usage["claude-haiku-4-5"];
-      meta.usage["claude-haiku-4-5"] = {
-        inputTokens: (existing?.inputTokens ?? 0) + 500,
-        outputTokens: (existing?.outputTokens ?? 0) + 100,
-      };
-    });
-
-    const meta1 = await readDocumentMeta(filename, TEMP);
-    expect(meta1.usage["claude-haiku-4-5"]).toEqual({
-      inputTokens: 500,
-      outputTokens: 100,
-    });
-
-    await updateDocumentMeta(filename, TEMP, (meta) => {
-      const existing = meta.usage["claude-haiku-4-5"];
-      meta.usage["claude-haiku-4-5"] = {
-        inputTokens: (existing?.inputTokens ?? 0) + 200,
-        outputTokens: (existing?.outputTokens ?? 0) + 50,
-      };
-    });
-
-    const meta2 = await readDocumentMeta(filename, TEMP);
-    expect(meta2.usage["claude-haiku-4-5"]).toEqual({
-      inputTokens: 700,
-      outputTokens: 150,
+    expect((await readDocumentMeta("usage.json", TEMP)).usage[MODEL]).toEqual({
+      inputTokens: CONCURRENT_UPDATES,
+      outputTokens: CONCURRENT_UPDATES * 2,
     });
   });
+});
 
-  it("works on a bare TipTap file", async () => {
-    const filename = `test-update-meta-bare-${Date.now()}.json`;
-    const filepath = testPath(filename);
-    const doc = { type: "doc", content: [{ type: "paragraph" }] };
+describe("renameDocument", () => {
+  it("moves content, meta, and messages to the new name", async () => {
+    await writeDocument("old.json", HELLO_DOC, TEMP);
+    await writeDocumentMessages("old.json", [{ id: "m1" }], TEMP);
 
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(filepath, JSON.stringify(doc, null, 2));
+    await renameDocument("old.json", "new.json", TEMP);
 
-    await updateDocumentMeta(filename, TEMP, (meta) => {
-      meta.usage["claude-haiku-4-5"] = {
-        inputTokens: 300,
-        outputTokens: 75,
-      };
-    });
+    expect(await documentExists("old.json", TEMP)).toBe(false);
+    expect(JSON.parse(await readDocument("new.json", TEMP))).toEqual(HELLO_DOC);
+    expect(await readDocumentMessages("new.json", TEMP)).toEqual([
+      { id: "m1" },
+    ]);
+  });
 
-    const raw = await fs.readFile(filepath, "utf-8");
-    const envelope = parseEnvelope(raw);
-    expect(envelope.doc).toEqual(doc);
-    expect(envelope.meta.usage["claude-haiku-4-5"]).toEqual({
-      inputTokens: 300,
-      outputTokens: 75,
-    });
+  it("refuses to overwrite an existing document", async () => {
+    await writeDocument("a.json", HELLO_DOC, TEMP);
+    await writeDocument("b.json", HELLO_DOC, TEMP);
+
+    await expect(renameDocument("a.json", "b.json", TEMP)).rejects.toThrow(
+      DocumentAlreadyExistsError,
+    );
+  });
+
+  it("throws when the source does not exist", async () => {
+    await expect(
+      renameDocument("missing.json", "new.json", TEMP),
+    ).rejects.toThrow(DocumentNotFoundError);
+  });
+});
+
+describe("deleteDocument", () => {
+  it("removes the document", async () => {
+    await writeDocument("doomed.json", HELLO_DOC, TEMP);
+
+    await deleteDocument("doomed.json", TEMP);
+
+    expect(await documentExists("doomed.json", TEMP)).toBe(false);
+  });
+
+  it("throws when the document does not exist", async () => {
+    await expect(deleteDocument("missing.json", TEMP)).rejects.toThrow(
+      DocumentNotFoundError,
+    );
   });
 });

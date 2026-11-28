@@ -1,24 +1,12 @@
 import { test, expect } from "@playwright/test";
-import fs from "fs/promises";
-import path from "path";
-import { TEMP_DATA_DIR } from "../lib/document/storage";
-import { serializeEnvelope, emptyMeta } from "../lib/document/envelope";
+import { resetTemporaryDocuments, seedDocument } from "./helpers/storage";
 
 test.describe("Chat History", () => {
-  const filesToCleanup: string[] = [];
-
   test.afterEach(async () => {
-    for (const filepath of filesToCleanup) {
-      await fs.unlink(filepath).catch(() => {});
-    }
-    filesToCleanup.length = 0;
+    await resetTemporaryDocuments();
   });
 
-  function trackFile(filename: string) {
-    filesToCleanup.push(path.join(TEMP_DATA_DIR, filename));
-  }
-
-  async function createFileOnDisk(filename: string) {
+  async function createDocument(filename: string) {
     const doc = {
       type: "doc",
       content: [
@@ -28,17 +16,12 @@ test.describe("Chat History", () => {
         },
       ],
     };
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(
-      path.join(TEMP_DATA_DIR, filename),
-      serializeEnvelope(emptyMeta(), doc),
-    );
-    trackFile(filename);
+    await seedDocument(filename, doc);
   }
 
   test("a new file starts with an empty chat thread", async ({ page }) => {
     const filename = `test-empty-chat-${Date.now()}.json`;
-    await createFileOnDisk(filename);
+    await createDocument(filename);
 
     await page.goto(`/?file=${filename}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -59,8 +42,8 @@ test.describe("Chat History", () => {
   }) => {
     const f1 = `test-chat-a-${Date.now()}.json`;
     const f2 = `test-chat-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     // Open file 1 and send a message
     await page.goto(`/?file=${f1}&tmp=true`);

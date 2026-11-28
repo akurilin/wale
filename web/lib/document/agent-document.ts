@@ -5,6 +5,7 @@ import {
   type DocumentStorageOptions,
   writeDocument,
 } from "./storage";
+import { canonicalJsonString } from "./canonical-json";
 
 type AssistantDocumentBlockType = "blockquote" | "heading" | "paragraph";
 type AssistantTextBlockType = "heading" | "paragraph";
@@ -108,12 +109,14 @@ export type EditDocumentResult =
 export type ApplyDocumentEditsResult = EditDocumentResult;
 
 /**
- * Produces the optimistic concurrency token for the raw on-disk document.
- * We hash the serialized JSON rather than the parsed tree so any write that
- * changes the file contents invalidates stale assistant edits.
+ * Produces the optimistic concurrency token for a document: a hash of its
+ * key-sorted JSON. Any change to content invalidates stale assistant edits,
+ * while key-order differences introduced by `jsonb` storage do not.
  */
-function getRevision(raw: string): string {
-  return createHash("sha256").update(raw).digest("hex");
+function getRevision(document: JSONContent): string {
+  return createHash("sha256")
+    .update(canonicalJsonString(document))
+    .digest("hex");
 }
 
 /**
@@ -122,14 +125,6 @@ function getRevision(raw: string): string {
  */
 function parseDocument(raw: string): JSONContent {
   return JSON.parse(raw) as JSONContent;
-}
-
-/**
- * Serializes the in-memory TipTap tree in the same stable shape the storage
- * layer writes to disk so revision hashes match persisted document contents.
- */
-function serializeDocument(document: JSONContent): string {
-  return JSON.stringify(document, null, 2);
 }
 
 /**
@@ -694,7 +689,7 @@ export async function readDocumentForAssistant(
   const document = parseDocument(raw);
 
   return {
-    revision: getRevision(raw),
+    revision: getRevision(document),
     blocks: getAssistantBlocks(document),
   };
 }
@@ -709,7 +704,8 @@ export async function editDocument(
   options: DocumentStorageOptions = {},
 ): Promise<EditDocumentResult> {
   const raw = await readDocument(filename, options);
-  const currentRevision = getRevision(raw);
+  const document = parseDocument(raw);
+  const currentRevision = getRevision(document);
 
   if (currentRevision !== input.baseRevision) {
     return {
@@ -719,7 +715,6 @@ export async function editDocument(
     };
   }
 
-  const document = parseDocument(raw);
   const nextDocument = structuredClone(document);
   const updatedBlockIds: string[] = [];
 
@@ -745,7 +740,7 @@ export async function editDocument(
 
   return {
     ok: true,
-    revision: getRevision(serializeDocument(nextDocument)),
+    revision: getRevision(nextDocument),
     updatedBlocks: updatedBlockIds.flatMap((blockId) => {
       const block = getAssistantBlock(nextDocument, blockId);
       return block ? [block] : [];

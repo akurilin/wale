@@ -21,6 +21,7 @@ coverage/
 
 # env files
 .env*
+!.env.example
 
 # debug
 npm-debug.log*
@@ -50,8 +51,6 @@ web/playwright-report/
 web/blob-report/
 web/playwright/.cache/
 
-# document data (local file persistence)
-data/
 
 # OS
 .DS_Store

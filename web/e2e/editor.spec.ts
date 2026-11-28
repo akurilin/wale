@@ -1,10 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import type { JSONContent } from "@tiptap/core";
-import fs from "fs/promises";
 import os from "os";
-import path from "path";
-import { TEMP_DATA_DIR } from "../lib/document/storage";
-import { emptyMeta, serializeEnvelope } from "../lib/document/envelope";
+import { resetTemporaryDocuments, seedDocument } from "./helpers/storage";
 
 const mod = os.platform() === "darwin" ? "Meta" : "Control";
 const emptyDocument: JSONContent = {
@@ -25,24 +22,16 @@ function getNodeText(node: JSONContent | undefined): string | undefined {
 }
 
 test.describe("TipTap Editor", () => {
-  const filesToCleanup: string[] = [];
-
   test.afterEach(async () => {
-    for (const filepath of filesToCleanup) {
-      await fs.unlink(filepath).catch(() => {});
-    }
-    filesToCleanup.length = 0;
+    await resetTemporaryDocuments();
   });
 
   test.beforeEach(async ({ page }) => {
     const filename = `editor-${Date.now()}-${Math.random()
       .toString(36)
       .slice(2)}.json`;
-    const filepath = path.join(TEMP_DATA_DIR, filename);
-    filesToCleanup.push(filepath);
 
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(filepath, serializeEnvelope(emptyMeta(), emptyDocument));
+    await seedDocument(filename, emptyDocument);
 
     await page.goto(`/?file=${filename}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);

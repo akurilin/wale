@@ -27,7 +27,8 @@ The live codebase is still early, but it already includes:
 - a TipTap-based rich text editor
 - a document-aware assistant panel
 - backend document editing for assistant-driven rewrites and formatting changes
-- local file-backed document storage for development and tests
+- Postgres-backed document storage
+- a Render Blueprint (`render.yaml`) for deployment
 - unit and end-to-end test coverage
 
 Today the app is centered on a single-document editing loop. Some larger product ideas exist elsewhere in the repo, but this README is meant to describe what is actually implemented now.
@@ -46,23 +47,26 @@ Today the app is centered on a single-document editing loop. Some larger product
 ## Repository Layout
 
 - `web/` — the main application
-- `supabase/` — local Supabase config and migration work for the longer-term backend direction
+- `web/db/migrations/` — SQL schema migrations
+- `render.yaml` — Render deployment Blueprint
 - `docs/` — planning notes and exploratory docs
-- `data/` — local document storage used by the app outside temporary test files
 
 ## Getting Started
 
 This project uses Node 22. Run Node-based commands from `web/` through the repository wrapper script.
 
+You also need a Postgres 17+ database. Copy `web/.env.example` to `web/.env`, set `DATABASE_URL` and `ANTHROPIC_API_KEY`, then:
+
 ```bash
 cd web
 ./scripts/with-node.sh npm install
+./scripts/with-node.sh npm run db:migrate
 ./scripts/with-node.sh npm run dev
 ```
 
 Then open [http://localhost:3000](http://localhost:3000).
 
-If no file is specified, the app redirects to a default document. During development, documents are currently stored as TipTap JSON on disk rather than in a hosted database.
+If no file is specified, the app opens the first available document. Documents are stored as TipTap JSON (`jsonb`) in Postgres.
 
 ## Common Commands
 
@@ -74,6 +78,7 @@ Run these from `web/`:
 ./scripts/with-node.sh npm run lint
 ./scripts/with-node.sh npm run format
 ./scripts/with-node.sh npm run typecheck
+./scripts/with-node.sh npm run db:migrate
 ./scripts/with-node.sh npm run test:unit
 ./scripts/with-node.sh npm run test:e2e
 ```
@@ -82,7 +87,7 @@ Run these from `web/`:
 
 The repository has two main test layers:
 
-- `test:unit` for fast backend and runtime coverage with Vitest
+- `test:unit` for backend coverage with Vitest; storage tests run against the real database
 - `test:e2e` for full browser coverage with Playwright
 
 Both test runners are configured to run sequentially by default for predictable local results.
@@ -98,4 +103,4 @@ That means the assistant is working with the real document, not with a stale cli
 
 ## Status
 
-Wale is an active prototype. The current implementation is strongest around editor behavior, document persistence, and assistant-driven editing. Broader collaboration, versioning, and hosted backend work are still evolving.
+Wale is an active prototype. The current implementation is strongest around editor behavior, document persistence, and assistant-driven editing. There is no authentication yet: anyone with the URL can read and edit every document. Collaboration, versioning, and auth are still to come.

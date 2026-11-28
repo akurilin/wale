@@ -1,46 +1,17 @@
-import fs from "fs/promises";
-import path from "path";
-import {
-  type DocumentMeta,
-  emptyMeta,
-  parseEnvelope,
-  serializeEnvelope,
-} from "./envelope";
-
-export const DATA_DIR = path.resolve(process.cwd(), "..", "data");
-export const TEMP_DATA_DIR = path.resolve("/tmp", "wale");
+import { getSql } from "@/lib/db/client";
+import { type DocumentMeta } from "./envelope";
+import { DocumentAlreadyExistsError, DocumentNotFoundError } from "./errors";
 
 /**
  * Regex for valid document filenames: one or more alphanumerics, hyphens, or
- * underscores, followed by `.json`. No spaces, path separators, or shell-unsafe
- * characters are allowed.
+ * underscores, followed by `.json`. Document handles still look like the
+ * filenames they were in the file-backed era because they appear in URLs and
+ * the file explorer.
  */
 const VALID_FILENAME_RE = /^[a-zA-Z0-9_-]+\.json$/;
 
-/**
- * Returns true when `name` is a safe, well-formed document filename.
- * Rejects path traversal, empty strings, and names with characters that could
- * cause trouble on the filesystem or in URLs.
- */
-export function isValidFilename(name: string): boolean {
-  return VALID_FILENAME_RE.test(name);
-}
-
-/**
- * Checks whether a document file exists on disk without creating it.
- */
-export async function documentExists(
-  filename: string,
-  options: DocumentStorageOptions = {},
-): Promise<boolean> {
-  const filepath = resolveDocPath(filename, options);
-  try {
-    await fs.access(filepath);
-    return true;
-  } catch {
-    return false;
-  }
-}
+/** Postgres SQLSTATE for unique_violation (a rename onto an existing name). */
+const PG_UNIQUE_VIOLATION = "23505";
 
 const EMPTY_DOCUMENT = {
   type: "doc" as const,
@@ -48,212 +19,261 @@ const EMPTY_DOCUMENT = {
 };
 
 export type DocumentStorageOptions = {
+  /**
+   * Targets the scratch namespace used by tests and `?tmp=true` URLs instead
+   * of the real workspace. Both live in the same `documents` table.
+   */
   temporary?: boolean;
 };
 
+type DocumentRow = {
+  doc: unknown;
+  meta: DocumentMeta;
+  messages: unknown[];
+};
+
 /**
- * Chooses between the checked-in data directory and the temporary scratch
- * directory used during local development and tests.
+ * Returns true when `name` is a safe, well-formed document filename.
+ * Rejects path traversal, empty strings, and names with characters that could
+ * cause trouble in URLs.
  */
-function getDocumentDirectory({
-  temporary = false,
-}: DocumentStorageOptions): string {
-  return temporary ? TEMP_DATA_DIR : DATA_DIR;
+export function isValidFilename(name: string): boolean {
+  return VALID_FILENAME_RE.test(name);
+}
+
+/** Resolves the namespace flag stored in the `is_temporary` column. */
+function isTemporary({ temporary = false }: DocumentStorageOptions): boolean {
+  return temporary;
 }
 
 /**
- * Resolves a user-supplied filename to a safe on-disk path.
- * We intentionally strip directory segments with `basename` because document
- * handles come from URLs and should never escape the storage root.
+ * Serializes a TipTap tree the way the editor and API expect: pretty-printed
+ * JSON. Key order may differ from what was written because Postgres `jsonb`
+ * normalizes it, so callers must not hash this string (see agent-document).
  */
-function resolveDocPath(
+function serializeDoc(doc: unknown): string {
+  return JSON.stringify(doc, null, 2);
+}
+
+/**
+ * Loads a document row, creating an empty document first if it does not exist
+ * yet so the rest of the app doesn't need a separate bootstrap path.
+ * The CTE does both in one round trip: when the insert wins, `created` returns
+ * the new row; otherwise the existing row comes from the second select.
+ */
+async function loadOrCreateRow(
+  filename: string,
+  options: DocumentStorageOptions,
+): Promise<DocumentRow> {
+  const sql = getSql();
+  const temporary = isTemporary(options);
+
+  const [row] = await sql<DocumentRow[]>`
+    with created as (
+      insert into documents (is_temporary, filename, doc)
+      values (${temporary}, ${filename}, ${sql.json(EMPTY_DOCUMENT)})
+      on conflict do nothing
+      returning doc, meta, messages
+    )
+    select doc, meta, messages from created
+    union all
+    select doc, meta, messages from documents
+    where is_temporary = ${temporary} and filename = ${filename}
+    limit 1
+  `;
+  return row;
+}
+
+/** Checks whether a document exists without creating it. */
+export async function documentExists(
   filename: string,
   options: DocumentStorageOptions = {},
-): string {
-  const safe = path.basename(filename);
-  if (!safe) throw new Error("Invalid filename.");
-  return path.join(getDocumentDirectory(options), safe);
+): Promise<boolean> {
+  const sql = getSql();
+  const rows = await sql`
+    select 1 from documents
+    where is_temporary = ${isTemporary(options)} and filename = ${filename}
+  `;
+  return rows.length > 0;
 }
 
 /**
- * Reads the raw file content and returns it as a string. If the file does not
- * exist, creates an empty envelope and persists it so the rest of the app
- * doesn't need a separate bootstrap path.
- */
-async function readRawFile(
-  filename: string,
-  options: DocumentStorageOptions = {},
-): Promise<string> {
-  const filepath = resolveDocPath(filename, options);
-  const documentDirectory = getDocumentDirectory(options);
-
-  try {
-    return await fs.readFile(filepath, "utf-8");
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      const content = serializeEnvelope(emptyMeta(), EMPTY_DOCUMENT);
-      await fs.mkdir(documentDirectory, { recursive: true });
-      await fs.writeFile(filepath, content);
-      return content;
-    }
-    throw error;
-  }
-}
-
-/**
- * Reads a document from storage and returns only the TipTap doc portion.
- * Callers (the editor, the API) never see the envelope metadata — they get the
- * same JSON shape they've always expected.
+ * Returns the TipTap doc as pretty-printed JSON, creating an empty document if
+ * it does not exist. Callers (the editor, the API) only ever see the doc, never
+ * the metadata or chat messages stored beside it.
  */
 export async function readDocument(
   filename: string,
   options: DocumentStorageOptions = {},
 ): Promise<string> {
-  const raw = await readRawFile(filename, options);
-  const { doc } = parseEnvelope(raw);
-  return JSON.stringify(doc, null, 2);
+  const { doc } = await loadOrCreateRow(filename, options);
+  return serializeDoc(doc);
 }
 
 /**
- * Returns the metadata portion of a document's envelope. Creates the file with
- * empty meta if it does not exist yet.
+ * Returns a document's metadata (token usage, selected model), creating the
+ * document with empty metadata if it does not exist yet.
  */
 export async function readDocumentMeta(
   filename: string,
   options: DocumentStorageOptions = {},
 ): Promise<DocumentMeta> {
-  const raw = await readRawFile(filename, options);
-  return parseEnvelope(raw).meta;
+  const { meta } = await loadOrCreateRow(filename, options);
+  return meta;
 }
 
 /**
- * Persists a TipTap JSON document to disk inside an envelope. If the file
- * already contains an envelope with metadata, the metadata is preserved.
+ * Replaces a document's TipTap content, creating the document if needed.
+ * Metadata and chat messages are left as they are.
  */
 export async function writeDocument(
   filename: string,
   content: unknown,
   options: DocumentStorageOptions = {},
 ): Promise<void> {
-  const filepath = resolveDocPath(filename, options);
-  const documentDirectory = getDocumentDirectory(options);
-
-  // Preserve existing meta and messages if the file already exists
-  let meta = emptyMeta();
-  let messages: unknown[] = [];
-  try {
-    const existing = await fs.readFile(filepath, "utf-8");
-    const envelope = parseEnvelope(existing);
-    meta = envelope.meta;
-    messages = envelope.messages;
-  } catch {
-    // File doesn't exist yet — use empty defaults
-  }
-
-  await fs.mkdir(documentDirectory, { recursive: true });
-  await fs.writeFile(filepath, serializeEnvelope(meta, content, messages));
+  const sql = getSql();
+  await sql`
+    insert into documents (is_temporary, filename, doc)
+    values (${isTemporary(options)}, ${filename}, ${sql.json(content as never)})
+    on conflict (is_temporary, filename)
+    do update set doc = excluded.doc, updated_at = now()
+  `;
 }
 
 /**
- * Atomically reads the document envelope, applies a mutating callback to its
- * metadata, and writes it back. The document content is left untouched.
+ * Reads, mutates, and writes back a document's metadata in one transaction.
+ * The row lock (`for update`) keeps two concurrent usage updates, such as two
+ * assistant replies finishing together, from overwriting each other.
  */
 export async function updateDocumentMeta(
   filename: string,
   options: DocumentStorageOptions = {},
   updater: (meta: DocumentMeta) => void,
 ): Promise<void> {
-  const filepath = resolveDocPath(filename, options);
-  const raw = await readRawFile(filename, options);
-  const { meta, doc, messages } = parseEnvelope(raw);
+  await loadOrCreateRow(filename, options);
 
-  updater(meta);
+  const temporary = isTemporary(options);
+  await getSql().begin(async (tx) => {
+    const [row] = await tx<Pick<DocumentRow, "meta">[]>`
+      select meta from documents
+      where is_temporary = ${temporary} and filename = ${filename}
+      for update
+    `;
+    if (!row) throw new DocumentNotFoundError(filename);
 
-  await fs.writeFile(filepath, serializeEnvelope(meta, doc, messages));
+    const meta = row.meta;
+    updater(meta);
+
+    await tx`
+      update documents
+      set meta = ${tx.json(meta as never)}, updated_at = now()
+      where is_temporary = ${temporary} and filename = ${filename}
+    `;
+  });
 }
 
-/**
- * Returns all JSON document filenames in the storage directory. Non-JSON files
- * (like .DS_Store) are excluded. Creates the directory if it doesn't exist.
- */
+/** Returns every document filename in the namespace, alphabetically. */
 export async function listDocuments(
   options: DocumentStorageOptions = {},
 ): Promise<string[]> {
-  const dir = getDocumentDirectory(options);
-  try {
-    const entries = await fs.readdir(dir);
-    return entries.filter((name) => name.endsWith(".json"));
-  } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      await fs.mkdir(dir, { recursive: true });
-      return [];
-    }
-    throw error;
-  }
+  const sql = getSql();
+  const rows = await sql<{ filename: string }[]>`
+    select filename from documents
+    where is_temporary = ${isTemporary(options)}
+    order by filename
+  `;
+  return rows.map((row) => row.filename);
 }
 
 /**
- * Renames a document file on disk. Throws if the target name already exists
- * or the source does not exist. The full envelope (doc, meta, messages) moves
- * intact since it's a filesystem-level rename.
+ * Renames a document, keeping its content, metadata, and messages.
+ * Throws DocumentAlreadyExistsError if the target name is taken and
+ * DocumentNotFoundError if the source does not exist.
  */
 export async function renameDocument(
   oldName: string,
   newName: string,
   options: DocumentStorageOptions = {},
 ): Promise<void> {
-  const oldPath = resolveDocPath(oldName, options);
-  const newPath = resolveDocPath(newName, options);
+  const sql = getSql();
+  const temporary = isTemporary(options);
 
-  // Check target doesn't already exist
+  let rows;
   try {
-    await fs.access(newPath);
-    throw new Error(`File "${newName}" already exists.`);
+    rows = await sql`
+      update documents
+      set filename = ${newName}, updated_at = now()
+      where is_temporary = ${temporary} and filename = ${oldName}
+      returning 1
+    `;
   } catch (error: unknown) {
-    if (error instanceof Error && error.message.includes("already exists")) {
-      throw error;
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === PG_UNIQUE_VIOLATION
+    ) {
+      throw new DocumentAlreadyExistsError(newName);
     }
-    // ENOENT is expected — target doesn't exist, safe to proceed
+    throw error;
   }
 
-  await fs.rename(oldPath, newPath);
+  if (rows.length === 0) throw new DocumentNotFoundError(oldName);
 }
 
-/**
- * Deletes a document file from disk. Throws if the file does not exist.
- */
+/** Deletes a document. Throws DocumentNotFoundError if it does not exist. */
 export async function deleteDocument(
   filename: string,
   options: DocumentStorageOptions = {},
 ): Promise<void> {
-  const filepath = resolveDocPath(filename, options);
-  await fs.unlink(filepath);
+  const sql = getSql();
+  const rows = await sql`
+    delete from documents
+    where is_temporary = ${isTemporary(options)} and filename = ${filename}
+    returning 1
+  `;
+  if (rows.length === 0) throw new DocumentNotFoundError(filename);
 }
 
 /**
- * Returns the persisted chat messages from a document's envelope.
- * Creates the file with an empty document if it doesn't exist yet.
+ * Returns a document's persisted chat messages, creating the document if it
+ * does not exist yet.
  */
 export async function readDocumentMessages(
   filename: string,
   options: DocumentStorageOptions = {},
 ): Promise<unknown[]> {
-  const raw = await readRawFile(filename, options);
-  return parseEnvelope(raw).messages;
+  const { messages } = await loadOrCreateRow(filename, options);
+  return messages;
 }
 
 /**
- * Persists chat messages into the document envelope without touching the
- * document content or metadata.
+ * Replaces a document's chat messages without touching its content or
+ * metadata, creating the document if needed.
  */
 export async function writeDocumentMessages(
   filename: string,
   messages: unknown[],
   options: DocumentStorageOptions = {},
 ): Promise<void> {
-  const filepath = resolveDocPath(filename, options);
-  const raw = await readRawFile(filename, options);
-  const { meta, doc } = parseEnvelope(raw);
+  const sql = getSql();
+  await sql`
+    insert into documents (is_temporary, filename, doc, messages)
+    values (
+      ${isTemporary(options)},
+      ${filename},
+      ${sql.json(EMPTY_DOCUMENT)},
+      ${sql.json(messages as never)}
+    )
+    on conflict (is_temporary, filename)
+    do update set messages = excluded.messages, updated_at = now()
+  `;
+}
 
-  await fs.writeFile(filepath, serializeEnvelope(meta, doc, messages));
+/**
+ * Deletes every document in the scratch namespace. Tests call this to start
+ * from a clean slate; it never touches the real workspace.
+ */
+export async function clearTemporaryDocuments(): Promise<void> {
+  const sql = getSql();
+  await sql`delete from documents where is_temporary = true`;
 }

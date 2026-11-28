@@ -9,6 +9,7 @@ export default defineConfig({
   },
   test: {
     environment: "node",
+    setupFiles: ["./vitest.setup.ts"],
     include: ["**/*.test.ts"],
     exclude: ["e2e/**", "node_modules/**", ".next/**", "playwright-report/**"],
     fileParallelism: false,

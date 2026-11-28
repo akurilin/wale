@@ -1,37 +1,33 @@
-import fs from "fs/promises";
-import path from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { JSONContent } from "@tiptap/core";
-import { parseEnvelope } from "./envelope";
-import { TEMP_DATA_DIR } from "./storage";
+import {
+  clearTemporaryDocuments,
+  readDocument,
+  writeDocument,
+} from "./storage";
 import {
   applyDocumentEdits,
   editDocument,
   readDocumentForAssistant,
 } from "./agent-document";
 
-const testFiles: string[] = [];
+const TEMP = { temporary: true } as const;
 
-function registerTempFile(name: string): string {
-  const filepath = path.join(TEMP_DATA_DIR, name);
-  testFiles.push(filepath);
-  return filepath;
-}
-
+/** Seeds a scratch document for the assistant helpers to operate on. */
 async function writeTempDocument(
   filename: string,
   content: JSONContent,
 ): Promise<void> {
-  const filepath = registerTempFile(filename);
-  await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-  await fs.writeFile(filepath, JSON.stringify(content, null, 2));
+  await writeDocument(filename, content, TEMP);
+}
+
+/** Reads back what storage holds after an assistant edit. */
+async function readStoredDocument(filename: string): Promise<JSONContent> {
+  return JSON.parse(await readDocument(filename, TEMP)) as JSONContent;
 }
 
 afterEach(async () => {
-  for (const filepath of testFiles) {
-    await fs.unlink(filepath).catch(() => {});
-  }
-  testFiles.length = 0;
+  await clearTemporaryDocuments();
 });
 
 describe("readDocumentForAssistant", () => {
@@ -83,7 +79,6 @@ describe("readDocumentForAssistant", () => {
 
   it("keeps the empty starter paragraph addressable", async () => {
     const filename = `assistant-empty-${Date.now()}.json`;
-    registerTempFile(filename);
 
     const result = await readDocumentForAssistant(filename, {
       temporary: true,
@@ -96,7 +91,6 @@ describe("readDocumentForAssistant", () => {
 describe("applyDocumentEdits", () => {
   it("replaces a paragraph when the revision and expected text match", async () => {
     const filename = `assistant-edit-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -142,15 +136,14 @@ describe("applyDocumentEdits", () => {
     });
     expect(result.revision).not.toBe(before.revision);
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content?.[0]).toEqual({
+    const stored = await readStoredDocument(filename);
+    expect(stored.content?.[0]).toEqual({
       type: "paragraph",
       content: [
         { type: "text", text: "New paragraph written by the assistant." },
       ],
     });
-    expect(onDisk.content?.[1]).toEqual({
+    expect(stored.content?.[1]).toEqual({
       type: "paragraph",
       content: [{ type: "text", text: "Another paragraph." }],
     });
@@ -158,7 +151,6 @@ describe("applyDocumentEdits", () => {
 
   it("returns a conflict when the base revision is stale", async () => {
     const filename = `assistant-stale-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -173,22 +165,15 @@ describe("applyDocumentEdits", () => {
       temporary: true,
     });
 
-    await fs.writeFile(
-      filepath,
-      JSON.stringify(
+    await writeTempDocument(filename, {
+      type: "doc",
+      content: [
         {
-          type: "doc",
-          content: [
-            {
-              type: "paragraph",
-              content: [{ type: "text", text: "Changed elsewhere." }],
-            },
-          ],
+          type: "paragraph",
+          content: [{ type: "text", text: "Changed elsewhere." }],
         },
-        null,
-        2,
-      ),
-    );
+      ],
+    });
 
     const result = await applyDocumentEdits(
       filename,
@@ -211,9 +196,8 @@ describe("applyDocumentEdits", () => {
       revision: expect.any(String),
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content?.[0]).toEqual({
+    const stored = await readStoredDocument(filename);
+    expect(stored.content?.[0]).toEqual({
       type: "paragraph",
       content: [{ type: "text", text: "Changed elsewhere." }],
     });
@@ -221,7 +205,6 @@ describe("applyDocumentEdits", () => {
 
   it("returns a conflict when the expected text no longer matches", async () => {
     const filename = `assistant-mismatch-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -258,9 +241,8 @@ describe("applyDocumentEdits", () => {
       revision: before.revision,
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content?.[0]).toEqual({
+    const stored = await readStoredDocument(filename);
+    expect(stored.content?.[0]).toEqual({
       type: "paragraph",
       content: [{ type: "text", text: "Actual paragraph." }],
     });
@@ -268,7 +250,6 @@ describe("applyDocumentEdits", () => {
 
   it("preserves inline marks when replacing text in a formatted block", async () => {
     const filename = `assistant-marks-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -317,9 +298,8 @@ describe("applyDocumentEdits", () => {
       ],
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content?.[0].content).toEqual([
+    const stored = await readStoredDocument(filename);
+    expect(stored.content?.[0].content).toEqual([
       { type: "text", text: "The " },
       { type: "text", text: "beginning", marks: [{ type: "bold" }] },
       { type: "text", text: " paragraph." },
@@ -328,7 +308,6 @@ describe("applyDocumentEdits", () => {
 
   it("preserves marks on untouched regions when editing plain text nearby", async () => {
     const filename = `assistant-marks-nearby-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -377,9 +356,8 @@ describe("applyDocumentEdits", () => {
       ],
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content?.[0].content).toEqual([
+    const stored = await readStoredDocument(filename);
+    expect(stored.content?.[0].content).toEqual([
       { type: "text", text: "The " },
       { type: "text", text: "bold", marks: [{ type: "bold" }] },
       { type: "text", text: " sentence." },
@@ -388,7 +366,6 @@ describe("applyDocumentEdits", () => {
 
   it("validates all edits before writing so partial updates never reach disk", async () => {
     const filename = `assistant-atomic-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -434,9 +411,8 @@ describe("applyDocumentEdits", () => {
       revision: before.revision,
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content).toEqual([
+    const stored = await readStoredDocument(filename);
+    expect(stored.content).toEqual([
       {
         type: "paragraph",
         content: [{ type: "text", text: "First paragraph." }],
@@ -450,9 +426,64 @@ describe("applyDocumentEdits", () => {
 });
 
 describe("editDocument", () => {
+  it("accepts the revision returned by a previous edit for a follow-up edit", async () => {
+    // Postgres jsonb reorders object keys on storage, so a revision computed
+    // from the written tree must still match the tree read back afterwards.
+    const filename = `assistant-chain-${Date.now()}.json`;
+    await writeTempDocument(filename, {
+      type: "doc",
+      content: [
+        {
+          type: "paragraph",
+          content: [{ type: "text", text: "Chapter one" }],
+        },
+      ],
+    });
+
+    const before = await readDocumentForAssistant(filename, TEMP);
+    const first = await editDocument(
+      filename,
+      {
+        baseRevision: before.revision,
+        operations: [
+          {
+            type: "set_block_type",
+            blockId: "0",
+            blockType: "heading",
+            level: 2,
+          },
+        ],
+      },
+      TEMP,
+    );
+    expect(first.ok).toBe(true);
+
+    const second = await editDocument(
+      filename,
+      {
+        baseRevision: first.revision,
+        operations: [
+          {
+            type: "replace_text",
+            blockId: "0",
+            expectedText: "Chapter one",
+            newText: "Chapter 1",
+          },
+        ],
+      },
+      TEMP,
+    );
+
+    expect(second).toMatchObject({ ok: true });
+    expect((await readStoredDocument(filename)).content?.[0]).toEqual({
+      type: "heading",
+      attrs: { level: 2 },
+      content: [{ type: "text", text: "Chapter 1" }],
+    });
+  });
+
   it("converts a paragraph into a heading without rewriting its text", async () => {
     const filename = `assistant-structural-heading-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -488,9 +519,8 @@ describe("editDocument", () => {
       updatedBlocks: [{ id: "0", type: "heading", text: "Section title" }],
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content?.[0]).toEqual({
+    const stored = await readStoredDocument(filename);
+    expect(stored.content?.[0]).toEqual({
       type: "heading",
       attrs: { level: 2 },
       content: [{ type: "text", text: "Section title" }],
@@ -499,7 +529,6 @@ describe("editDocument", () => {
 
   it("applies a bold mark to an inline text range", async () => {
     const filename = `assistant-structural-bold-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -536,9 +565,8 @@ describe("editDocument", () => {
       updatedBlocks: [{ id: "0", type: "paragraph", text: "Make this bold." }],
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content?.[0]).toEqual({
+    const stored = await readStoredDocument(filename);
+    expect(stored.content?.[0]).toEqual({
       type: "paragraph",
       content: [
         { type: "text", text: "Make " },
@@ -550,7 +578,6 @@ describe("editDocument", () => {
 
   it("inserts a new paragraph block at the requested index", async () => {
     const filename = `assistant-structural-insert-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -592,9 +619,8 @@ describe("editDocument", () => {
       ],
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content).toEqual([
+    const stored = await readStoredDocument(filename);
+    expect(stored.content).toEqual([
       {
         type: "paragraph",
         content: [{ type: "text", text: "First paragraph." }],
@@ -612,7 +638,6 @@ describe("editDocument", () => {
 
   it("wraps a top-level block in a blockquote", async () => {
     const filename = `assistant-structural-quote-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -641,9 +666,8 @@ describe("editDocument", () => {
       updatedBlocks: [{ id: "0", type: "blockquote", text: "Quoted note." }],
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content?.[0]).toEqual({
+    const stored = await readStoredDocument(filename);
+    expect(stored.content?.[0]).toEqual({
       type: "blockquote",
       content: [
         {
@@ -656,7 +680,6 @@ describe("editDocument", () => {
 
   it("validates a batch before writing so invalid semantic edits stay atomic", async () => {
     const filename = `assistant-structural-atomic-${Date.now()}.json`;
-    const filepath = registerTempFile(filename);
     await writeTempDocument(filename, {
       type: "doc",
       content: [
@@ -704,9 +727,8 @@ describe("editDocument", () => {
       revision: before.revision,
     });
 
-    const onDisk = parseEnvelope(await fs.readFile(filepath, "utf-8"))
-      .doc as JSONContent;
-    expect(onDisk.content).toEqual([
+    const stored = await readStoredDocument(filename);
+    expect(stored.content).toEqual([
       {
         type: "paragraph",
         content: [{ type: "text", text: "First paragraph." }],

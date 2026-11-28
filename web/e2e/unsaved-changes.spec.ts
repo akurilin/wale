@@ -1,27 +1,19 @@
 import { test, expect } from "@playwright/test";
-import fs from "fs/promises";
 import os from "os";
-import path from "path";
-import { TEMP_DATA_DIR } from "../lib/document/storage";
-import { serializeEnvelope, emptyMeta } from "../lib/document/envelope";
+import {
+  readStoredDocument,
+  resetTemporaryDocuments,
+  seedDocument,
+} from "./helpers/storage";
 
 const mod = os.platform() === "darwin" ? "Meta" : "Control";
 
 test.describe("Unsaved Changes", () => {
-  const filesToCleanup: string[] = [];
-
   test.afterEach(async () => {
-    for (const filepath of filesToCleanup) {
-      await fs.unlink(filepath).catch(() => {});
-    }
-    filesToCleanup.length = 0;
+    await resetTemporaryDocuments();
   });
 
-  function trackFile(filename: string) {
-    filesToCleanup.push(path.join(TEMP_DATA_DIR, filename));
-  }
-
-  async function createFileOnDisk(filename: string) {
+  async function createDocument(filename: string) {
     const doc = {
       type: "doc",
       content: [
@@ -31,12 +23,7 @@ test.describe("Unsaved Changes", () => {
         },
       ],
     };
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(
-      path.join(TEMP_DATA_DIR, filename),
-      serializeEnvelope(emptyMeta(), doc),
-    );
-    trackFile(filename);
+    await seedDocument(filename, doc);
   }
 
   test("typing without saving then switching shows a warning dialog", async ({
@@ -44,8 +31,8 @@ test.describe("Unsaved Changes", () => {
   }) => {
     const f1 = `test-dirty-a-${Date.now()}.json`;
     const f2 = `test-dirty-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     await page.goto(`/?file=${f1}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -75,8 +62,8 @@ test.describe("Unsaved Changes", () => {
   }) => {
     const f1 = `test-discard-a-${Date.now()}.json`;
     const f2 = `test-discard-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     await page.goto(`/?file=${f1}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -104,8 +91,8 @@ test.describe("Unsaved Changes", () => {
   test("canceling the dialog stays on the current file", async ({ page }) => {
     const f1 = `test-cancel-a-${Date.now()}.json`;
     const f2 = `test-cancel-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     await page.goto(`/?file=${f1}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -132,8 +119,8 @@ test.describe("Unsaved Changes", () => {
   test("saving then switching shows no warning", async ({ page }) => {
     const f1 = `test-saved-a-${Date.now()}.json`;
     const f2 = `test-saved-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     await page.goto(`/?file=${f1}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);
@@ -145,7 +132,7 @@ test.describe("Unsaved Changes", () => {
 
     // Wait for save to complete
     await expect(async () => {
-      const raw = await fs.readFile(path.join(TEMP_DATA_DIR, f1), "utf-8");
+      const raw = JSON.stringify(await readStoredDocument(f1));
       expect(raw).toContain("Saved content");
     }).toPass({ timeout: 5000 });
 
@@ -162,8 +149,8 @@ test.describe("Unsaved Changes", () => {
   test("no edits means no warning on switch", async ({ page }) => {
     const f1 = `test-clean-a-${Date.now()}.json`;
     const f2 = `test-clean-b-${Date.now()}.json`;
-    await createFileOnDisk(f1);
-    await createFileOnDisk(f2);
+    await createDocument(f1);
+    await createDocument(f2);
 
     await page.goto(`/?file=${f1}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);

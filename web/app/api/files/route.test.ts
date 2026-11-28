@@ -1,4 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DocumentAlreadyExistsError,
+  DocumentNotFoundError,
+} from "@/lib/document/errors";
 
 const {
   listDocumentsMock,
@@ -14,7 +18,9 @@ const {
   listReturn: [] as string[],
 }));
 
-vi.mock("@/lib/document/storage", () => ({
+// Keep the real filename validation; only the database calls are mocked.
+vi.mock("@/lib/document/storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/document/storage")>()),
   listDocuments: listDocumentsMock,
   writeDocument: writeDocumentMock,
   deleteDocument: deleteDocumentMock,
@@ -157,7 +163,7 @@ describe("DELETE /api/files", () => {
 
   it("returns 404 when file does not exist", async () => {
     deleteDocumentMock.mockRejectedValue(
-      Object.assign(new Error("ENOENT"), { code: "ENOENT" }),
+      new DocumentNotFoundError("missing.json"),
     );
 
     const res = await DELETE(
@@ -222,7 +228,9 @@ describe("PATCH /api/files", () => {
   });
 
   it("returns 409 when target already exists", async () => {
-    renameDocumentMock.mockRejectedValue(new Error("already exists"));
+    renameDocumentMock.mockRejectedValue(
+      new DocumentAlreadyExistsError("taken.json"),
+    );
 
     const res = await PATCH(
       new Request("http://localhost/api/files", {

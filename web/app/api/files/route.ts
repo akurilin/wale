@@ -5,6 +5,10 @@ import {
   renameDocument,
   writeDocument,
 } from "@/lib/document/storage";
+import {
+  DocumentAlreadyExistsError,
+  DocumentNotFoundError,
+} from "@/lib/document/errors";
 import { NextResponse } from "next/server";
 
 const EMPTY_DOCUMENT = {
@@ -12,7 +16,7 @@ const EMPTY_DOCUMENT = {
   content: [{ type: "paragraph" as const }],
 };
 
-/** Returns all document filenames in the data directory. */
+/** Returns all document filenames in the requested namespace. */
 export async function GET(req: Request) {
   const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
 
@@ -28,7 +32,7 @@ export async function GET(req: Request) {
 }
 
 /**
- * Creates a new document file. Accepts an optional `name` in the JSON body;
+ * Creates a new document. Accepts an optional `name` in the JSON body;
  * without one it auto-generates "untitled-N.json".
  */
 export async function POST(req: Request) {
@@ -74,7 +78,7 @@ export async function POST(req: Request) {
   }
 }
 
-/** Renames a document file. Expects `{ oldName, newName }` in the JSON body. */
+/** Renames a document. Expects `{ oldName, newName }` in the JSON body. */
 export async function PATCH(req: Request) {
   const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
 
@@ -102,7 +106,7 @@ export async function PATCH(req: Request) {
     });
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {
-    if (error instanceof Error && error.message.includes("already exists")) {
+    if (error instanceof DocumentAlreadyExistsError) {
       return NextResponse.json(
         { error: "File already exists." },
         { status: 409 },
@@ -115,7 +119,7 @@ export async function PATCH(req: Request) {
   }
 }
 
-/** Deletes a document file by name. */
+/** Deletes a document by name. */
 export async function DELETE(req: Request) {
   const { searchParams } = new URL(req.url);
   const file = searchParams.get("file");
@@ -129,7 +133,7 @@ export async function DELETE(req: Request) {
     await deleteDocument(file, { temporary: useTempStorage });
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+    if (error instanceof DocumentNotFoundError) {
       return NextResponse.json({ error: "File not found." }, { status: 404 });
     }
     return NextResponse.json(

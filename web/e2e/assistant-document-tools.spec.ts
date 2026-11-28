@@ -1,9 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import type { JSONContent } from "@tiptap/core";
-import fs from "fs/promises";
-import path from "path";
-import { TEMP_DATA_DIR } from "../lib/document/storage";
-import { emptyMeta, serializeEnvelope } from "../lib/document/envelope";
+import { resetTemporaryDocuments, seedDocument } from "./helpers/storage";
 
 async function getEditorJSON(page: Page): Promise<JSONContent | null> {
   return page.evaluate(() => window.tiptapEditor?.getJSON() ?? null);
@@ -21,21 +18,14 @@ function extractText(node: JSONContent | null): string {
 }
 
 test.describe("Assistant Document Tools", () => {
-  const filesToCleanup: string[] = [];
-
   test.afterEach(async () => {
-    for (const filepath of filesToCleanup) {
-      await fs.unlink(filepath).catch(() => {});
-    }
-    filesToCleanup.length = 0;
+    await resetTemporaryDocuments();
   });
 
   test("reads and performs a semantic block edit through backend tools", async ({
     page,
   }) => {
     const filename = `assistant-tools-${Date.now()}.json`;
-    const filepath = path.join(TEMP_DATA_DIR, filename);
-    filesToCleanup.push(filepath);
 
     const docWithParagraph = {
       type: "doc",
@@ -51,11 +41,7 @@ test.describe("Assistant Document Tools", () => {
         },
       ],
     };
-    await fs.mkdir(TEMP_DATA_DIR, { recursive: true });
-    await fs.writeFile(
-      filepath,
-      serializeEnvelope(emptyMeta(), docWithParagraph),
-    );
+    await seedDocument(filename, docWithParagraph);
 
     await page.goto(`/?file=${filename}&tmp=true`);
     await page.waitForFunction(() => !!window.tiptapEditor);

@@ -7,7 +7,9 @@ const { readDocumentMessagesMock, writeDocumentMessagesMock } = vi.hoisted(
   }),
 );
 
-vi.mock("@/lib/document/storage", () => ({
+// Keep the real filename validation; only the database calls are mocked.
+vi.mock("@/lib/document/storage", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/document/storage")>()),
   readDocumentMessages: readDocumentMessagesMock,
   writeDocumentMessages: writeDocumentMessagesMock,
 }));

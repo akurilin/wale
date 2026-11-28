@@ -10,9 +10,8 @@ import type { Editor } from "@tiptap/core";
 import { Thread } from "@/components/assistant-ui/thread";
 import { saveDocumentToApi } from "@/lib/document/api";
 import type { DocumentMeta } from "@/lib/document/envelope";
+import { DEFAULT_MODEL_ID } from "@/lib/assistant/model-ids";
 import { useChatPersistence } from "@/lib/assistant/use-chat-persistence";
-
-const DEFAULT_MODEL_ID = "claude-haiku-4-5";
 
 /**
  * Extracts the currently selected plain text from the editor for prompt

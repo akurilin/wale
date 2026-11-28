@@ -3,47 +3,17 @@
 import { useEffect, useState } from "react";
 import type { DocumentMeta } from "@/lib/document/envelope";
 
-// Pricing per million tokens (USD) keyed by model family prefix.
-// Dated model IDs (e.g. claude-haiku-4-5-20260215) are matched by stripping
-// the date suffix, so new point releases pick up the right price automatically.
-const PRICING: Record<string, { input: number; output: number }> = {
-  "claude-opus-4-6": { input: 15, output: 75 },
-  "claude-opus-4-5": { input: 15, output: 75 },
-  "claude-sonnet-4-6": { input: 3, output: 15 },
-  "claude-sonnet-4-5": { input: 3, output: 15 },
-  "claude-haiku-4-5": { input: 0.8, output: 4 },
-};
-
-/** Strips the trailing -YYYYMMDD date suffix from a model ID if present. */
-function modelFamily(modelId: string): string {
-  return modelId.replace(/-\d{8}$/, "");
-}
-
 const POLL_INTERVAL_MS = 5000;
 
-/** Computes total dollar cost across all models in the usage map. */
-function computeCost(usage: DocumentMeta["usage"]): {
-  totalCost: number;
-  hasUnknownModel: boolean;
-} {
-  let totalCost = 0;
-  let hasUnknownModel = false;
-
-  for (const [modelId, tokens] of Object.entries(usage)) {
-    const pricing = PRICING[modelId] ?? PRICING[modelFamily(modelId)];
-    if (pricing) {
-      totalCost +=
-        (tokens.inputTokens / 1_000_000) * pricing.input +
-        (tokens.outputTokens / 1_000_000) * pricing.output;
-    } else {
-      console.error(
-        `No pricing found for model "${modelId}" (family "${modelFamily(modelId)}"). Cost estimate will be incomplete.`,
-      );
-      hasUnknownModel = true;
-    }
-  }
-
-  return { totalCost, hasUnknownModel };
+/**
+ * Sums the dollar cost OpenRouter reported across all models used on this
+ * document. Usage recorded before cost tracking existed simply adds nothing.
+ */
+function computeCost(usage: DocumentMeta["usage"]): number {
+  return Object.values(usage).reduce(
+    (sum, tokens) => sum + (tokens.costUsd ?? 0),
+    0,
+  );
 }
 
 /** Formats a token count with a compact suffix (e.g. 12.5k). */
@@ -54,7 +24,7 @@ function formatTokens(n: number): string {
 }
 
 /**
- * Shows cumulative token usage and estimated cost for the current document.
+ * Shows cumulative token usage and actual cost for the current document.
  * Polls the document usage API and displays a small overlay in the editor.
  */
 export function TokenUsage({
@@ -102,7 +72,7 @@ export function TokenUsage({
     totalOutput += tokens.outputTokens;
   }
 
-  const { totalCost, hasUnknownModel } = computeCost(usage);
+  const totalCost = computeCost(usage);
 
   return (
     <div className="fixed bottom-4 left-1/2 z-10 -translate-x-1/2 rounded-lg border bg-background/80 px-3 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur-sm">
@@ -110,9 +80,8 @@ export function TokenUsage({
         <span title="Input tokens">{formatTokens(totalInput)} in</span>
         <span title="Output tokens">{formatTokens(totalOutput)} out</span>
         {totalCost > 0 && (
-          <span className="font-medium" title="Estimated cost">
+          <span className="font-medium" title="Cost reported by OpenRouter">
             ${totalCost < 0.01 ? totalCost.toFixed(4) : totalCost.toFixed(2)}
-            {hasUnknownModel ? "+" : ""}
           </span>
         )}
       </div>

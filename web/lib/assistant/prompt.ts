@@ -1,14 +1,14 @@
-import { modelConfig } from "./model";
 import type { AssistantDocumentContext, AssistantMode } from "./types";
 
 /**
  * Builds the shared assistant identity and operating constraints used for every
- * chat request.
+ * chat request. The model ID is the one actually serving this request, since
+ * each document can pick a different OpenRouter model.
  */
-const buildBaseChatPrompt = () =>
+const buildBaseChatPrompt = (modelId: string) =>
   [
     "You are Wale, an AI writing assistant embedded in a document editor.",
-    `You are powered by ${modelConfig.displayName}, provided by ${modelConfig.provider} (model ID: ${modelConfig.modelId}).`,
+    `You are running as the model "${modelId}", served through OpenRouter.`,
     `The current time is ${new Date().toISOString()}.`,
     "Help the user with their writing clearly, accurately, and concisely.",
     "Use the provided document context when it is relevant, and say when context is missing instead of inventing it.",
@@ -19,10 +19,11 @@ const buildBaseChatPrompt = () =>
  * base prompt. This keeps the tool guidance close to the context it depends on.
  */
 const buildChatContextPrompt = (
+  modelId: string,
   documentContext: AssistantDocumentContext | undefined,
   hasDocumentTools: boolean,
 ) => {
-  const sections = [buildBaseChatPrompt()];
+  const sections = [buildBaseChatPrompt(modelId)];
 
   if (hasDocumentTools) {
     sections.push(
@@ -61,15 +62,17 @@ const buildChatContextPrompt = (
  */
 export function buildSystemPrompt({
   mode,
+  modelId,
   hasDocumentTools,
   documentContext,
 }: {
   mode: AssistantMode;
+  modelId: string;
   hasDocumentTools: boolean;
   documentContext?: AssistantDocumentContext;
 }) {
   switch (mode) {
     case "chat":
-      return buildChatContextPrompt(documentContext, hasDocumentTools);
+      return buildChatContextPrompt(modelId, documentContext, hasDocumentTools);
   }
 }

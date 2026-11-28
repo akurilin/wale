@@ -11,7 +11,7 @@ Wale is a web-based document editor — a reimagining of Kale (an Electron markd
 - **Frontend**: Next.js 16 (App Router) + React 19 + TypeScript + Tailwind CSS 4
 - **Editor**: TipTap (ProseMirror-based rich text editor) with StarterKit
 - **Backend/DB**: Postgres 17 via the `postgres` (Postgres.js) driver, plain SQL migrations
-- **AI**: Vercel AI SDK (`ai` + `@ai-sdk/anthropic`) with `@assistant-ui/react` for the chat panel
+- **AI**: Vercel AI SDK (`ai` + `@openrouter/ai-sdk-provider`) with `@assistant-ui/react` for the chat panel. Every model goes through OpenRouter, so any tool-capable model on openrouter.ai can be picked per document; the default is in `web/lib/assistant/model-ids.ts`
 - **Hosting**: Render, defined as a Blueprint in `render.yaml` (web service + managed Postgres)
 - **Auth**: none yet. The app is deliberately unauthenticated for now
 
@@ -85,7 +85,7 @@ Documents live in a single `documents` table (see `web/db/migrations/`). Each ro
 
 ## Deployment
 
-Render deploys from `render.yaml` (a Blueprint): a Node web service rooted at `web/`, plus a managed Postgres whose internal connection string is injected as `DATABASE_URL`. Migrations run as the pre-deploy command, and `/api/health` (which pings the database) is the health check. Deploys start once GitHub checks pass on `main`. `ANTHROPIC_API_KEY` is set in the Render dashboard.
+Render deploys from `render.yaml` (a Blueprint): a Node web service rooted at `web/`, plus a managed Postgres whose internal connection string is injected as `DATABASE_URL`. Migrations run as the pre-deploy command, and `/api/health` (which pings the database) is the health check. Deploys start once GitHub checks pass on `main`. `OPENROUTER_API_KEY` is set in the Render dashboard.
 
 ## Architecture Notes
 

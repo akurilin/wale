@@ -11,11 +11,7 @@ const { convertToModelMessagesMock, streamTextMock, updateDocumentMetaMock } =
 
 vi.mock("./model", () => ({
   createModel: () => mockModel,
-  modelConfig: {
-    provider: "Anthropic",
-    modelId: "claude-haiku-4-5",
-    displayName: "Claude Haiku 4.5",
-  },
+  defaultModelId: "anthropic/claude-haiku-5.5",
 }));
 
 vi.mock("ai", async () => {
@@ -127,7 +123,7 @@ describe("runAssistant", () => {
     expect(streamTextArgs.onFinish).toBeTypeOf("function");
   });
 
-  it("onFinish accumulates token usage via updateDocumentMeta", async () => {
+  it("onFinish accumulates token usage and OpenRouter cost via updateDocumentMeta", async () => {
     convertToModelMessagesMock.mockResolvedValue([]);
     streamTextMock.mockReturnValue({
       toUIMessageStreamResponse: vi.fn(),
@@ -145,6 +141,11 @@ describe("runAssistant", () => {
         outputTokens: 100,
         totalTokens: 600,
       },
+      // A tool-using reply: two model steps, each billed by OpenRouter.
+      steps: [
+        { providerMetadata: { openrouter: { usage: { cost: 0.002 } } } },
+        { providerMetadata: { openrouter: { usage: { cost: 0.001 } } } },
+      ],
     });
 
     // Allow the promise to resolve
@@ -160,16 +161,18 @@ describe("runAssistant", () => {
     const updater = updateDocumentMetaMock.mock.calls[0][2];
     const meta = { usage: {} as Record<string, unknown> };
     updater(meta);
-    expect(meta.usage["claude-haiku-4-5"]).toEqual({
+    expect(meta.usage["anthropic/claude-haiku-5.5"]).toEqual({
       inputTokens: 500,
       outputTokens: 100,
+      costUsd: expect.closeTo(0.003),
     });
 
     // Call again to verify accumulation
     updater(meta);
-    expect(meta.usage["claude-haiku-4-5"]).toEqual({
+    expect(meta.usage["anthropic/claude-haiku-5.5"]).toEqual({
       inputTokens: 1000,
       outputTokens: 200,
+      costUsd: expect.closeTo(0.006),
     });
   });
 
@@ -189,6 +192,7 @@ describe("runAssistant", () => {
     const streamTextArgs = streamTextMock.mock.calls[0][0];
     streamTextArgs.onFinish({
       totalUsage: { inputTokens: 100, outputTokens: 50, totalTokens: 150 },
+      steps: [],
     });
 
     // Give async operations a tick
@@ -207,6 +211,7 @@ describe("runAssistant", () => {
     const streamTextArgs = streamTextMock.mock.calls[0][0];
     streamTextArgs.onFinish({
       totalUsage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 },
+      steps: [],
     });
 
     await new Promise((r) => setTimeout(r, 10));
@@ -216,7 +221,7 @@ describe("runAssistant", () => {
   it("uses request model ID when provided", async () => {
     const requestWithModel: AssistantRequest = {
       ...validRequest,
-      model: "claude-sonnet-4-5",
+      model: "anthropic/claude-sonnet-5.5",
     };
 
     convertToModelMessagesMock.mockResolvedValue([]);
@@ -229,6 +234,7 @@ describe("runAssistant", () => {
     const streamTextArgs = streamTextMock.mock.calls[0][0];
     streamTextArgs.onFinish({
       totalUsage: { inputTokens: 200, outputTokens: 80, totalTokens: 280 },
+      steps: [],
     });
 
     await vi.waitFor(() => {
@@ -238,9 +244,10 @@ describe("runAssistant", () => {
     const updater = updateDocumentMetaMock.mock.calls[0][2];
     const meta = { usage: {} as Record<string, unknown> };
     updater(meta);
-    expect(meta.usage["claude-sonnet-4-5"]).toEqual({
+    expect(meta.usage["anthropic/claude-sonnet-5.5"]).toEqual({
       inputTokens: 200,
       outputTokens: 80,
+      costUsd: 0,
     });
   });
 });

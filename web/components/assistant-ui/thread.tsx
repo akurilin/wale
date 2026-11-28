@@ -25,7 +25,8 @@ import { type FC, useEffect, useState } from "react";
 type ModelOption = { id: string; displayName: string };
 
 /**
- * Fetches available Anthropic models and renders a dropdown for switching.
+ * Fetches the tool-capable OpenRouter models and renders a dropdown for
+ * switching the model used on this document.
  */
 const ModelSelector: FC<{
   modelId: string;

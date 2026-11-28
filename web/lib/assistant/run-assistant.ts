@@ -1,9 +1,24 @@
-import { convertToModelMessages, stepCountIs, streamText } from "ai";
+import {
+  convertToModelMessages,
+  type ProviderMetadata,
+  stepCountIs,
+  streamText,
+} from "ai";
 import { updateDocumentMeta } from "@/lib/document/storage";
 import { buildDocumentTools } from "./document-tools";
-import { createModel, modelConfig } from "./model";
+import { createModel, defaultModelId } from "./model";
 import { buildSystemPrompt } from "./prompt";
 import type { AssistantRequest } from "./types";
+
+/**
+ * Reads the dollar cost OpenRouter attached to one model step via usage
+ * accounting (`providerMetadata.openrouter.usage.cost`). Returns 0 when the
+ * step carries no cost, such as with the mock model.
+ */
+function getOpenRouterCost(metadata: ProviderMetadata | undefined): number {
+  const usage = metadata?.openrouter?.usage as { cost?: unknown } | undefined;
+  return typeof usage?.cost === "number" ? usage.cost : 0;
+}
 
 /**
  * Converts a validated assistant request into a streaming model call.
@@ -16,7 +31,7 @@ export async function runAssistant(request: AssistantRequest) {
     ? buildDocumentTools(request.document)
     : undefined;
 
-  const modelId = request.model ?? modelConfig.modelId;
+  const modelId = request.model ?? defaultModelId;
   const model = createModel(modelId);
 
   return streamText({
@@ -24,16 +39,23 @@ export async function runAssistant(request: AssistantRequest) {
     messages,
     system: buildSystemPrompt({
       ...request,
+      modelId,
       hasDocumentTools: Boolean(tools),
     }),
     tools,
     stopWhen: tools ? stepCountIs(5) : undefined,
-    onFinish: ({ totalUsage }) => {
+    onFinish: ({ totalUsage, steps }) => {
       if (!request.document) return;
 
       const inputTokens = totalUsage.inputTokens ?? 0;
       const outputTokens = totalUsage.outputTokens ?? 0;
       if (inputTokens === 0 && outputTokens === 0) return;
+
+      // A tool-using reply spans several model steps, each billed separately.
+      const costUsd = steps.reduce(
+        (sum, step) => sum + getOpenRouterCost(step.providerMetadata),
+        0,
+      );
 
       updateDocumentMeta(
         request.document.filename,
@@ -43,6 +65,7 @@ export async function runAssistant(request: AssistantRequest) {
           meta.usage[modelId] = {
             inputTokens: (existing?.inputTokens ?? 0) + inputTokens,
             outputTokens: (existing?.outputTokens ?? 0) + outputTokens,
+            costUsd: (existing?.costUsd ?? 0) + costUsd,
           };
         },
       ).catch((err) => {

@@ -55,7 +55,7 @@ Today the app is centered on a single-document editing loop. Some larger product
 
 This project uses Node 22. Run Node-based commands from `web/` through the repository wrapper script.
 
-You also need a Postgres 17+ database. Copy `web/.env.example` to `web/.env`, set `DATABASE_URL` and `ANTHROPIC_API_KEY`, then:
+You also need a Postgres 17+ database. Copy `web/.env.example` to `web/.env`, set `DATABASE_URL` and `OPENROUTER_API_KEY`, then:
 
 ```bash
 cd web

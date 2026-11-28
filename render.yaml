@@ -9,7 +9,7 @@
 #   browser ──HTTPS──▶  wale (web, Node 22, next start) ──private network──▶ wale-db (Postgres 17)
 #
 # Apply it from the Render dashboard: New > Blueprint, then pick this repo.
-# Render asks for ANTHROPIC_API_KEY on first sync (it is `sync: false`).
+# Render asks for OPENROUTER_API_KEY on first sync (it is `sync: false`).
 # Spec: https://render.com/docs/blueprint-spec
 
 databases:
@@ -47,7 +47,8 @@ services:
         fromDatabase:
           name: wale-db
           property: connectionString
-      - key: ANTHROPIC_API_KEY
+      # The assistant reaches every model through OpenRouter with this key.
+      - key: OPENROUTER_API_KEY
         sync: false
       # Render's docs don't say whether .nvmrc is read when rootDir is set, so
       # pin Node explicitly to match .nvmrc.

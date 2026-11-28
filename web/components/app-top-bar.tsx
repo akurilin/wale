@@ -1,5 +1,6 @@
 "use client";
 
+import type { SaveStatus } from "@/lib/document/use-document-sync";
 import { cn } from "@/lib/utils";
 
 /**
@@ -71,14 +72,14 @@ function SidebarPaneIcon({
  */
 export function AppTopBar({
   title,
-  isDirty = false,
+  saveStatus,
   leftOpen,
   rightOpen,
   onToggleLeft,
   onToggleRight,
 }: {
   title?: string;
-  isDirty?: boolean;
+  saveStatus?: SaveStatus;
   leftOpen: boolean;
   rightOpen: boolean;
   onToggleLeft: () => void;
@@ -89,7 +90,7 @@ export function AppTopBar({
       data-testid="app-top-bar"
       className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-background px-3 select-none"
     >
-      {/* Left: brand + active document title */}
+      {/* Left: brand + active document title + quiet autosave indicator */}
       <div className="flex min-w-0 items-center gap-2 text-sm">
         <span className="inline-flex items-center gap-1.5 font-semibold tracking-tight text-foreground">
           <span className="inline-flex size-5 items-center justify-center rounded-[5px] bg-[#129472] text-[11px] font-bold text-white shadow-2xs">
@@ -103,12 +104,22 @@ export function AppTopBar({
             <span className="truncate text-muted-foreground" title={title}>
               {title}
             </span>
-            {isDirty && (
+            {saveStatus && (
               <span
-                title="Unsaved changes"
-                aria-label="Unsaved changes"
-                className="size-1.5 shrink-0 rounded-full bg-[#E66A86]"
-              />
+                data-testid="save-status"
+                className={cn(
+                  "shrink-0 text-[11px] transition-opacity",
+                  saveStatus === "error"
+                    ? "text-[#D44466]"
+                    : "text-muted-foreground/65",
+                )}
+              >
+                {saveStatus === "saving"
+                  ? "Saving…"
+                  : saveStatus === "error"
+                    ? "Save failed"
+                    : "Saved"}
+              </span>
             )}
           </>
         )}

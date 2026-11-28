@@ -11,7 +11,6 @@ import { waleEditorPlugins } from "@/components/editor/plate-plugins";
 import { WaleEditor } from "@/components/editor/wale-editor";
 import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
-import { UnsavedChangesDialog } from "@/components/unsaved-changes-dialog";
 import {
   applyDraftCommentMark,
   clearDraftCommentMark,
@@ -59,9 +58,6 @@ export function EditorPageClient({
   const router = useRouter();
   const paperRef = useRef<HTMLDivElement>(null);
   const [title, setTitle] = useState(initialTitle);
-  const [pendingNavigation, setPendingNavigation] = useState<string | null>(
-    null,
-  );
   const [selectionText, setSelectionText] = useState<string | undefined>();
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
@@ -141,7 +137,7 @@ export function EditorPageClient({
     setSelectionText(text.length > 0 ? text : undefined);
   }, [editor]);
 
-  const { isDirty, handleChange, save, markClean } = useDocumentSync({
+  const { saveStatus, handleChange, save } = useDocumentSync({
     editor,
     initialValue,
     docId,
@@ -458,34 +454,21 @@ export function EditorPageClient({
   }, [useTempStorage, router]);
 
   const handleSelectDoc = useCallback(
-    (targetId: string | null) => {
+    async (targetId: string | null) => {
+      if (targetId === docId) return;
+      try {
+        await save();
+      } catch {
+        // Proceed with navigation even if a transient save failed
+      }
       if (targetId === null) {
         navigateHome();
         return;
       }
-      if (targetId === docId) return;
-
-      if (isDirty) {
-        setPendingNavigation(targetId);
-      } else {
-        navigateToDoc(targetId);
-      }
+      navigateToDoc(targetId);
     },
-    [docId, isDirty, navigateToDoc, navigateHome],
+    [docId, save, navigateToDoc, navigateHome],
   );
-
-  const handleDiscardAndNavigate = useCallback(() => {
-    const target = pendingNavigation;
-    setPendingNavigation(null);
-    if (target) {
-      markClean();
-      navigateToDoc(target);
-    }
-  }, [pendingNavigation, navigateToDoc, markClean]);
-
-  const handleCancelNavigation = useCallback(() => {
-    setPendingNavigation(null);
-  }, []);
 
   const commentInteraction = useMemo(
     () => ({
@@ -504,7 +487,7 @@ export function EditorPageClient({
     <div className="flex h-screen flex-col">
       <AppTopBar
         title={title}
-        isDirty={isDirty}
+        saveStatus={saveStatus}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
         onToggleLeft={toggleLeft}
@@ -585,12 +568,6 @@ export function EditorPageClient({
           </div>
         )}
       </div>
-
-      <UnsavedChangesDialog
-        open={pendingNavigation !== null}
-        onDiscard={handleDiscardAndNavigate}
-        onCancel={handleCancelNavigation}
-      />
     </div>
   );
 }

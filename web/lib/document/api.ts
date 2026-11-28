@@ -20,11 +20,13 @@ export async function saveDocumentToApi(
   docId: string,
   useTempStorage: boolean,
   content: unknown,
+  { keepalive = false }: { keepalive?: boolean } = {},
 ): Promise<void> {
   const response = await fetch(getDocumentApiUrl(docId, useTempStorage), {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content }),
+    keepalive,
   });
 
   if (!response.ok) {

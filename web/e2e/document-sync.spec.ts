@@ -24,19 +24,35 @@ test.describe("Document Sync", () => {
     await resetTemporaryDocuments();
   });
 
-  test("Cmd+S saves editor content to storage", async ({ page }) => {
-    const doc = await seedDocument(createEmptyDocument(), "Save Test");
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+  test("autosaves edits automatically without Cmd+S and flushes when switching documents", async ({
+    page,
+  }) => {
+    const d1 = await seedDocument(createEmptyDocument(), "Autosave Doc");
+    const d2 = await seedDocument(createParagraphDocument("Doc B"), "Other Doc");
+
+    await page.goto(`/?doc=${d1.id}&tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const editor = page.getByTestId("plate-editor");
     await editor.click();
-    await page.keyboard.type("Hello, this is a test document.");
-    await page.keyboard.press(`${mod}+s`);
+    await page.keyboard.type("Autosaved prose without pressing Cmd+S.");
 
     await expect(async () => {
-      const stored = await readStoredDocument(doc.id);
-      expect(getNodeText(stored)).toContain("Hello, this is a test document.");
+      const stored = await readStoredDocument(d1.id);
+      expect(getNodeText(stored)).toContain(
+        "Autosaved prose without pressing Cmd+S.",
+      );
+    }).toPass({ timeout: 5000 });
+    await expect(page.getByTestId("save-status")).toHaveText("Saved");
+
+    // Type more and immediately switch files — should flush with no warning modal
+    await page.keyboard.type(" Final thought.");
+    await page.getByTestId("file-explorer").getByText("Other Doc").click();
+    await page.waitForURL(`**/?doc=${d2.id}&tmp=true`);
+
+    await expect(async () => {
+      const stored = await readStoredDocument(d1.id);
+      expect(getNodeText(stored)).toContain("Final thought.");
     }).toPass({ timeout: 5000 });
   });
 
@@ -58,7 +74,7 @@ test.describe("Document Sync", () => {
     }).toPass({ timeout: 5000 });
   });
 
-  test("save does not trigger redundant reload", async ({ page }) => {
+  test("Cmd+S save does not trigger redundant reload", async ({ page }) => {
     const doc = await seedDocument(createEmptyDocument(), "No Loop Test");
     await page.goto(`/?doc=${doc.id}&tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
@@ -74,7 +90,7 @@ test.describe("Document Sync", () => {
     }).toPass({ timeout: 5000 });
 
     await page.keyboard.type(" Extra text after save.");
-    await page.waitForTimeout(2500);
+    await page.waitForTimeout(2000);
 
     const value = await getEditorValue(page);
     expect(getNodeText(value)).toContain("Extra text after save.");

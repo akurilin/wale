@@ -1,4 +1,11 @@
 import { randomBytes } from "crypto";
+import type { TransactionSql } from "postgres";
+import {
+  EMPTY_CHAT_SESSION,
+  normalizePersistedChatSession,
+  serializeChatSessionForDb,
+  type PersistedChatSession,
+} from "@/lib/assistant/chat-session";
 import { getSql } from "@/lib/db/client";
 import { type DocumentMeta } from "./envelope";
 import { DocumentNotFoundError } from "./errors";
@@ -29,7 +36,7 @@ type DocumentRow = {
   title: string;
   doc: unknown;
   meta: DocumentMeta;
-  messages: unknown[];
+  messages: unknown;
 };
 
 /** Generates a short, URL-safe random document ID (e.g. `k8xP2m9qZ1vR`). */
@@ -106,14 +113,21 @@ export async function documentExists(
   return rows.length > 0;
 }
 
-/** Loads a document's ID, title, and normalized Plate value in one query. */
+/** Loads a document's ID, title, Plate value, and persisted chat session in one query. */
 export async function readDocumentRecord(
   id: string,
   options: DocumentStorageOptions = {},
-): Promise<{ id: string; title: string; value: PlateValue } | null> {
+): Promise<{
+  id: string;
+  title: string;
+  value: PlateValue;
+  chatSession: PersistedChatSession;
+} | null> {
   const sql = getSql();
-  const [row] = await sql<Pick<DocumentRow, "id" | "title" | "doc">[]>`
-    select id, title, doc from documents
+  const [row] = await sql<
+    Pick<DocumentRow, "id" | "title" | "doc" | "messages">[]
+  >`
+    select id, title, doc, messages from documents
     where id = ${id} and is_temporary = ${isTemporary(options)}
     limit 1
   `;
@@ -122,6 +136,7 @@ export async function readDocumentRecord(
     id: row.id,
     title: row.title,
     value: normalizeDocument(row.doc),
+    chatSession: normalizePersistedChatSession(row.messages),
   };
 }
 
@@ -166,6 +181,48 @@ export async function writeDocument(
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
+}
+
+export type DbTransaction = TransactionSql;
+
+/**
+ * Executes `fn` inside a Postgres transaction holding a `FOR UPDATE` row lock
+ * on the document, serializing concurrent mutations (such as parallel assistant
+ * `add_comment` or `edit_document` tool calls) so they never overwrite each
+ * other. If `fn` returns `nextDoc`, the normalized value is persisted inside
+ * the same transaction.
+ */
+export async function withLockedDocument<T>(
+  id: string,
+  options: DocumentStorageOptions,
+  fn: (ctx: {
+    doc: PlateValue;
+    tx: DbTransaction;
+  }) => Promise<{ nextDoc?: PlateValue; result: T }>,
+): Promise<T> {
+  const temporary = isTemporary(options);
+  return getSql().begin(async (tx) => {
+    const [row] = await tx<Pick<DocumentRow, "doc">[]>`
+      select doc from documents
+      where id = ${id} and is_temporary = ${temporary}
+      for update
+    `;
+    if (!row) throw new DocumentNotFoundError(id);
+
+    const doc = normalizeDocument(row.doc);
+    const { nextDoc, result } = await fn({ doc, tx });
+
+    if (nextDoc) {
+      const normalized = normalizeDocument(nextDoc);
+      await tx`
+        update documents
+        set doc = ${tx.json(normalized as never)}, updated_at = now()
+        where id = ${id} and is_temporary = ${temporary}
+      `;
+    }
+
+    return result;
+  });
 }
 
 /**
@@ -241,29 +298,38 @@ export async function deleteDocument(
   if (rows.length === 0) throw new DocumentNotFoundError(id);
 }
 
-/** Returns a document's persisted chat messages. */
-export async function readDocumentMessages(
+/** Returns a document's persisted AI chat session. */
+export async function readDocumentChatSession(
   id: string,
   options: DocumentStorageOptions = {},
-): Promise<unknown[]> {
+): Promise<PersistedChatSession> {
   const { messages } = await loadRow(id, options);
-  return messages;
+  return normalizePersistedChatSession(messages);
 }
 
-/** Replaces a document's chat messages without touching content or metadata. */
-export async function writeDocumentMessages(
+/** Replaces a document's persisted AI chat session without touching content or metadata. */
+export async function writeDocumentChatSession(
   id: string,
-  messages: unknown[],
+  session: PersistedChatSession,
   options: DocumentStorageOptions = {},
 ): Promise<void> {
   const sql = getSql();
+  const payload = serializeChatSessionForDb(session);
   const rows = await sql`
     update documents
-    set messages = ${sql.json(messages as never)}, updated_at = now()
+    set messages = ${sql.json(payload as never)}, updated_at = now()
     where id = ${id} and is_temporary = ${isTemporary(options)}
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
+}
+
+/** Clears a document's persisted AI chat session back to an empty state. */
+export async function clearDocumentChatSession(
+  id: string,
+  options: DocumentStorageOptions = {},
+): Promise<void> {
+  await writeDocumentChatSession(id, EMPTY_CHAT_SESSION, options);
 }
 
 /** Deletes every document in the scratch namespace. */

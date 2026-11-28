@@ -24,16 +24,20 @@ export function useDocumentSync({
   initialValue,
   docId,
   useTempStorage,
+  onExternalSync,
 }: {
   editor: PlateEditor;
   initialValue: Value;
   docId: string;
   useTempStorage: boolean;
+  onExternalSync?: (doc: Value) => void;
 }) {
   const lastSavedRef = useRef<string>(canonicalJsonString(initialValue));
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inFlightCountRef = useRef(0);
   const epochRef = useRef(0);
+  const onExternalSyncRef = useRef(onExternalSync);
+  onExternalSyncRef.current = onExternalSync;
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
 
   const clearPendingTimer = useCallback(() => {
@@ -132,45 +136,53 @@ export function useDocumentSync({
     };
   }, [clearPendingTimer, editor, save]);
 
-  // Poll for external writes (e.g., sidebar assistant tool edits)
-  useEffect(() => {
-    const interval = setInterval(async () => {
-      // Never pull while the user has a pending autosave or an active PUT
-      if (debounceTimerRef.current !== null || inFlightCountRef.current > 0) {
+  const syncFromServer = useCallback(async () => {
+    // Never pull while the user has a pending autosave or an active PUT
+    if (debounceTimerRef.current !== null || inFlightCountRef.current > 0) {
+      return;
+    }
+
+    const pollEpoch = epochRef.current;
+    try {
+      const res = await fetch(getDocumentApiUrl(docId, useTempStorage), {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const doc = (await res.json()) as Value;
+
+      if (
+        epochRef.current !== pollEpoch ||
+        debounceTimerRef.current !== null ||
+        inFlightCountRef.current > 0
+      ) {
         return;
       }
 
-      const pollEpoch = epochRef.current;
-      try {
-        const res = await fetch(getDocumentApiUrl(docId, useTempStorage));
-        if (!res.ok) return;
-        const doc = (await res.json()) as Value;
-
-        if (
-          epochRef.current !== pollEpoch ||
-          debounceTimerRef.current !== null ||
-          inFlightCountRef.current > 0
-        ) {
-          return;
-        }
-
-        const canonical = canonicalJsonString(doc);
-        if (canonical !== lastSavedRef.current) {
-          lastSavedRef.current = canonical;
-          editor.tf.setValue(doc);
-          setSaveStatus("saved");
-        }
-      } catch {
-        // Silently skip failed polls
+      const canonical = canonicalJsonString(doc);
+      if (canonical !== lastSavedRef.current) {
+        lastSavedRef.current = canonical;
+        editor.tf.setValue(doc);
+        setSaveStatus("saved");
+        onExternalSyncRef.current?.(doc);
       }
+    } catch {
+      // Silently skip failed polls
+    }
+  }, [editor, docId, useTempStorage]);
+
+  // Poll for external writes (e.g., sidebar assistant tool edits)
+  useEffect(() => {
+    const interval = setInterval(() => {
+      void syncFromServer();
     }, POLL_INTERVAL_MS);
 
     return () => clearInterval(interval);
-  }, [editor, docId, useTempStorage]);
+  }, [syncFromServer]);
 
   return {
     saveStatus,
     handleChange,
     save,
+    syncFromServer,
   };
 }

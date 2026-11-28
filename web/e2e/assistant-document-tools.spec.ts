@@ -49,4 +49,114 @@ test.describe("Assistant Document Tools", () => {
       );
     }).toPass({ timeout: 10_000 });
   });
+
+  test("creates and reads inline margin comments through assistant tools", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument(
+        "This opening sentence contains an overly verbose phrase to review.",
+      ),
+      "Comment Tool Essay",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // 1. Ask the chatbot to leave an inline margin comment on a specific phrase
+    await page
+      .getByLabel("Message input")
+      .fill(
+        'Leave a comment on "overly verbose phrase" saying: Consider tightening this wording.',
+      );
+    await page.getByLabel("Send message").click();
+
+    await expect(
+      page.getByText("Added an inline comment on the document."),
+    ).toBeVisible({ timeout: 15_000 });
+
+    // Both the yellow inline highlight and the margin bubble appear live without reload
+    const highlightedSpan = page.locator("[data-comment-id]").first();
+    await expect(highlightedSpan).toHaveText("overly verbose phrase", {
+      timeout: 10_000,
+    });
+
+    const bubble = page
+      .getByTestId("comment-rail")
+      .locator('[data-testid^="comment-bubble-"]')
+      .first();
+    await expect(bubble).toBeVisible({ timeout: 10_000 });
+    await expect(bubble).toContainText("Wale");
+    await expect(bubble).toContainText("Consider tightening this wording.");
+
+    // 2. Ask the chatbot to read comments on the document
+    await page.getByLabel("Message input").fill("Read the comments on this document.");
+    await page.getByLabel("Send message").click();
+
+    await expect(
+      page.getByText(
+        'Found 1 comment(s): "overly verbose phrase": Consider tightening this wording.',
+      ),
+    ).toBeVisible({ timeout: 15_000 });
+
+    // 3. Reloading preserves the agent-created comment highlight and bubble
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    await expect(page.locator("[data-comment-id]").first()).toHaveText(
+      "overly verbose phrase",
+    );
+    await expect(
+      page
+        .getByTestId("comment-rail")
+        .locator('[data-testid^="comment-bubble-"]')
+        .first(),
+    ).toContainText("Consider tightening this wording.");
+  });
+
+  test("preserves all anchors across parallel add_comment calls and deletes comments via delete_comment", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        { id: "p1", type: "p", children: [{ text: "First stanza line." }] },
+        { id: "p2", type: "p", children: [{ text: "Second stanza line." }] },
+        { id: "p3", type: "p", children: [{ text: "Third stanza line." }] },
+      ],
+      "Parallel Comments Essay",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // Issue 3 concurrent add_comment tool calls in a single model step
+    await page
+      .getByLabel("Message input")
+      .fill("Leave parallel comments on every paragraph.");
+    await page.getByLabel("Send message").click();
+
+    await expect(
+      page.getByText("Added 3 parallel comments on the document."),
+    ).toBeVisible({ timeout: 15_000 });
+
+    const bubbles = page
+      .getByTestId("comment-rail")
+      .locator('[data-testid^="comment-bubble-"]');
+    await expect(bubbles).toHaveCount(3, { timeout: 10_000 });
+    await expect(page.locator("[data-comment-id]")).toHaveCount(3, {
+      timeout: 10_000,
+    });
+
+    // Delete the first comment via the agent's delete_comment tool
+    await page.getByLabel("Message input").fill("Delete the first comment.");
+    await page.getByLabel("Send message").click();
+
+    await expect(
+      page.getByText("Deleted the first comment from the document."),
+    ).toBeVisible({ timeout: 15_000 });
+
+    await expect(bubbles).toHaveCount(2, { timeout: 10_000 });
+    await expect(page.locator("[data-comment-id]")).toHaveCount(2, {
+      timeout: 10_000,
+    });
+  });
 });

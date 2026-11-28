@@ -1,3 +1,4 @@
+import type { PersistedChatSession } from "../../lib/assistant/chat-session";
 import {
   createEmptyDocument,
   getNodeText,
@@ -7,6 +8,7 @@ import {
   clearTemporaryDocuments,
   createDocument,
   type DocumentSummary,
+  readDocumentChatSession,
   readDocumentValue,
   writeDocument,
 } from "../../lib/document/storage";
@@ -39,6 +41,13 @@ export async function updateSeededDocument(
 /** Returns the stored Plate value for a scratch document by ID. */
 export async function readStoredDocument(id: string): Promise<PlateValue> {
   return readDocumentValue(id, TEMP);
+}
+
+/** Returns the persisted AI chat session for a scratch document by ID. */
+export async function readStoredChatSession(
+  id: string,
+): Promise<PersistedChatSession> {
+  return readDocumentChatSession(id, TEMP);
 }
 
 /** Removes every scratch document after a test finishes. */

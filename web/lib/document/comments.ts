@@ -1,7 +1,11 @@
 import { randomBytes } from "crypto";
 import { getSql } from "@/lib/db/client";
 import { DocumentNotFoundError } from "./errors";
-import { documentExists, type DocumentStorageOptions } from "./storage";
+import {
+  type DbTransaction,
+  documentExists,
+  type DocumentStorageOptions,
+} from "./storage";
 
 export type CommentStatus = "open" | "resolved" | "deleted";
 
@@ -118,21 +122,25 @@ export async function readComment(
   return row ? toComment(row) : null;
 }
 
-/** Creates a new open comment thread with an initial user message. */
+/** Creates a new open comment thread with an initial message. */
 export async function createComment({
   id = generateCommentId(),
   docId,
   quotedText,
   initialMessage,
+  role = "user",
   temporary = false,
+  tx,
 }: {
   id?: string;
   docId: string;
   quotedText: string;
   initialMessage: string;
+  role?: "user" | "assistant";
   temporary?: boolean;
+  tx?: DbTransaction;
 }): Promise<DocumentComment> {
-  if (!(await documentExists(docId, { temporary }))) {
+  if (!tx && !(await documentExists(docId, { temporary }))) {
     throw new DocumentNotFoundError(docId);
   }
 
@@ -140,16 +148,16 @@ export async function createComment({
   const messages: CommentMessage[] = [
     {
       id: generateMessageId(),
-      role: "user",
+      role,
       content: initialMessage.trim(),
       createdAt: now,
     },
   ];
 
-  const sql = getSql();
-  const [row] = await sql<CommentRow[]>`
+  const db = tx ?? getSql();
+  const [row] = await db<CommentRow[]>`
     insert into document_comments (id, document_id, status, quoted_text, messages)
-    values (${id}, ${docId}, 'open', ${quotedText}, ${sql.json(messages as never)})
+    values (${id}, ${docId}, 'open', ${quotedText}, ${db.json(messages as never)})
     returning id, document_id, status, quoted_text, messages, created_at, updated_at
   `;
 
@@ -250,20 +258,31 @@ export async function updateCommentMessage(
 export async function updateCommentStatus(
   commentId: string,
   status: CommentStatus,
-  options: DocumentStorageOptions = {},
+  options: DocumentStorageOptions & { docId?: string; tx?: DbTransaction } = {},
 ): Promise<DocumentComment | null> {
-  const sql = getSql();
+  const db = options.tx ?? getSql();
   const temporary = options.temporary ?? false;
 
-  const [updated] = await sql<CommentRow[]>`
-    update document_comments c
-    set status = ${status}, updated_at = now()
-    from documents d
-    where c.id = ${commentId}
-      and d.id = c.document_id
-      and d.is_temporary = ${temporary}
-    returning c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
-  `;
+  const [updated] = options.docId
+    ? await db<CommentRow[]>`
+        update document_comments c
+        set status = ${status}, updated_at = now()
+        from documents d
+        where c.id = ${commentId}
+          and c.document_id = ${options.docId}
+          and d.id = c.document_id
+          and d.is_temporary = ${temporary}
+        returning c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
+      `
+    : await db<CommentRow[]>`
+        update document_comments c
+        set status = ${status}, updated_at = now()
+        from documents d
+        where c.id = ${commentId}
+          and d.id = c.document_id
+          and d.is_temporary = ${temporary}
+        returning c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
+      `;
 
   return updated ? toComment(updated) : null;
 }
@@ -271,19 +290,29 @@ export async function updateCommentStatus(
 /** Permanently deletes a comment thread row. */
 export async function deleteComment(
   commentId: string,
-  options: DocumentStorageOptions = {},
+  options: DocumentStorageOptions & { docId?: string; tx?: DbTransaction } = {},
 ): Promise<boolean> {
-  const sql = getSql();
+  const db = options.tx ?? getSql();
   const temporary = options.temporary ?? false;
 
-  const rows = await sql`
-    delete from document_comments c
-    using documents d
-    where c.id = ${commentId}
-      and d.id = c.document_id
-      and d.is_temporary = ${temporary}
-    returning c.id
-  `;
+  const rows = options.docId
+    ? await db`
+        delete from document_comments c
+        using documents d
+        where c.id = ${commentId}
+          and c.document_id = ${options.docId}
+          and d.id = c.document_id
+          and d.is_temporary = ${temporary}
+        returning c.id
+      `
+    : await db`
+        delete from document_comments c
+        using documents d
+        where c.id = ${commentId}
+          and d.id = c.document_id
+          and d.is_temporary = ${temporary}
+        returning c.id
+      `;
 
   return rows.length > 0;
 }

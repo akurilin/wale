@@ -1,9 +1,11 @@
-import {
-  isValidDocumentId,
-  readDocumentMessages,
-  writeDocumentMessages,
-} from "@/lib/document/storage";
+import { parsePersistedChatSession } from "@/lib/assistant/chat-session";
 import { DocumentNotFoundError } from "@/lib/document/errors";
+import {
+  clearDocumentChatSession,
+  isValidDocumentId,
+  readDocumentChatSession,
+  writeDocumentChatSession,
+} from "@/lib/document/storage";
 import { NextResponse } from "next/server";
 
 const INVALID_ID = NextResponse.json(
@@ -11,7 +13,7 @@ const INVALID_ID = NextResponse.json(
   { status: 400 },
 );
 
-/** Returns persisted chat messages for a document. */
+/** Returns the persisted AI chat session for a document. */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
@@ -22,22 +24,28 @@ export async function GET(req: Request) {
   }
 
   try {
-    const messages = await readDocumentMessages(id, {
+    const session = await readDocumentChatSession(id, {
       temporary: useTempStorage,
     });
-    return NextResponse.json({ messages });
+    return NextResponse.json(
+      { session },
+      { headers: { "cache-control": "no-store" } },
+    );
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
-      return NextResponse.json({ error: "Document not found." }, { status: 404 });
+      return NextResponse.json(
+        { error: "Document not found." },
+        { status: 404 },
+      );
     }
     return NextResponse.json(
-      { error: "Failed to read messages." },
+      { error: "Failed to read chat session." },
       { status: 500 },
     );
   }
 }
 
-/** Persists chat messages for a document. */
+/** Persists the AI chat session for a document. */
 export async function PUT(req: Request) {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
@@ -47,31 +55,66 @@ export async function PUT(req: Request) {
     return INVALID_ID;
   }
 
-  let body: { messages?: unknown };
+  let body: { session?: unknown; messages?: unknown };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  if (!Array.isArray(body.messages)) {
+  const session = parsePersistedChatSession(
+    body.session !== undefined ? body.session : body.messages,
+  );
+  if (!session) {
     return NextResponse.json(
-      { error: "messages must be an array." },
+      { error: "Invalid chat session payload." },
       { status: 400 },
     );
   }
 
   try {
-    await writeDocumentMessages(id, body.messages, {
+    await writeDocumentChatSession(id, session, {
       temporary: useTempStorage,
     });
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
-      return NextResponse.json({ error: "Document not found." }, { status: 404 });
+      return NextResponse.json(
+        { error: "Document not found." },
+        { status: 404 },
+      );
     }
     return NextResponse.json(
-      { error: "Failed to write messages." },
+      { error: "Failed to write chat session." },
+      { status: 500 },
+    );
+  }
+}
+
+/** Resets a document's AI chat session in Postgres back to an empty state. */
+export async function DELETE(req: Request) {
+  const { searchParams } = new URL(req.url);
+  const id = searchParams.get("id");
+  const useTempStorage = searchParams.get("tmp") === "true";
+
+  if (!id || !isValidDocumentId(id)) {
+    return INVALID_ID;
+  }
+
+  try {
+    await clearDocumentChatSession(id, {
+      temporary: useTempStorage,
+    });
+    return NextResponse.json({ ok: true });
+  } catch (error: unknown) {
+    if (error instanceof DocumentNotFoundError) {
+      return NextResponse.json(
+        { error: "Document not found." },
+        { status: 404 },
+      );
+    }
+    return NextResponse.json(
+      { error: "Failed to reset chat session." },
       { status: 500 },
     );
   }

@@ -30,15 +30,24 @@ function createUsage() {
  * outer assistant loop can execute that tool result.
  */
 function createToolStep(toolCallId: string, toolName: string, input: unknown) {
+  return createMultiToolStep([{ toolCallId, toolName, input }]);
+}
+
+/**
+ * Simulates a single model step issuing multiple tool calls in parallel.
+ */
+function createMultiToolStep(
+  calls: Array<{ toolCallId: string; toolName: string; input: unknown }>,
+) {
   return {
     stream: simulateReadableStream({
       chunks: [
-        {
+        ...calls.map((call) => ({
           type: "tool-call" as const,
-          toolCallId,
-          toolName,
-          input: JSON.stringify(input),
-        },
+          toolCallId: call.toolCallId,
+          toolName: call.toolName,
+          input: JSON.stringify(call.input),
+        })),
         {
           type: "finish" as const,
           finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
@@ -144,9 +153,54 @@ function extractRequestedRewrite(userText: string): string {
   return "Updated by the mock assistant.";
 }
 
+/**
+ * Scans backwards through the prompt since the latest user turn to find the
+ * most recent result for a specific tool call.
+ */
+function getToolResultSinceLastUser<T>(
+  prompt: LanguageModelV3Prompt,
+  toolName: string,
+): T | undefined {
+  for (
+    let messageIndex = prompt.length - 1;
+    messageIndex >= 0;
+    messageIndex--
+  ) {
+    const message = prompt[messageIndex];
+    if (message.role === "user") {
+      break;
+    }
+    if (!Array.isArray(message.content)) {
+      continue;
+    }
+
+    const toolResult = message.content.find(
+      (part): part is LanguageModelV3ToolResultPart =>
+        part.type === "tool-result" && part.toolName === toolName,
+    );
+
+    if (toolResult) {
+      return toolResult.output.type === "json"
+        ? (toolResult.output.value as T)
+        : undefined;
+    }
+  }
+
+  return undefined;
+}
+
 type ReadDocumentResult = {
   revision: string;
   blocks: Array<{ id: string; type: string; text: string }>;
+};
+
+type ReadCommentsResult = {
+  comments: Array<{
+    id: string;
+    quotedText: string;
+    currentText: string;
+    messages: Array<{ role: string; content: string }>;
+  }>;
 };
 
 /**
@@ -251,7 +305,117 @@ export function createMockAssistantModel() {
       };
     },
     doStream: async ({ prompt }) => {
-      const readResult = getToolResult<ReadDocumentResult>(
+      const userText = getLastUserText(prompt);
+
+      if (/leave parallel comments on every paragraph/i.test(userText)) {
+        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
+          prompt,
+          "read_document",
+        );
+        if (!readResult) {
+          return createToolStep("tool-read-document", "read_document", {});
+        }
+
+        const addResult = getToolResultSinceLastUser<{ ok: boolean }>(
+          prompt,
+          "add_comment",
+        );
+        if (!addResult) {
+          return createMultiToolStep(
+            readResult.blocks.map((block, index) => ({
+              toolCallId: `tool-add-comment-${index + 1}`,
+              toolName: "add_comment",
+              input: {
+                blockId: block.id,
+                quotedText: block.text,
+                comment: `Parallel note ${index + 1}`,
+              },
+            })),
+          );
+        }
+
+        return createTextStep(
+          `Added ${readResult.blocks.length} parallel comments on the document.`,
+        );
+      }
+
+      if (/delete the first comment/i.test(userText)) {
+        const commentsResult = getToolResultSinceLastUser<ReadCommentsResult>(
+          prompt,
+          "read_comments",
+        );
+        if (!commentsResult) {
+          return createToolStep("tool-read-comments", "read_comments", {});
+        }
+
+        const deleteResult = getToolResultSinceLastUser<{ ok: boolean }>(
+          prompt,
+          "delete_comment",
+        );
+        if (!deleteResult && commentsResult.comments[0]) {
+          return createToolStep("tool-delete-comment", "delete_comment", {
+            commentId: commentsResult.comments[0].id,
+          });
+        }
+
+        return createTextStep("Deleted the first comment from the document.");
+      }
+
+      const addCommentMatch = userText.match(
+        /leave a comment on "([^"]+)" saying:\s*(.+)$/i,
+      );
+      if (addCommentMatch) {
+        const quotedText = addCommentMatch[1];
+        const commentBody = addCommentMatch[2].trim();
+
+        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
+          prompt,
+          "read_document",
+        );
+        if (!readResult) {
+          return createToolStep("tool-read-document", "read_document", {});
+        }
+
+        const addResult = getToolResultSinceLastUser<{ ok: boolean }>(
+          prompt,
+          "add_comment",
+        );
+        if (!addResult) {
+          const targetBlock =
+            readResult.blocks.find((block) =>
+              block.text.includes(quotedText),
+            ) ?? readResult.blocks[0];
+          return createToolStep("tool-add-comment", "add_comment", {
+            blockId: targetBlock?.id ?? "0",
+            quotedText,
+            comment: commentBody,
+          });
+        }
+
+        return createTextStep("Added an inline comment on the document.");
+      }
+
+      if (/\b(?:read|list)\s+(?:the\s+)?comments\b/i.test(userText)) {
+        const commentsResult = getToolResultSinceLastUser<ReadCommentsResult>(
+          prompt,
+          "read_comments",
+        );
+        if (!commentsResult) {
+          return createToolStep("tool-read-comments", "read_comments", {});
+        }
+
+        const summary = commentsResult.comments
+          .map((c) => {
+            const firstMsg = c.messages[0]?.content ?? "";
+            return `"${c.currentText || c.quotedText}": ${firstMsg}`;
+          })
+          .join("; ");
+        return createTextStep(
+          `Found ${commentsResult.comments.length} comment(s): ${summary}`,
+        );
+      }
+
+      const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
         prompt,
         "read_document",
       );
@@ -260,14 +424,12 @@ export function createMockAssistantModel() {
         return createToolStep("tool-read-document", "read_document", {});
       }
 
-      const editResult = getToolResult<{ ok: boolean }>(
+      const editResult = getToolResultSinceLastUser<{ ok: boolean }>(
         prompt,
         "edit_document",
       );
 
       if (!editResult) {
-        const userText = getLastUserText(prompt);
-
         return createToolStep("tool-edit-document", "edit_document", {
           baseRevision: readResult.revision,
           operations: buildRequestedOperations(userText, readResult),

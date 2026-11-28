@@ -19,7 +19,10 @@ export async function GET(req: Request) {
 
   try {
     const comments = await listComments(docId, { temporary, includeResolved });
-    return NextResponse.json({ comments });
+    return NextResponse.json(
+      { comments },
+      { headers: { "cache-control": "no-store" } },
+    );
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
       return NextResponse.json({ error: "Document not found." }, { status: 404 });

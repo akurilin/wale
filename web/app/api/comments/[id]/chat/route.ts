@@ -74,6 +74,24 @@ export async function POST(req: Request, context: RouteContext) {
       | { previousText: string; newText: string; summary?: string }
       | undefined;
 
+    const promptMessages: Array<{ role: "user" | "assistant"; content: string }> =
+      comment.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+      }));
+    if (promptMessages.length === 0 || promptMessages[0].role !== "user") {
+      promptMessages.unshift({
+        role: "user",
+        content: "Review the highlighted passage.",
+      });
+    }
+    if (promptMessages[promptMessages.length - 1].role !== "user") {
+      promptMessages.push({
+        role: "user",
+        content: "Please follow up on your comment above.",
+      });
+    }
+
     const result = await generateText({
       model,
       system: [
@@ -86,10 +104,7 @@ export async function POST(req: Request, context: RouteContext) {
         "",
         `Full essay for context:\n"""\n${essayText}\n"""`,
       ].join("\n"),
-      messages: comment.messages.map((m) => ({
-        role: m.role,
-        content: m.content,
-      })),
+      messages: promptMessages,
       tools: {
         replace_highlighted_text: tool({
           description:

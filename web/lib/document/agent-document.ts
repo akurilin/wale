@@ -1,6 +1,16 @@
 import { createHash } from "crypto";
 import { canonicalJsonString } from "./canonical-json";
 import {
+  appendCommentMessage,
+  createComment,
+  deleteComment,
+  type DocumentComment,
+  generateCommentId,
+  listComments,
+  readComment,
+  updateCommentStatus,
+} from "./comments";
+import {
   createEmptyDocument,
   generateBlockId,
   getNodeText,
@@ -16,7 +26,7 @@ import {
 import {
   type DocumentStorageOptions,
   readDocumentValue,
-  writeDocument,
+  withLockedDocument,
 } from "./storage";
 
 export type EditableBlockType = "p" | "h1" | "h2" | "h3" | "blockquote";
@@ -270,12 +280,12 @@ function replaceTextPreservingMarks(
   return normalizeLeaves(result);
 }
 
-/** Applies a single boolean mark to `[from, to)` within a block's leaves. */
-function applyMarkToChildren(
+/** Applies one or more boolean marks to `[from, to)` within a block's leaves. */
+function applyMarksToChildren(
   children: PlateBlock["children"],
   from: number,
   to: number,
-  mark: InlineMarkType,
+  addedMarks: Record<string, true>,
 ): PlateBlock["children"] {
   const result: PlateBlock["children"] = [];
   let pos = 0;
@@ -305,7 +315,7 @@ function applyMarkToChildren(
     result.push(
       makeLeaf(node.text.slice(sliceStart, sliceEnd), {
         ...marks,
-        [mark]: true,
+        ...addedMarks,
       }),
     );
 
@@ -414,11 +424,11 @@ function applyOperation(
       }
 
       const container = getEditableContainer(block);
-      container.children = applyMarkToChildren(
+      container.children = applyMarksToChildren(
         container.children,
         op.from,
         op.to,
-        op.mark,
+        { [op.mark]: true },
       );
       return { ok: true, touchedIds: [block.id] };
     }
@@ -517,50 +527,503 @@ export async function readDocumentForAssistant(
 }
 
 /**
- * Applies semantic operations atomically against a specific base revision.
- * Any conflict aborts the whole batch before Postgres is written.
+ * Applies semantic operations atomically against a specific base revision
+ * inside a row-locked Postgres transaction so concurrent tool calls never
+ * clobber each other. Any conflict aborts the whole batch before writing.
  */
 export async function editDocument(
   filename: string,
   input: EditDocumentInput,
   options: DocumentStorageOptions = {},
 ): Promise<EditDocumentResult> {
-  const doc = await readDocumentValue(filename, options);
-  const currentRevision = getRevision(doc);
+  return withLockedDocument<EditDocumentResult>(
+    filename,
+    options,
+    async ({ doc }) => {
+    const currentRevision = getRevision(doc);
 
-  if (currentRevision !== input.baseRevision) {
+    if (currentRevision !== input.baseRevision) {
+      return {
+        result: {
+          ok: false,
+          revision: currentRevision,
+          conflict: "Document changed before the edit could be applied.",
+        },
+      };
+    }
+
+    const nextDoc = structuredClone(doc);
+    const touchedIds = new Set<string>();
+
+    for (const op of input.operations) {
+      const outcome = applyOperation(nextDoc, op);
+      if (!outcome.ok) {
+        return {
+          result: {
+            ok: false,
+            revision: currentRevision,
+            conflict: outcome.conflict,
+          },
+        };
+      }
+      for (const id of outcome.touchedIds) {
+        touchedIds.add(id);
+      }
+    }
+
+    return {
+      nextDoc,
+      result: {
+        ok: true,
+        revision: getRevision(nextDoc),
+        updatedBlocks: [...touchedIds].flatMap((id) => {
+          const block = findBlock(nextDoc, id);
+          return block ? [toAssistantBlock(block)] : [];
+        }),
+      },
+    };
+  });
+}
+
+export type AssistantCommentView = DocumentComment & {
+  /** Whether the comment's inline highlight mark is still anchored in the document. */
+  anchored: boolean;
+  /** Stable block IDs currently spanned by this comment's highlight. */
+  blockIds: string[];
+  /** Live highlighted text in the document (reflects any edits made after commenting). */
+  currentText: string;
+};
+
+export type ReadCommentsForAssistantResult = {
+  comments: AssistantCommentView[];
+};
+
+export type AddCommentInput = {
+  blockId: string;
+  quotedText: string;
+  comment: string;
+  occurrence?: number;
+};
+
+export type AddCommentResult =
+  | {
+      ok: true;
+      revision: string;
+      comment: AssistantCommentView;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export type ReplyToCommentResult =
+  | {
+      ok: true;
+      comment: DocumentComment;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export type ResolveCommentResult =
+  | {
+      ok: true;
+      revision: string;
+      comment: DocumentComment;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export type DeleteCommentResult =
+  | {
+      ok: true;
+      revision: string;
+      deletedId: string;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+/**
+ * Strips `comment_<id>` from every leaf in `nodes` while keeping any other
+ * overlapping comment marks intact, removing `comment: true` only when no
+ * other comment remains on a leaf.
+ */
+function stripCommentMarkFromNodes(
+  nodes: PlateBlock["children"],
+  commentId: string,
+): { children: PlateBlock["children"]; changed: boolean } {
+  const targetKey = `comment_${commentId}`;
+  let changed = false;
+  const updated: PlateBlock["children"] = [];
+
+  for (const node of nodes) {
+    if (isTextLeaf(node)) {
+      if (node[targetKey] === true) {
+        changed = true;
+        const nextLeaf: Record<string, unknown> = { ...node };
+        delete nextLeaf[targetKey];
+        const hasOtherComments = Object.entries(nextLeaf).some(
+          ([k, v]) =>
+            k.startsWith("comment_") && k !== "comment_draft" && v === true,
+        );
+        if (!hasOtherComments) {
+          delete nextLeaf.comment;
+        }
+        updated.push(nextLeaf as PlateLeaf);
+      } else {
+        updated.push(node);
+      }
+    } else if ("children" in node && Array.isArray(node.children)) {
+      const inner = stripCommentMarkFromNodes(
+        node.children as PlateBlock["children"],
+        commentId,
+      );
+      if (inner.changed) changed = true;
+      updated.push({ ...node, children: inner.children } as typeof node);
+    } else {
+      updated.push(node);
+    }
+  }
+
+  return {
+    children: changed ? normalizeLeaves(updated) : nodes,
+    changed,
+  };
+}
+
+function stripCommentMarkFromDoc(doc: PlateValue, commentId: string): boolean {
+  let changed = false;
+  for (const block of doc) {
+    const res = stripCommentMarkFromNodes(block.children, commentId);
+    if (res.changed) {
+      block.children = res.children;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Scans a Plate document to find every anchored comment's block IDs and live text. */
+function extractCommentAnchors(
+  doc: PlateValue,
+): Map<string, { blockIds: string[]; textParts: string[] }> {
+  const anchors = new Map<
+    string,
+    { blockIds: string[]; textParts: string[] }
+  >();
+
+  for (const block of doc) {
+    const seenInBlock = new Set<string>();
+    const walk = (nodes: unknown[]) => {
+      for (const node of nodes) {
+        if (!node || typeof node !== "object") continue;
+        if (isTextLeaf(node)) {
+          if (node.text.length === 0) continue;
+          for (const [key, value] of Object.entries(node)) {
+            if (
+              key.startsWith("comment_") &&
+              key !== "comment_draft" &&
+              value === true
+            ) {
+              const commentId = key.slice("comment_".length);
+              let entry = anchors.get(commentId);
+              if (!entry) {
+                entry = { blockIds: [], textParts: [] };
+                anchors.set(commentId, entry);
+              }
+              if (!seenInBlock.has(commentId)) {
+                if (entry.blockIds.length > 0) {
+                  entry.textParts.push("\n\n");
+                }
+                entry.blockIds.push(block.id);
+                seenInBlock.add(commentId);
+              }
+              entry.textParts.push(node.text);
+            }
+          }
+        } else if ("children" in node && Array.isArray(node.children)) {
+          walk(node.children);
+        }
+      }
+    };
+    walk(block.children);
+  }
+
+  return anchors;
+}
+
+/** Finds the character range `[from, to)` of the 1-based `occurrence`-th match. */
+function findSubstringOccurrence(
+  haystack: string,
+  needle: string,
+  occurrence: number,
+): { from: number; to: number; totalMatches: number } | null {
+  if (!needle) return null;
+
+  let searchFrom = 0;
+  let matchCount = 0;
+  let targetStart = -1;
+
+  while (searchFrom <= haystack.length) {
+    const idx = haystack.indexOf(needle, searchFrom);
+    if (idx === -1) break;
+    matchCount += 1;
+    if (matchCount === occurrence) {
+      targetStart = idx;
+    }
+    searchFrom = idx + 1;
+  }
+
+  if (targetStart === -1) {
+    return null;
+  }
+
+  return {
+    from: targetStart,
+    to: targetStart + needle.length,
+    totalMatches: matchCount,
+  };
+}
+
+/**
+ * Reads all inline comments for a document, enriched with their live anchor
+ * locations and current highlighted text from the Plate document.
+ */
+export async function readCommentsForAssistant(
+  docId: string,
+  {
+    includeResolved = false,
+    temporary = false,
+  }: DocumentStorageOptions & { includeResolved?: boolean } = {},
+): Promise<ReadCommentsForAssistantResult> {
+  const [doc, comments] = await Promise.all([
+    readDocumentValue(docId, { temporary }),
+    listComments(docId, { temporary, includeResolved }),
+  ]);
+
+  const anchors = extractCommentAnchors(doc);
+
+  return {
+    comments: comments.map((comment) => {
+      const anchor = anchors.get(comment.id);
+      return {
+        ...comment,
+        anchored: Boolean(anchor),
+        blockIds: anchor?.blockIds ?? [],
+        currentText: anchor ? anchor.textParts.join("") : "",
+      };
+    }),
+  };
+}
+
+/**
+ * Anchors a new inline margin comment on an exact substring inside a block,
+ * writing both the `document_comments` row and the Plate `comment_<id>` inline
+ * highlight mark inside one row-locked transaction so parallel `add_comment`
+ * calls never clobber each other's anchors.
+ */
+export async function addCommentForAssistant(
+  docId: string,
+  input: AddCommentInput,
+  options: DocumentStorageOptions = {},
+): Promise<AddCommentResult> {
+  const commentText = input.comment.trim();
+  if (!commentText) {
+    return { ok: false, error: "Comment text cannot be empty." };
+  }
+
+  return withLockedDocument<AddCommentResult>(
+    docId,
+    options,
+    async ({ doc, tx }) => {
+    const nextDoc = structuredClone(doc);
+    const block = findBlock(nextDoc, input.blockId);
+
+    if (!block || !EDITABLE_TEXT_BLOCK_TYPES.has(block.type)) {
+      return {
+        result: {
+          ok: false,
+          error: `Block "${input.blockId}" does not exist or cannot be commented on.`,
+        },
+      };
+    }
+
+    const blockText = getNodeText(block);
+    const occurrence = input.occurrence ?? 1;
+    const match = findSubstringOccurrence(
+      blockText,
+      input.quotedText,
+      occurrence,
+    );
+
+    if (!match) {
+      return {
+        result: {
+          ok: false,
+          error: `Could not find occurrence #${occurrence} of "${input.quotedText}" in block "${input.blockId}". Block text is: "${blockText}"`,
+        },
+      };
+    }
+
+    const commentId = generateCommentId();
+    const container = getEditableContainer(block);
+    container.children = applyMarksToChildren(
+      container.children,
+      match.from,
+      match.to,
+      {
+        comment: true,
+        [`comment_${commentId}`]: true,
+      },
+    );
+
+    const created = await createComment({
+      id: commentId,
+      docId,
+      quotedText: input.quotedText,
+      initialMessage: commentText,
+      role: "assistant",
+      temporary: options.temporary ?? false,
+      tx,
+    });
+
+    return {
+      nextDoc,
+      result: {
+        ok: true,
+        revision: getRevision(nextDoc),
+        comment: {
+          ...created,
+          anchored: true,
+          blockIds: [block.id],
+          currentText: input.quotedText,
+        },
+      },
+    };
+  });
+}
+
+/**
+ * Appends an assistant reply to an existing inline comment thread on the
+ * current document.
+ */
+export async function replyToCommentForAssistant(
+  docId: string,
+  commentId: string,
+  message: string,
+  options: DocumentStorageOptions = {},
+): Promise<ReplyToCommentResult> {
+  const trimmed = message.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Reply text cannot be empty." };
+  }
+
+  const existing = await readComment(commentId, options);
+  if (!existing || existing.documentId !== docId) {
     return {
       ok: false,
-      revision: currentRevision,
-      conflict: "Document changed before the edit could be applied.",
+      error: `Comment "${commentId}" was not found on this document.`,
     };
   }
 
-  const nextDoc = structuredClone(doc);
-  const touchedIds = new Set<string>();
-
-  for (const op of input.operations) {
-    const outcome = applyOperation(nextDoc, op);
-    if (!outcome.ok) {
-      return {
-        ok: false,
-        revision: currentRevision,
-        conflict: outcome.conflict,
-      };
-    }
-    for (const id of outcome.touchedIds) {
-      touchedIds.add(id);
-    }
+  const updated = await appendCommentMessage(
+    commentId,
+    { role: "assistant", content: trimmed },
+    options,
+  );
+  if (!updated) {
+    return {
+      ok: false,
+      error: `Failed to append reply to comment "${commentId}".`,
+    };
   }
 
-  await writeDocument(filename, nextDoc, options);
+  return { ok: true, comment: updated };
+}
 
-  return {
-    ok: true,
-    revision: getRevision(nextDoc),
-    updatedBlocks: [...touchedIds].flatMap((id) => {
-      const block = findBlock(nextDoc, id);
-      return block ? [toAssistantBlock(block)] : [];
-    }),
-  };
+/**
+ * Resolves an inline comment thread and removes its highlight mark from the
+ * document (if still anchored) inside one row-locked transaction.
+ */
+export async function resolveCommentForAssistant(
+  docId: string,
+  commentId: string,
+  options: DocumentStorageOptions = {},
+): Promise<ResolveCommentResult> {
+  return withLockedDocument<ResolveCommentResult>(
+    docId,
+    options,
+    async ({ doc, tx }) => {
+    const updated = await updateCommentStatus(commentId, "resolved", {
+      ...options,
+      docId,
+      tx,
+    });
+    if (!updated) {
+      return {
+        result: {
+          ok: false,
+          error: `Comment "${commentId}" was not found on this document.`,
+        },
+      };
+    }
+
+    const nextDoc = structuredClone(doc);
+    const changed = stripCommentMarkFromDoc(nextDoc, commentId);
+
+    return {
+      ...(changed ? { nextDoc } : {}),
+      result: {
+        ok: true,
+        revision: getRevision(changed ? nextDoc : doc),
+        comment: updated,
+      },
+    };
+  });
+}
+
+/**
+ * Permanently deletes an inline comment thread (anchored or unanchored) and
+ * strips its highlight mark from the document inside one row-locked transaction.
+ */
+export async function deleteCommentForAssistant(
+  docId: string,
+  commentId: string,
+  options: DocumentStorageOptions = {},
+): Promise<DeleteCommentResult> {
+  return withLockedDocument<DeleteCommentResult>(
+    docId,
+    options,
+    async ({ doc, tx }) => {
+    const deleted = await deleteComment(commentId, {
+      ...options,
+      docId,
+      tx,
+    });
+    if (!deleted) {
+      return {
+        result: {
+          ok: false,
+          error: `Comment "${commentId}" was not found on this document.`,
+        },
+      };
+    }
+
+    const nextDoc = structuredClone(doc);
+    const changed = stripCommentMarkFromDoc(nextDoc, commentId);
+
+    return {
+      ...(changed ? { nextDoc } : {}),
+      result: {
+        ok: true,
+        revision: getRevision(changed ? nextDoc : doc),
+        deletedId: commentId,
+      },
+    };
+  });
 }

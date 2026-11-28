@@ -32,6 +32,8 @@ const buildChatContextPrompt = (
         "Use read_document to inspect the canonical document before making document-specific claims.",
         "Use edit_document to modify the document.",
         "Do not claim an edit was made unless edit_document returned ok: true.",
+        "Use read_comments to inspect existing inline margin comments on the document.",
+        "Use add_comment to leave an inline margin comment anchored to an exact quotedText substring inside a block from read_document (never invent a blockId or quotedText), reply_to_comment to respond inside an existing comment thread, resolve_comment to resolve a comment thread, and delete_comment to permanently remove a comment thread (including unanchored comments). Do not claim a comment was added, resolved, or deleted unless the tool returned ok: true. When both editing text and adding comments in the same task, finish text edits before adding comments so anchors stay attached to the final wording.",
         "Prefer semantic operations such as set_block_type, apply_mark, insert_block, delete_block, and split_block using each block's stable id from read_document. If multiple sections or stanzas live inside one block separated by blank lines, use split_block before turning section titles into headings.",
         "When replacing text, copy the exact expectedText from read_document so conflicts are detected cleanly.",
       ].join(" "),

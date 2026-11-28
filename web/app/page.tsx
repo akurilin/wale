@@ -56,6 +56,7 @@ export default async function Home({
       initialTitle={record.title}
       initialValue={record.value}
       initialComments={initialComments}
+      initialChatSession={record.chatSession}
       useTempStorage={useTempStorage}
     />
   );

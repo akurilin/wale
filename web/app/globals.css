@@ -106,7 +106,6 @@ body {
 
 /* Pure sunlit white essay sheet */
 .paper {
-  max-width: 720px;
   background: #ffffff;
   border: 1px solid #dbe8f3;
   border-radius: 12px;

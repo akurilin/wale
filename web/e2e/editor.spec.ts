@@ -272,4 +272,37 @@ test.describe("Plate Editor", () => {
       "Convertible line",
     );
   });
+
+  test("cycles the writing page width between Narrow, Medium, and Full and persists across reloads", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1800, height: 900 });
+
+    const toggle = page.getByTestId("page-width-toggle");
+    const paper = page.getByTestId("editor-paper");
+
+    await expect(toggle).toHaveAttribute("data-page-width", "narrow");
+    const narrowWidth = (await paper.boundingBox())!.width;
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("data-page-width", "medium");
+    const mediumWidth = (await paper.boundingBox())!.width;
+    expect(mediumWidth).toBeGreaterThan(narrowWidth);
+
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("data-page-width", "full");
+    const fullWidth = (await paper.boundingBox())!.width;
+    expect(fullWidth).toBeGreaterThan(mediumWidth);
+
+    // Persists selected width across reload
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    await expect(toggle).toHaveAttribute("data-page-width", "full");
+
+    // Cycles cleanly back to Narrow
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("data-page-width", "narrow");
+    const resetWidth = (await paper.boundingBox())!.width;
+    expect(resetWidth).toBeLessThan(mediumWidth);
+  });
 });

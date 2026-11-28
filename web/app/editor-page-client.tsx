@@ -11,6 +11,7 @@ import { waleEditorPlugins } from "@/components/editor/plate-plugins";
 import { WaleEditor } from "@/components/editor/wale-editor";
 import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
+import type { PersistedChatSession } from "@/lib/assistant/chat-session";
 import {
   applyDraftCommentMark,
   clearDraftCommentMark,
@@ -22,10 +23,86 @@ import {
 } from "@/lib/document/comment-editor-ops";
 import type { DocumentComment } from "@/lib/document/comments";
 import { useDocumentSync } from "@/lib/document/use-document-sync";
+import { cn } from "@/lib/utils";
 import { Assistant } from "./assistant";
 
 const LAST_DOC_KEY = "wale:lastOpenedDocId";
 const LAYOUT_STORAGE_KEY = "wale:layout";
+
+type PageWidthMode = "narrow" | "medium" | "full";
+
+const PAGE_WIDTH_ORDER: readonly PageWidthMode[] = ["narrow", "medium", "full"];
+
+const PAGE_WIDTH_CONFIG: Record<
+  PageWidthMode,
+  {
+    label: string;
+    nextLabel: string;
+    paperMaxClass: string;
+    containerMaxClass: string;
+    containerWithRailMaxClass: string;
+  }
+> = {
+  narrow: {
+    label: "Narrow",
+    nextLabel: "Medium",
+    paperMaxClass: "max-w-[720px]",
+    containerMaxClass: "max-w-[720px]",
+    containerWithRailMaxClass: "max-w-[1020px]",
+  },
+  medium: {
+    label: "Medium",
+    nextLabel: "Full",
+    paperMaxClass: "max-w-[960px]",
+    containerMaxClass: "max-w-[960px]",
+    containerWithRailMaxClass: "max-w-[1260px]",
+  },
+  full: {
+    label: "Full",
+    nextLabel: "Narrow",
+    paperMaxClass: "max-w-none",
+    containerMaxClass: "max-w-none",
+    containerWithRailMaxClass: "max-w-none",
+  },
+};
+
+// Inner bar width (out of a 16px frame) per mode, so the icon itself shows
+// how much of the canvas the page takes up.
+const PAGE_WIDTH_ICON_BAR: Record<PageWidthMode, number> = {
+  narrow: 4,
+  medium: 8,
+  full: 12,
+};
+
+function PageWidthIcon({ mode }: { mode: PageWidthMode }) {
+  const bar = PAGE_WIDTH_ICON_BAR[mode];
+  return (
+    <svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
+      <rect
+        x="0.75"
+        y="2.75"
+        width="14.5"
+        height="10.5"
+        rx="2"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <rect
+        x={(16 - bar) / 2}
+        y="5"
+        width={bar}
+        height="6"
+        rx="1"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
+
+function isPageWidthMode(value: unknown): value is PageWidthMode {
+  return value === "narrow" || value === "medium" || value === "full";
+}
 
 declare global {
   interface Window {
@@ -47,12 +124,14 @@ export function EditorPageClient({
   initialTitle,
   initialValue,
   initialComments,
+  initialChatSession,
   useTempStorage,
 }: {
   docId: string;
   initialTitle: string;
   initialValue: Value;
   initialComments: DocumentComment[];
+  initialChatSession: PersistedChatSession;
   useTempStorage: boolean;
 }) {
   const router = useRouter();
@@ -61,7 +140,21 @@ export function EditorPageClient({
   const [selectionText, setSelectionText] = useState<string | undefined>();
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [pageWidth, setPageWidth] = useState<PageWidthMode>("narrow");
   const didPersist = useRef(false);
+
+  const persistLayout = useCallback(
+    (next: {
+      leftOpen: boolean;
+      rightOpen: boolean;
+      pageWidth: PageWidthMode;
+    }) => {
+      try {
+        localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+    },
+    [],
+  );
 
   // Restore saved panel layout after mount (avoids SSR hydration mismatch)
   useEffect(() => {
@@ -71,9 +164,11 @@ export function EditorPageClient({
       const parsed = JSON.parse(raw) as {
         leftOpen?: boolean;
         rightOpen?: boolean;
+        pageWidth?: unknown;
       };
       if (typeof parsed.leftOpen === "boolean") setLeftOpen(parsed.leftOpen);
       if (typeof parsed.rightOpen === "boolean") setRightOpen(parsed.rightOpen);
+      if (isPageWidthMode(parsed.pageWidth)) setPageWidth(parsed.pageWidth);
     } catch {
       // Ignore malformed stored layout
     }
@@ -82,28 +177,29 @@ export function EditorPageClient({
   const toggleLeft = useCallback(() => {
     setLeftOpen((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem(
-          LAYOUT_STORAGE_KEY,
-          JSON.stringify({ leftOpen: next, rightOpen }),
-        );
-      } catch {}
+      persistLayout({ leftOpen: next, rightOpen, pageWidth });
       return next;
     });
-  }, [rightOpen]);
+  }, [pageWidth, persistLayout, rightOpen]);
 
   const toggleRight = useCallback(() => {
     setRightOpen((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem(
-          LAYOUT_STORAGE_KEY,
-          JSON.stringify({ leftOpen, rightOpen: next }),
-        );
-      } catch {}
+      persistLayout({ leftOpen, rightOpen: next, pageWidth });
       return next;
     });
-  }, [leftOpen]);
+  }, [leftOpen, pageWidth, persistLayout]);
+
+  const cyclePageWidth = useCallback(() => {
+    setPageWidth((prev) => {
+      const nextIndex =
+        (PAGE_WIDTH_ORDER.indexOf(prev) + 1) % PAGE_WIDTH_ORDER.length;
+      const next = PAGE_WIDTH_ORDER[nextIndex];
+      persistLayout({ leftOpen, rightOpen, pageWidth: next });
+      return next;
+    });
+    setLayoutVersion((v) => v + 1);
+  }, [leftOpen, persistLayout, rightOpen]);
 
   // Inline comments state
   const [comments, setComments] = useState<DocumentComment[]>(initialComments);
@@ -137,12 +233,45 @@ export function EditorPageClient({
     setSelectionText(text.length > 0 ? text : undefined);
   }, [editor]);
 
-  const { saveStatus, handleChange, save } = useDocumentSync({
+  const refreshComments = useCallback(async () => {
+    const params = new URLSearchParams({ docId });
+    if (useTempStorage) params.set("tmp", "true");
+    try {
+      const res = await fetch(`/api/comments?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const body = (await res.json()) as { comments?: DocumentComment[] };
+      if (Array.isArray(body.comments)) {
+        setComments(body.comments);
+        setActiveAnchorIds(getActiveCommentIds(editor.children));
+        setLayoutVersion((v) => v + 1);
+      }
+    } catch {
+      // Silently skip transient comment refresh failures
+    }
+  }, [docId, editor, useTempStorage]);
+
+  const handleExternalDocumentSync = useCallback(
+    (doc: Value) => {
+      setActiveAnchorIds(getActiveCommentIds(doc));
+      setLayoutVersion((v) => v + 1);
+      void refreshComments();
+    },
+    [refreshComments],
+  );
+
+  const { saveStatus, handleChange, save, syncFromServer } = useDocumentSync({
     editor,
     initialValue,
     docId,
     useTempStorage,
+    onExternalSync: handleExternalDocumentSync,
   });
+
+  const handleAssistantRunEnd = useCallback(() => {
+    void syncFromServer().then(() => refreshComments());
+  }, [refreshComments, syncFromServer]);
 
   const handleEditorChange = useCallback(
     (value: Value) => {
@@ -482,6 +611,7 @@ export function EditorPageClient({
   );
 
   const hasMarginRail = anchoredComments.length > 0 || draftComment !== null;
+  const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
   return (
     <div className="flex h-screen flex-col">
@@ -506,67 +636,100 @@ export function EditorPageClient({
           </div>
         )}
 
-        <div
-          className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10"
-          onClick={() => setActiveCommentId(null)}
-        >
-          <CommentInteractionProvider value={commentInteraction}>
-            <div
-              className={
-                hasMarginRail
-                  ? "mx-auto flex w-full max-w-[1020px] items-start justify-center gap-5"
-                  : "mx-auto w-full max-w-[720px]"
-              }
-            >
+        <div className="relative flex min-w-0 flex-1 flex-col">
+          <div
+            className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10"
+            onClick={() => setActiveCommentId(null)}
+          >
+            <CommentInteractionProvider value={commentInteraction}>
               <div
-                ref={paperRef}
-                className="paper min-w-0 flex-1 max-w-[720px]"
+                className={cn(
+                  "mx-auto w-full",
+                  hasMarginRail
+                    ? cn(
+                        "flex items-start justify-center gap-5",
+                        widthConfig.containerWithRailMaxClass,
+                      )
+                    : widthConfig.containerMaxClass,
+                )}
               >
-                <WaleEditor
-                  editor={editor}
-                  onChange={handleEditorChange}
-                  onSelectionChange={handleSelectionChange}
-                />
-              </div>
+                <div
+                  ref={paperRef}
+                  data-testid="editor-paper"
+                  className={cn(
+                    "paper relative min-w-0 flex-1",
+                    widthConfig.paperMaxClass,
+                  )}
+                >
+                  {/* Width toggle sits in the paper's top-right padding so it
+                      reads as a property of the page, not the whole canvas. */}
+                  <button
+                    type="button"
+                    data-testid="page-width-toggle"
+                    data-page-width={pageWidth}
+                    // Keep the editor's selection/focus when clicking the toggle
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      cyclePageWidth();
+                    }}
+                    title={`Page width: ${widthConfig.label} — click for ${widthConfig.nextLabel}`}
+                    aria-label={`Page width: ${widthConfig.label}`}
+                    className="absolute top-3 right-3 z-10 inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground select-none"
+                  >
+                    <PageWidthIcon mode={pageWidth} />
+                  </button>
+                  <WaleEditor
+                    editor={editor}
+                    onChange={handleEditorChange}
+                    onSelectionChange={handleSelectionChange}
+                  />
+                </div>
 
-              {hasMarginRail && (
-                <CommentRail
-                  paperRef={paperRef}
-                  comments={anchoredComments}
-                  draftQuotedText={draftComment?.quotedText ?? null}
-                  activeCommentId={activeCommentId}
-                  hoveredCommentId={hoveredCommentId}
-                  askingCommentIds={askingCommentIds}
-                  layoutVersion={layoutVersion}
-                  onSelectComment={setActiveCommentId}
-                  onHoverComment={setHoveredCommentId}
-                  onSubmitDraft={submitDraftComment}
-                  onCancelDraft={cancelDraftComment}
-                  onReply={replyToComment}
-                  onEditMessage={editCommentMessage}
-                  onAskWale={askWaleInComment}
-                  onResolve={resolveComment}
-                  onDelete={deleteCommentThread}
-                  onUndoEdit={handleUndoEdit}
-                />
-              )}
-            </div>
-          </CommentInteractionProvider>
+                {hasMarginRail && (
+                  <CommentRail
+                    paperRef={paperRef}
+                    comments={anchoredComments}
+                    draftQuotedText={draftComment?.quotedText ?? null}
+                    activeCommentId={activeCommentId}
+                    hoveredCommentId={hoveredCommentId}
+                    askingCommentIds={askingCommentIds}
+                    layoutVersion={layoutVersion}
+                    onSelectComment={setActiveCommentId}
+                    onHoverComment={setHoveredCommentId}
+                    onSubmitDraft={submitDraftComment}
+                    onCancelDraft={cancelDraftComment}
+                    onReply={replyToComment}
+                    onEditMessage={editCommentMessage}
+                    onAskWale={askWaleInComment}
+                    onResolve={resolveComment}
+                    onDelete={deleteCommentThread}
+                    onUndoEdit={handleUndoEdit}
+                  />
+                )}
+              </div>
+            </CommentInteractionProvider>
+          </div>
         </div>
 
         <TokenUsage docId={docId} useTempStorage={useTempStorage} />
 
-        {rightOpen && (
-          <div className="w-[360px] shrink-0 border-l border-border">
-            <Assistant
-              editor={editor}
-              docId={docId}
-              useTempStorage={useTempStorage}
-              selectionText={selectionText}
-              onFlushDocument={save}
-            />
-          </div>
-        )}
+        <div
+          className={cn(
+            "w-[360px] shrink-0 border-l border-border",
+            !rightOpen && "hidden",
+          )}
+        >
+          <Assistant
+            editor={editor}
+            docId={docId}
+            useTempStorage={useTempStorage}
+            initialChatSession={initialChatSession}
+            selectionText={selectionText}
+            onFlushDocument={save}
+            onAssistantRunEnd={handleAssistantRunEnd}
+          />
+        </div>
       </div>
     </div>
   );

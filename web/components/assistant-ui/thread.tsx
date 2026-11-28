@@ -8,6 +8,7 @@ import {
   ErrorPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
+  useAuiState,
 } from "@assistant-ui/react";
 import {
   ArrowDownIcon,
@@ -17,6 +18,7 @@ import {
   ChevronRightIcon,
   CopyIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   SquareIcon,
   TextSelectIcon,
 } from "lucide-react";
@@ -62,6 +64,80 @@ const ModelSelector: FC<{
 };
 
 /**
+ * Top bar for the right-side assistant panel, mirroring the left-side Documents
+ * header. Houses the per-file session reset control with a quiet inline confirm
+ * so users can clear the saved conversation without accidental loss.
+ */
+const ThreadHeader: FC<{
+  onResetSession: () => Promise<void>;
+  isResetting: boolean;
+}> = ({ onResetSession, isResetting }) => {
+  const canReset = useAuiState((s) => !s.thread.isEmpty || s.thread.isRunning);
+  const [confirming, setConfirming] = useState(false);
+
+  useEffect(() => {
+    if (!canReset) setConfirming(false);
+  }, [canReset]);
+
+  useEffect(() => {
+    if (!confirming) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setConfirming(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [confirming]);
+
+  const handleConfirm = async () => {
+    setConfirming(false);
+    await onResetSession();
+  };
+
+  return (
+    <div
+      data-testid="assistant-panel-header"
+      className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2"
+    >
+      <span className="text-sm font-medium text-foreground">Assistant</span>
+      {confirming ? (
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setConfirming(false)}
+            disabled={isResetting}
+            className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={handleConfirm}
+            disabled={isResetting}
+            data-testid="confirm-reset-session"
+            className="cursor-pointer rounded bg-destructive px-2 py-0.5 text-xs font-medium text-white hover:bg-destructive/90 disabled:pointer-events-none disabled:opacity-40"
+          >
+            Clear
+          </button>
+        </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setConfirming(true)}
+          disabled={!canReset || isResetting}
+          data-testid="reset-session-button"
+          className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
+          title="Clear this chat session and start fresh"
+          aria-label="New session"
+        >
+          <RotateCcwIcon className="size-3.5" />
+          New session
+        </button>
+      )}
+    </div>
+  );
+};
+
+/**
  * Composes the assistant conversation viewport, welcome state, and composer
  * into one cohesive sidebar UI.
  */
@@ -69,7 +145,15 @@ export const Thread: FC<{
   selectionText?: string;
   modelId: string;
   onModelChange: (id: string) => void;
-}> = ({ selectionText, modelId, onModelChange }) => {
+  onResetSession: () => Promise<void>;
+  isResetting?: boolean;
+}> = ({
+  selectionText,
+  modelId,
+  onModelChange,
+  onResetSession,
+  isResetting = false,
+}) => {
   return (
     <ThreadPrimitive.Root
       className="aui-root aui-thread-root @container flex h-full flex-col bg-background"
@@ -79,6 +163,11 @@ export const Thread: FC<{
         ["--composer-padding" as string]: "10px",
       }}
     >
+      <ThreadHeader
+        onResetSession={onResetSession}
+        isResetting={isResetting}
+      />
+
       <ThreadPrimitive.Viewport
         turnAnchor="top"
         className="aui-thread-viewport relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-smooth px-4 pt-4"

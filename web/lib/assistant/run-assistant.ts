@@ -43,7 +43,7 @@ export async function runAssistant(request: AssistantRequest) {
       hasDocumentTools: Boolean(tools),
     }),
     tools,
-    stopWhen: tools ? stepCountIs(5) : undefined,
+    stopWhen: tools ? stepCountIs(10) : undefined,
     onFinish: ({ totalUsage, steps }) => {
       if (!request.document) return;
 

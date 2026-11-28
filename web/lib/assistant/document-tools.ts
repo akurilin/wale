@@ -1,8 +1,13 @@
 import { tool } from "ai";
 import { z } from "zod";
 import {
+  addCommentForAssistant,
+  deleteCommentForAssistant,
   editDocument,
+  readCommentsForAssistant,
   readDocumentForAssistant,
+  replyToCommentForAssistant,
+  resolveCommentForAssistant,
 } from "@/lib/document/agent-document";
 import type { AssistantDocumentHandle } from "./types";
 
@@ -68,6 +73,63 @@ const editDocumentInputSchema = z.object({
     .min(1),
 });
 
+const readCommentsInputSchema = z.object({
+  includeResolved: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("Set true to include resolved comments in addition to open ones."),
+});
+
+const addCommentInputSchema = z.object({
+  blockId: z
+    .string()
+    .trim()
+    .min(1)
+    .describe("Stable block ID from read_document containing the target text."),
+  quotedText: z
+    .string()
+    .min(1)
+    .describe(
+      "Exact substring within that block to highlight and anchor the inline margin comment to.",
+    ),
+  occurrence: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .default(1)
+    .describe(
+      "1-based occurrence of quotedText within the block when the substring appears multiple times.",
+    ),
+  comment: z
+    .string()
+    .trim()
+    .min(1)
+    .describe("The comment message to display in the margin bubble."),
+});
+
+const replyToCommentInputSchema = z.object({
+  commentId: z
+    .string()
+    .trim()
+    .min(1)
+    .describe("ID of the existing comment thread from read_comments."),
+  message: z
+    .string()
+    .trim()
+    .min(1)
+    .describe("Reply message to append to the comment thread."),
+});
+
+const commentIdInputSchema = z.object({
+  commentId: z
+    .string()
+    .trim()
+    .min(1)
+    .describe("ID of the comment thread from read_comments or add_comment."),
+});
+
 /**
  * Builds the per-document tool bundle exposed to the model.
  * The tools close over the current document handle so the assistant runtime
@@ -90,6 +152,52 @@ export function buildDocumentTools(document: AssistantDocumentHandle) {
       inputSchema: editDocumentInputSchema,
       execute: async (input) =>
         editDocument(document.id, input, {
+          temporary: document.temporary,
+        }),
+    }),
+    read_comments: tool({
+      description:
+        "Read the current document's inline margin comments, including each comment's id, status, anchored blockIds, live highlighted text, and full conversation thread.",
+      inputSchema: readCommentsInputSchema,
+      execute: async ({ includeResolved }) =>
+        readCommentsForAssistant(document.id, {
+          temporary: document.temporary,
+          includeResolved,
+        }),
+    }),
+    add_comment: tool({
+      description:
+        "Create a new Google Docs-style inline margin comment highlighted on an exact quoted substring within a block. Appears in the margin rail just like a user comment.",
+      inputSchema: addCommentInputSchema,
+      execute: async (input) =>
+        addCommentForAssistant(document.id, input, {
+          temporary: document.temporary,
+        }),
+    }),
+    reply_to_comment: tool({
+      description:
+        "Reply to an existing inline margin comment thread on the current document by commentId.",
+      inputSchema: replyToCommentInputSchema,
+      execute: async ({ commentId, message }) =>
+        replyToCommentForAssistant(document.id, commentId, message, {
+          temporary: document.temporary,
+        }),
+    }),
+    resolve_comment: tool({
+      description:
+        "Resolve an inline margin comment thread and remove its highlight mark from the document (works for both anchored and unanchored comments).",
+      inputSchema: commentIdInputSchema,
+      execute: async ({ commentId }) =>
+        resolveCommentForAssistant(document.id, commentId, {
+          temporary: document.temporary,
+        }),
+    }),
+    delete_comment: tool({
+      description:
+        "Permanently delete an inline margin comment thread and remove its highlight mark from the document (works for both anchored and unanchored comments).",
+      inputSchema: commentIdInputSchema,
+      execute: async ({ commentId }) =>
+        deleteCommentForAssistant(document.id, commentId, {
           temporary: document.temporary,
         }),
     }),

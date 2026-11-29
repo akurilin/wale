@@ -1,3 +1,4 @@
+import { createUIMessageStreamResponse, toUIMessageStream } from "ai";
 import { runAssistant } from "@/lib/assistant/run-assistant";
 import {
   AssistantRequestError,
@@ -14,7 +15,10 @@ export async function POST(req: Request) {
     const request = await parseAssistantRequest(await req.json());
     const result = await runAssistant(request);
 
-    return result.toUIMessageStreamResponse();
+    // Re-encode the model stream as the UI message protocol assistant-ui reads.
+    return createUIMessageStreamResponse({
+      stream: toUIMessageStream({ stream: result.stream }),
+    });
   } catch (error) {
     if (
       error instanceof AssistantRequestError ||

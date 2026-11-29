@@ -1,7 +1,7 @@
 import {
   convertToModelMessages,
+  isStepCount,
   type ProviderMetadata,
-  stepCountIs,
   streamText,
 } from "ai";
 import { updateDocumentMeta } from "@/lib/document/storage";
@@ -37,18 +37,19 @@ export async function runAssistant(request: AssistantRequest) {
   return streamText({
     model,
     messages,
-    system: buildSystemPrompt({
+    instructions: buildSystemPrompt({
       ...request,
       modelId,
       hasDocumentTools: Boolean(tools),
     }),
     tools,
-    stopWhen: tools ? stepCountIs(10) : undefined,
-    onFinish: ({ totalUsage, steps }) => {
+    stopWhen: tools ? isStepCount(10) : undefined,
+    // `usage` is summed across every step of the tool loop.
+    onEnd: ({ usage, steps }) => {
       if (!request.document) return;
 
-      const inputTokens = totalUsage.inputTokens ?? 0;
-      const outputTokens = totalUsage.outputTokens ?? 0;
+      const inputTokens = usage.inputTokens ?? 0;
+      const outputTokens = usage.outputTokens ?? 0;
       if (inputTokens === 0 && outputTokens === 0) return;
 
       // A tool-using reply spans several model steps, each billed separately.

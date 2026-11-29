@@ -1,9 +1,9 @@
 import type {
-  LanguageModelV3Prompt,
-  LanguageModelV3ToolResultPart,
+  LanguageModelV4Prompt,
+  LanguageModelV4ToolResultPart,
 } from "@ai-sdk/provider";
 import { simulateReadableStream } from "ai";
-import { MockLanguageModelV3 } from "ai/test";
+import { MockLanguageModelV4 } from "ai/test";
 
 /**
  * Builds the minimal token accounting payload the mock streaming responses need
@@ -83,7 +83,7 @@ function createTextStep(text: string) {
  * The mock model only needs a tiny slice of the conversation so the tests can
  * steer what rewrite should be requested.
  */
-function getLastUserText(prompt: LanguageModelV3Prompt): string {
+function getLastUserText(prompt: LanguageModelV4Prompt): string {
   const userMessages = prompt.filter(
     (message): message is Extract<(typeof prompt)[number], { role: "user" }> =>
       message.role === "user",
@@ -106,7 +106,7 @@ function getLastUserText(prompt: LanguageModelV3Prompt): string {
  * later reasoning steps.
  */
 function getToolResult<T>(
-  prompt: LanguageModelV3Prompt,
+  prompt: LanguageModelV4Prompt,
   toolName: string,
 ): T | undefined {
   for (
@@ -120,7 +120,7 @@ function getToolResult<T>(
     }
 
     const toolResult = message.content.find(
-      (part): part is LanguageModelV3ToolResultPart =>
+      (part): part is LanguageModelV4ToolResultPart =>
         part.type === "tool-result" && part.toolName === toolName,
     );
 
@@ -158,7 +158,7 @@ function extractRequestedRewrite(userText: string): string {
  * most recent result for a specific tool call.
  */
 function getToolResultSinceLastUser<T>(
-  prompt: LanguageModelV3Prompt,
+  prompt: LanguageModelV4Prompt,
   toolName: string,
 ): T | undefined {
   for (
@@ -175,7 +175,7 @@ function getToolResultSinceLastUser<T>(
     }
 
     const toolResult = message.content.find(
-      (part): part is LanguageModelV3ToolResultPart =>
+      (part): part is LanguageModelV4ToolResultPart =>
         part.type === "tool-result" && part.toolName === toolName,
     );
 
@@ -247,7 +247,7 @@ function buildRequestedOperations(
  * surrounding tool wiring can be tested without a live model backend.
  */
 export function createMockAssistantModel() {
-  return new MockLanguageModelV3({
+  return new MockLanguageModelV4({
     provider: "mock",
     modelId: "mock-document-edit",
     doGenerate: async ({ prompt }) => {

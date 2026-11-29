@@ -1,7 +1,7 @@
 import {
   generateText,
+  isStepCount,
   type ProviderMetadata,
-  stepCountIs,
   tool,
 } from "ai";
 import { NextResponse } from "next/server";
@@ -94,7 +94,7 @@ export async function POST(req: Request, context: RouteContext) {
 
     const result = await generateText({
       model,
-      system: [
+      instructions: [
         "You are Wale, an attentive, concise essay editing partner responding inside an inline margin comment (like Google Docs).",
         "Keep replies brief, thoughtful, and directly tied to the highlighted passage.",
         "When the writer asks you to rewrite, tighten, fix, rephrase, or modify the highlighted text, call the `replace_highlighted_text` tool with the exact replacement text for that highlighted span (do not include surrounding unhighlighted text).",
@@ -132,7 +132,7 @@ export async function POST(req: Request, context: RouteContext) {
           },
         }),
       },
-      stopWhen: stepCountIs(3),
+      stopWhen: isStepCount(3),
     });
 
     const replyText =
@@ -152,8 +152,8 @@ export async function POST(req: Request, context: RouteContext) {
     );
 
     // Record usage in the parent document's metadata envelope
-    const inputTokens = result.totalUsage.inputTokens ?? 0;
-    const outputTokens = result.totalUsage.outputTokens ?? 0;
+    const inputTokens = result.usage.inputTokens ?? 0;
+    const outputTokens = result.usage.outputTokens ?? 0;
     if (inputTokens > 0 || outputTokens > 0) {
       const costUsd = result.steps.reduce(
         (sum, step) => sum + getOpenRouterCost(step.providerMetadata),

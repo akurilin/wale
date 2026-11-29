@@ -9,6 +9,9 @@ import {
   type PersistedChatSession,
 } from "./chat-session";
 
+// Fetch spec cap on in-flight `keepalive` request bodies (64 KiB).
+const KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024;
+
 /**
  * Persists a document's AI chat session to Postgres via `/api/files/messages?id=<docId>`
  * and exposes an explicit `resetSession` action to clear Postgres and start fresh.
@@ -149,19 +152,36 @@ export function useChatPersistence({
       }
 
       hasLocalActivityRef.current = true;
+      const previousPersistedJson = lastPersistedJsonRef.current;
       lastPersistedJsonRef.current = serialized;
 
       const url = buildUrl();
+      const body = JSON.stringify({ session });
+      // `keepalive` lets a save finish if the page unloads mid-request, but
+      // browsers reject keepalive bodies over 64 KB outright. Sessions with
+      // tool output (e.g. a full `read_document`) pass that after a turn or
+      // two, so larger saves go out as ordinary requests.
+      const keepalive =
+        new TextEncoder().encode(body).byteLength < KEEPALIVE_BODY_LIMIT_BYTES;
       writeQueueRef.current = writeQueueRef.current
         .catch(() => {})
         .then(async () => {
           if (isResettingRef.current) return;
-          await fetch(url, {
-            method: "PUT",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ session }),
-            keepalive: true,
-          });
+          try {
+            const res = await fetch(url, {
+              method: "PUT",
+              headers: { "content-type": "application/json" },
+              body,
+              keepalive,
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          } catch (err) {
+            console.error("Failed to save chat session:", err);
+            // Forget this attempt so the next thread update saves it again.
+            if (lastPersistedJsonRef.current === serialized) {
+              lastPersistedJsonRef.current = previousPersistedJson;
+            }
+          }
         });
     };
 

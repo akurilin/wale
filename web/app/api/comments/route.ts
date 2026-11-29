@@ -1,3 +1,4 @@
+import { withAuth } from "@/lib/auth/server";
 import {
   createComment,
   listComments,
@@ -7,7 +8,7 @@ import { isValidDocumentId } from "@/lib/document/storage";
 import { NextResponse } from "next/server";
 
 /** Lists open (or all non-deleted) comments for a document (`?docId=...`). */
-export async function GET(req: Request) {
+export const GET = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const docId = searchParams.get("docId");
   const temporary = searchParams.get("tmp") === "true";
@@ -32,10 +33,10 @@ export async function GET(req: Request) {
       { status: 500 },
     );
   }
-}
+});
 
 /** Creates a new comment thread anchored to a passage in a document. */
-export async function POST(req: Request) {
+export const POST = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const temporary = searchParams.get("tmp") === "true";
 
@@ -80,4 +81,4 @@ export async function POST(req: Request) {
       { status: 500 },
     );
   }
-}
+});

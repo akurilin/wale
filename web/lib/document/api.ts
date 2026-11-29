@@ -1,3 +1,11 @@
+/** Thrown when an API request fails with 401 because the auth session expired. */
+export class SessionExpiredError extends Error {
+  constructor() {
+    super("Session expired.");
+    this.name = "SessionExpiredError";
+  }
+}
+
 /**
  * Builds the canonical document API URL used by the editor and assistant.
  * The `tmp` flag is only present for temporary storage so normal URLs stay short.
@@ -28,6 +36,10 @@ export async function saveDocumentToApi(
     body: JSON.stringify({ content }),
     keepalive,
   });
+
+  if (response.status === 401) {
+    throw new SessionExpiredError();
+  }
 
   if (!response.ok) {
     throw new Error(`PUT failed: ${response.status}`);

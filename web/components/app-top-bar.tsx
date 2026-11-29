@@ -1,5 +1,6 @@
 "use client";
 
+import { LogOut } from "lucide-react";
 import type { SaveStatus } from "@/lib/document/use-document-sync";
 import { cn } from "@/lib/utils";
 
@@ -109,16 +110,30 @@ export function AppTopBar({
                 data-testid="save-status"
                 className={cn(
                   "shrink-0 text-[11px] transition-opacity",
-                  saveStatus === "error"
+                  saveStatus === "error" || saveStatus === "expired"
                     ? "text-[#D44466]"
                     : "text-muted-foreground/65",
                 )}
               >
-                {saveStatus === "saving"
-                  ? "Saving…"
-                  : saveStatus === "error"
-                    ? "Save failed"
-                    : "Saved"}
+                {saveStatus === "saving" ? (
+                  "Saving…"
+                ) : saveStatus === "expired" ? (
+                  <>
+                    Signed out —{" "}
+                    <a
+                      href="/login"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="underline underline-offset-2 hover:text-foreground"
+                    >
+                      Sign in
+                    </a>
+                  </>
+                ) : saveStatus === "error" ? (
+                  "Save failed"
+                ) : (
+                  "Saved"
+                )}
               </span>
             )}
           </>
@@ -158,6 +173,23 @@ export function AppTopBar({
         >
           <SidebarPaneIcon side="right" active={rightOpen} />
         </button>
+
+        <span
+          aria-hidden="true"
+          className="mx-1 h-4 w-px bg-border"
+        />
+
+        <form method="post" action="/api/auth/logout">
+          <button
+            type="submit"
+            data-testid="sign-out-button"
+            aria-label="Sign out"
+            title="Sign out"
+            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <LogOut className="size-[15px]" aria-hidden="true" />
+          </button>
+        </form>
       </div>
     </header>
   );

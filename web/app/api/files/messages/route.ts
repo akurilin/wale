@@ -1,4 +1,5 @@
 import { parsePersistedChatSession } from "@/lib/assistant/chat-session";
+import { withAuth } from "@/lib/auth/server";
 import { DocumentNotFoundError } from "@/lib/document/errors";
 import {
   clearDocumentChatSession,
@@ -14,7 +15,7 @@ const INVALID_ID = NextResponse.json(
 );
 
 /** Returns the persisted AI chat session for a document. */
-export async function GET(req: Request) {
+export const GET = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const useTempStorage = searchParams.get("tmp") === "true";
@@ -43,10 +44,10 @@ export async function GET(req: Request) {
       { status: 500 },
     );
   }
-}
+});
 
 /** Persists the AI chat session for a document. */
-export async function PUT(req: Request) {
+export const PUT = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const useTempStorage = searchParams.get("tmp") === "true";
@@ -89,10 +90,10 @@ export async function PUT(req: Request) {
       { status: 500 },
     );
   }
-}
+});
 
 /** Resets a document's AI chat session in Postgres back to an empty state. */
-export async function DELETE(req: Request) {
+export const DELETE = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const useTempStorage = searchParams.get("tmp") === "true";
@@ -118,4 +119,4 @@ export async function DELETE(req: Request) {
       { status: 500 },
     );
   }
-}
+});

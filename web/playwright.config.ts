@@ -3,6 +3,12 @@ import os from "os";
 import path from "path";
 import { loadEnvConfig } from "@next/env";
 import { defineConfig, devices } from "@playwright/test";
+import {
+  E2E_ALLOWED_EMAIL,
+  E2E_APP_URL,
+  E2E_AUTH_SECRET,
+  E2E_STORAGE_STATE_PATH,
+} from "./e2e/global-setup";
 
 // Specs seed and read documents through the storage layer directly, so the
 // test process needs DATABASE_URL from web/.env just like the dev server.
@@ -47,6 +53,7 @@ const outputRoot = process.env.CI ? ciOutputRoot : branchOutputRoot;
 
 export default defineConfig({
   testDir: "e2e",
+  globalSetup: "./e2e/global-setup.ts",
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
@@ -56,7 +63,8 @@ export default defineConfig({
     ["html", { outputFolder: path.join(outputRoot, "playwright-report") }],
   ],
   use: {
-    baseURL: "http://localhost:3100",
+    baseURL: E2E_APP_URL,
+    storageState: E2E_STORAGE_STATE_PATH,
     trace: "on-first-retry",
   },
   projects: [
@@ -68,8 +76,14 @@ export default defineConfig({
   webServer: {
     command:
       "NEXT_DIST_DIR=.next-playwright PORT=3100 WALE_ASSISTANT_MODEL=mock-document-edit npm run dev",
-    url: "http://localhost:3100",
+    url: `${E2E_APP_URL}/api/health`,
     reuseExistingServer: false,
     timeout: 120_000,
+    env: {
+      APP_URL: E2E_APP_URL,
+      ALLOWED_EMAIL: E2E_ALLOWED_EMAIL,
+      AUTH_SECRET: E2E_AUTH_SECRET,
+      ALLOWED_GOOGLE_SUB: "",
+    },
   },
 });

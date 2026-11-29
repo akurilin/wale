@@ -1,3 +1,4 @@
+import { requirePageAuth } from "@/lib/auth/server";
 import { listComments } from "@/lib/document/comments";
 import {
   isValidDocumentId,
@@ -27,6 +28,12 @@ export default async function Home({
   const params = await searchParams;
   const docId = getSingleParam(params.doc);
   const useTempStorage = getSingleParam(params.tmp) === "true";
+
+  const nextParams = new URLSearchParams();
+  if (docId) nextParams.set("doc", docId);
+  if (useTempStorage) nextParams.set("tmp", "true");
+  const nextPath = nextParams.size > 0 ? `/?${nextParams.toString()}` : "/";
+  await requirePageAuth(nextPath);
 
   if (!docId) {
     return <NoFileSelected useTempStorage={useTempStorage} />;

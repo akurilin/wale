@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { withAuth } from "@/lib/auth/server";
 
 /** Public OpenRouter catalog; listing models needs no API key. */
 const OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models";
@@ -28,7 +29,7 @@ type OpenRouterModelsResponse = {
  * reads and edits the document through tools. For example, it returns
  * `{ id: "anthropic/claude-haiku-5.5", displayName: "Anthropic: Claude Haiku 5.5" }`.
  */
-export async function GET() {
+export const GET = withAuth(async () => {
   try {
     const res = await fetch(OPENROUTER_MODELS_URL, {
       next: { revalidate: CATALOG_CACHE_SECONDS },
@@ -58,4 +59,4 @@ export async function GET() {
       { status: BAD_GATEWAY },
     );
   }
-}
+});

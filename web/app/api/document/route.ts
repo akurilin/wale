@@ -1,3 +1,4 @@
+import { withAuth } from "@/lib/auth/server";
 import {
   isValidDocumentId,
   readDocument,
@@ -12,7 +13,7 @@ const INVALID_ID = NextResponse.json(
 );
 
 /** Returns the raw Plate JSON document for the requested document ID. */
-export async function GET(req: NextRequest) {
+export const GET = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
   const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
   if (!id || !isValidDocumentId(id)) {
@@ -33,10 +34,10 @@ export async function GET(req: NextRequest) {
       { status: 500 },
     );
   }
-}
+});
 
 /** Persists a full Plate document snapshot from the client. */
-export async function PUT(req: NextRequest) {
+export const PUT = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
   const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
   if (!id || !isValidDocumentId(id)) {
@@ -69,4 +70,4 @@ export async function PUT(req: NextRequest) {
       { status: 500 },
     );
   }
-}
+});

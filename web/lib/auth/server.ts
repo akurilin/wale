@@ -1,0 +1,65 @@
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { NextResponse } from "next/server";
+import {
+  type AuthSession,
+  getSessionCookieName,
+  getSessionFromRequest,
+  isAllowedMutationOrigin,
+  verifySessionToken,
+} from "./session";
+
+/**
+ * Reads and verifies the current session from Next.js Server Component cookies.
+ */
+export async function getSession(): Promise<AuthSession | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(getSessionCookieName())?.value;
+  return verifySessionToken(token);
+}
+
+/**
+ * Server Component guard for protected pages. Redirects to `/login` when
+ * unauthenticated, preserving the requested path+query in `?next=...`.
+ */
+export async function requirePageAuth(nextPath = "/"): Promise<AuthSession> {
+  const session = await getSession();
+  if (!session) {
+    const loginUrl =
+      nextPath && nextPath !== "/"
+        ? `/login?next=${encodeURIComponent(nextPath)}`
+        : "/login";
+    redirect(loginUrl);
+  }
+  return session;
+}
+
+/**
+ * Defense-in-depth wrapper for protected API Route Handlers. Verifies both
+ * the signed session cookie and (for mutations) same-origin `Origin` header.
+ */
+export function withAuth<
+  TReq extends Request = Request,
+  TArgs extends unknown[] = [],
+>(
+  handler: (req: TReq, ...args: TArgs) => Response | Promise<Response>,
+): (req: TReq, ...args: TArgs) => Promise<Response> {
+  return async (req: TReq, ...args: TArgs): Promise<Response> => {
+    if (!isAllowedMutationOrigin(req)) {
+      return NextResponse.json(
+        { error: "Forbidden origin." },
+        { status: 403, headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    const session = getSessionFromRequest(req);
+    if (!session) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401, headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    return handler(req, ...args);
+  };
+}

@@ -3,13 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Value } from "platejs";
 import type { PlateEditor } from "platejs/react";
-import { getDocumentApiUrl, saveDocumentToApi } from "./api";
+import {
+  getDocumentApiUrl,
+  saveDocumentToApi,
+  SessionExpiredError,
+} from "./api";
 import { canonicalJsonString } from "./canonical-json";
 
 const AUTOSAVE_DEBOUNCE_MS = 600;
 const POLL_INTERVAL_MS = 1000;
 
-export type SaveStatus = "saved" | "saving" | "error";
+export type SaveStatus = "saved" | "saving" | "error" | "expired";
 
 /**
  * Keeps the Plate editor automatically synchronized with Postgres (Notion /
@@ -69,8 +73,12 @@ export function useDocumentSync({
           setSaveStatus("saved");
         }
       } catch (err) {
-        console.error("Document save failed:", err);
-        setSaveStatus("error");
+        if (err instanceof SessionExpiredError) {
+          setSaveStatus("expired");
+        } else {
+          console.error("Document save failed:", err);
+          setSaveStatus("error");
+        }
         throw err;
       } finally {
         inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
@@ -137,8 +145,12 @@ export function useDocumentSync({
   }, [clearPendingTimer, editor, save]);
 
   const syncFromServer = useCallback(async () => {
-    // Never pull while the user has a pending autosave or an active PUT
-    if (debounceTimerRef.current !== null || inFlightCountRef.current > 0) {
+    // Never pull while the user has unsaved local edits or an active PUT
+    if (
+      debounceTimerRef.current !== null ||
+      inFlightCountRef.current > 0 ||
+      canonicalJsonString(editor.children) !== lastSavedRef.current
+    ) {
       return;
     }
 
@@ -147,13 +159,18 @@ export function useDocumentSync({
       const res = await fetch(getDocumentApiUrl(docId, useTempStorage), {
         cache: "no-store",
       });
+      if (res.status === 401) {
+        setSaveStatus("expired");
+        return;
+      }
       if (!res.ok) return;
       const doc = (await res.json()) as Value;
 
       if (
         epochRef.current !== pollEpoch ||
         debounceTimerRef.current !== null ||
-        inFlightCountRef.current > 0
+        inFlightCountRef.current > 0 ||
+        canonicalJsonString(editor.children) !== lastSavedRef.current
       ) {
         return;
       }
@@ -169,6 +186,20 @@ export function useDocumentSync({
       // Silently skip failed polls
     }
   }, [editor, docId, useTempStorage]);
+
+  // Retry saving unsaved edits automatically when returning from a re-login tab
+  useEffect(() => {
+    if (saveStatus !== "expired") return;
+    const onFocus = () => {
+      if (canonicalJsonString(editor.children) !== lastSavedRef.current) {
+        save().catch(() => {});
+      } else {
+        void syncFromServer();
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [editor, save, saveStatus, syncFromServer]);
 
   // Poll for external writes (e.g., sidebar assistant tool edits)
   useEffect(() => {

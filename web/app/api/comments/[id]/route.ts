@@ -1,3 +1,4 @@
+import { withAuth } from "@/lib/auth/server";
 import {
   appendCommentMessage,
   type CommentStatus,
@@ -13,7 +14,7 @@ type RouteContext = {
 };
 
 /** Appends a user reply, edits an existing user message, or updates status. */
-export async function PATCH(req: Request, context: RouteContext) {
+export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
   const { id } = await context.params;
   const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
@@ -94,10 +95,10 @@ export async function PATCH(req: Request, context: RouteContext) {
       { status: 500 },
     );
   }
-}
+});
 
 /** Permanently deletes a comment thread. */
-export async function DELETE(req: Request, context: RouteContext) {
+export const DELETE = withAuth(async (req: Request, context: RouteContext) => {
   const { id } = await context.params;
   const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
@@ -117,4 +118,4 @@ export async function DELETE(req: Request, context: RouteContext) {
       { status: 500 },
     );
   }
-}
+});

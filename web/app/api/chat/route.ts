@@ -1,4 +1,5 @@
 import { createUIMessageStreamResponse, toUIMessageStream } from "ai";
+import { withAuth } from "@/lib/auth/server";
 import { runAssistant } from "@/lib/assistant/run-assistant";
 import {
   AssistantRequestError,
@@ -10,7 +11,7 @@ import {
  * runtime. Client payload problems are mapped to 400s so only true server-side
  * failures bubble up as unhandled errors.
  */
-export async function POST(req: Request) {
+export const POST = withAuth(async (req: Request) => {
   try {
     const request = await parseAssistantRequest(await req.json());
     const result = await runAssistant(request);
@@ -36,4 +37,4 @@ export async function POST(req: Request) {
 
     throw error;
   }
-}
+});

@@ -22,6 +22,7 @@ import {
   replaceCommentedRange,
 } from "@/lib/document/comment-editor-ops";
 import type { DocumentComment } from "@/lib/document/comments";
+import { SessionExpiredError } from "@/lib/document/api";
 import { useDocumentSync } from "@/lib/document/use-document-sync";
 import { cn } from "@/lib/utils";
 import { Assistant } from "./assistant";
@@ -587,7 +588,9 @@ export function EditorPageClient({
       if (targetId === docId) return;
       try {
         await save();
-      } catch {
+      } catch (err) {
+        // Keep the editor mounted when the session expired so unsaved edits aren't lost
+        if (err instanceof SessionExpiredError) return;
         // Proceed with navigation even if a transient save failed
       }
       if (targetId === null) {

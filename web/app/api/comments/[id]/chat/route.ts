@@ -7,6 +7,7 @@ import {
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createModel, defaultModelId } from "@/lib/assistant/model";
+import { withAuth } from "@/lib/auth/server";
 import {
   appendCommentMessage,
   isValidCommentId,
@@ -35,7 +36,7 @@ function getOpenRouterCost(metadata: ProviderMetadata | undefined): number {
  * revise the highlighted passage, the model calls `replace_highlighted_text`
  * and returns the edit for the client to apply as a single undoable transform.
  */
-export async function POST(req: Request, context: RouteContext) {
+export const POST = withAuth(async (req: Request, context: RouteContext) => {
   const { id } = await context.params;
   const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
@@ -184,4 +185,4 @@ export async function POST(req: Request, context: RouteContext) {
       { status: 500 },
     );
   }
-}
+});

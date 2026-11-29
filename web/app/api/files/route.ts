@@ -1,3 +1,4 @@
+import { withAuth } from "@/lib/auth/server";
 import {
   createDocument,
   deleteDocument,
@@ -9,7 +10,7 @@ import { DocumentNotFoundError } from "@/lib/document/errors";
 import { NextResponse } from "next/server";
 
 /** Returns all documents (`{ id, title }`) in the requested namespace. */
-export async function GET(req: Request) {
+export const GET = withAuth(async (req: Request) => {
   const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
 
   try {
@@ -21,10 +22,10 @@ export async function GET(req: Request) {
       { status: 500 },
     );
   }
-}
+});
 
 /** Creates a new document with a random ID and optional title. */
-export async function POST(req: Request) {
+export const POST = withAuth(async (req: Request) => {
   const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
 
   let body: { title?: string } = {};
@@ -46,10 +47,10 @@ export async function POST(req: Request) {
       { status: 500 },
     );
   }
-}
+});
 
 /** Renames a document's title by ID. Expects `{ id, title }`. */
-export async function PATCH(req: Request) {
+export const PATCH = withAuth(async (req: Request) => {
   const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
 
   let body: { id?: string; title?: string };
@@ -81,10 +82,10 @@ export async function PATCH(req: Request) {
       { status: 500 },
     );
   }
-}
+});
 
 /** Deletes a document by ID (`?id=...`). */
-export async function DELETE(req: Request) {
+export const DELETE = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
   const useTempStorage = searchParams.get("tmp") === "true";
@@ -105,4 +106,4 @@ export async function DELETE(req: Request) {
       { status: 500 },
     );
   }
-}
+});

@@ -115,7 +115,7 @@ export async function readComment(
     select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
     from document_comments c
     join documents d on d.id = c.document_id
-    where c.id = ${commentId} and d.is_temporary = ${temporary}
+    where c.id = ${commentId} and d.is_temporary = ${temporary} and d.deleted_at is null
     limit 1
   `;
 
@@ -187,7 +187,7 @@ export async function appendCommentMessage(
       select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
       from document_comments c
       join documents d on d.id = c.document_id
-      where c.id = ${commentId} and d.is_temporary = ${temporary}
+      where c.id = ${commentId} and d.is_temporary = ${temporary} and d.deleted_at is null
       for update of c
     `;
     if (!existing) return null;
@@ -224,7 +224,7 @@ export async function updateCommentMessage(
       select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
       from document_comments c
       join documents d on d.id = c.document_id
-      where c.id = ${commentId} and d.is_temporary = ${temporary}
+      where c.id = ${commentId} and d.is_temporary = ${temporary} and d.deleted_at is null
       for update of c
     `;
     if (!existing) return null;
@@ -272,6 +272,7 @@ export async function updateCommentStatus(
           and c.document_id = ${options.docId}
           and d.id = c.document_id
           and d.is_temporary = ${temporary}
+          and d.deleted_at is null
         returning c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
       `
     : await db<CommentRow[]>`
@@ -281,6 +282,7 @@ export async function updateCommentStatus(
         where c.id = ${commentId}
           and d.id = c.document_id
           and d.is_temporary = ${temporary}
+          and d.deleted_at is null
         returning c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
       `;
 
@@ -303,6 +305,7 @@ export async function deleteComment(
           and c.document_id = ${options.docId}
           and d.id = c.document_id
           and d.is_temporary = ${temporary}
+          and d.deleted_at is null
         returning c.id
       `
     : await db`
@@ -311,6 +314,7 @@ export async function deleteComment(
         where c.id = ${commentId}
           and d.id = c.document_id
           and d.is_temporary = ${temporary}
+          and d.deleted_at is null
         returning c.id
       `;
 

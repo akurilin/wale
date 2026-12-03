@@ -1,7 +1,43 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
-  <rect width="32" height="32" rx="7" fill="#129472" />
-  <path
-    d="M6.5 9.5L10.3 22.5H12.9L16 13.4L19.1 22.5H21.7L25.5 9.5H22.6L20.2 18.7L17.3 10.2H14.7L11.8 18.7L9.4 9.5H6.5Z"
-    fill="#FFFFFF"
-  />
+  <defs>
+    <linearGradient id="wale-bg" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#D7ECFD" />
+      <stop offset="52%" stop-color="#EEF5FD" />
+      <stop offset="100%" stop-color="#FCDCE8" />
+    </linearGradient>
+    <clipPath id="pencil-tip-clip">
+      <path d="M-3.8 5.2H3.8L0.45 11.75C0.26 12.1 0.14 12.2 0 12.2C-0.14 12.2 -0.26 12.1 -0.45 11.75L-3.8 5.2Z" />
+    </clipPath>
+  </defs>
+
+  <!-- Pastel sky-blue to flamingo-pink rounded tile -->
+  <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="url(#wale-bg)" stroke="#C6DDF2" stroke-width="1" />
+
+  <!-- Angled pencil pointing down-left -->
+  <g transform="translate(16 16) rotate(45) scale(1.06)">
+    <!-- Soft drop shadow for legibility at 16px -->
+    <g opacity="0.14" transform="translate(0.7 1)">
+      <path d="M-3.8 -9.6C-3.8 -10.9 -2.7 -12 -1.4 -12H1.4C2.7 -12 3.8 -10.9 3.8 -9.6V5.2L0 12.2L-3.8 5.2V-9.6Z" fill="#1B2838" />
+    </g>
+
+    <!-- Pastel flamingo-pink eraser -->
+    <path d="M-3.8 -9.5C-3.8 -10.88 -2.68 -12 -1.3 -12H1.3C2.68 -12 3.8 -10.88 3.8 -9.5V-7.6H-3.8V-9.5Z" fill="#F07B98" />
+    <path d="M-3.8 -9.5C-3.8 -10.88 -2.68 -12 -1.3 -12H-0.4V-7.6H-3.8V-9.5Z" fill="#F7A1B6" />
+
+    <!-- Pearl ferrule band -->
+    <rect x="-3.8" y="-7.8" width="7.6" height="2.2" fill="#FFFFFF" />
+    <rect x="1.2" y="-7.8" width="2.6" height="2.2" fill="#E3EDF7" />
+
+    <!-- Pastel sky-blue barrel with 3 crisp facets -->
+    <rect x="-3.8" y="-5.6" width="7.6" height="10.8" fill="#73B5E8" />
+    <rect x="-3.8" y="-5.6" width="2.6" height="10.8" fill="#9ED0F6" />
+    <rect x="1.4" y="-5.6" width="2.4" height="10.8" fill="#549BD6" />
+
+    <!-- Warm pastel cream wood cone + slate ink tip -->
+    <g clip-path="url(#pencil-tip-clip)">
+      <rect x="-4" y="5.2" width="8" height="7.5" fill="#FDE7D4" />
+      <rect x="0.4" y="5.2" width="4" height="7.5" fill="#F6D0B4" />
+      <rect x="-4" y="9.5" width="8" height="3.2" fill="#1B2838" />
+    </g>
+  </g>
 </svg>

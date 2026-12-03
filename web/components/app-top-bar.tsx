@@ -1,6 +1,7 @@
 "use client";
 
-import { LogOut } from "lucide-react";
+import { History, LogOut } from "lucide-react";
+import { WaleLogo } from "@/components/wale-logo";
 import type { SaveStatus } from "@/lib/document/use-document-sync";
 import { cn } from "@/lib/utils";
 
@@ -78,6 +79,8 @@ export function AppTopBar({
   rightOpen,
   onToggleLeft,
   onToggleRight,
+  onRetrySave,
+  onOpenHistory,
 }: {
   title?: string;
   saveStatus?: SaveStatus;
@@ -85,6 +88,8 @@ export function AppTopBar({
   rightOpen: boolean;
   onToggleLeft: () => void;
   onToggleRight: () => void;
+  onRetrySave?: () => void;
+  onOpenHistory?: () => void;
 }) {
   return (
     <header
@@ -94,9 +99,7 @@ export function AppTopBar({
       {/* Left: brand + active document title + quiet autosave indicator */}
       <div className="flex min-w-0 items-center gap-2 text-sm">
         <span className="inline-flex items-center gap-1.5 font-semibold tracking-tight text-foreground">
-          <span className="inline-flex size-5 items-center justify-center rounded-[5px] bg-[#129472] text-[11px] font-bold text-white shadow-2xs">
-            W
-          </span>
+          <WaleLogo className="size-5 shadow-2xs" />
           Wale
         </span>
         {title && (
@@ -130,7 +133,22 @@ export function AppTopBar({
                     </a>
                   </>
                 ) : saveStatus === "error" ? (
-                  "Save failed"
+                  <>
+                    Save failed
+                    {onRetrySave && (
+                      <>
+                        {" — "}
+                        <button
+                          type="button"
+                          data-testid="retry-save-button"
+                          onClick={onRetrySave}
+                          className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+                        >
+                          Retry
+                        </button>
+                      </>
+                    )}
+                  </>
                 ) : (
                   "Saved"
                 )}
@@ -146,6 +164,19 @@ export function AppTopBar({
         aria-label="Layout controls"
         className="flex items-center gap-1"
       >
+        {onOpenHistory && (
+          <button
+            type="button"
+            data-testid="history-button"
+            onClick={onOpenHistory}
+            aria-label="Version history"
+            title="Version history"
+            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <History className="size-[15px]" aria-hidden="true" />
+          </button>
+        )}
+
         <button
           type="button"
           onClick={onToggleLeft}

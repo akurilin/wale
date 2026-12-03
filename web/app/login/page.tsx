@@ -1,4 +1,5 @@
 import { redirect } from "next/navigation";
+import { WaleLogo } from "@/components/wale-logo";
 import { getSession } from "@/lib/auth/server";
 import { sanitizeNextPath } from "@/lib/auth/session";
 
@@ -67,9 +68,7 @@ export default async function LoginPage({
     <main className="wale-canvas flex min-h-screen items-center justify-center px-4 py-12">
       <div className="w-full max-w-[380px] rounded-xl border border-border bg-card p-8 shadow-[0_8px_30px_rgba(38,76,115,0.08)]">
         <div className="flex flex-col items-center text-center">
-          <div className="inline-flex size-10 items-center justify-center rounded-lg bg-[#129472] text-lg font-bold text-white shadow-xs">
-            W
-          </div>
+          <WaleLogo className="size-10 shadow-xs" />
           <h1 className="mt-4 text-xl font-semibold tracking-tight text-foreground">
             Sign in to Wale
           </h1>

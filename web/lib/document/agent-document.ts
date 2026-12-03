@@ -538,7 +538,7 @@ export async function editDocument(
 ): Promise<EditDocumentResult> {
   return withLockedDocument<EditDocumentResult>(
     filename,
-    options,
+    { ...options, revisionReason: "assistant" },
     async ({ doc }) => {
     const currentRevision = getRevision(doc);
 

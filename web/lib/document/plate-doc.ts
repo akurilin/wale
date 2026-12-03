@@ -50,6 +50,40 @@ export function isTextLeaf(node: unknown): node is PlateLeaf {
   );
 }
 
+function isValidPlateChild(node: unknown, depth = 0): boolean {
+  if (depth > 20 || typeof node !== "object" || node === null) return false;
+  if (isTextLeaf(node)) return true;
+  const candidate = node as { type?: unknown; children?: unknown };
+  return (
+    typeof candidate.type === "string" &&
+    candidate.type.trim().length > 0 &&
+    Array.isArray(candidate.children) &&
+    candidate.children.length > 0 &&
+    candidate.children.every((child) => isValidPlateChild(child, depth + 1))
+  );
+}
+
+/**
+ * Strict structural validator for client-submitted Plate documents on write.
+ * Allows valid blank documents (`[{ type: "p", children: [{ text: "" }] }]`),
+ * while rejecting empty arrays, plain objects, and malformed trees so a broken
+ * client payload can never silently overwrite a document with blank content.
+ */
+export function isValidPlateDocumentInput(raw: unknown): raw is Value {
+  if (!Array.isArray(raw) || raw.length === 0) return false;
+  return raw.every((block) => {
+    if (typeof block !== "object" || block === null) return false;
+    const candidate = block as { type?: unknown; children?: unknown };
+    return (
+      typeof candidate.type === "string" &&
+      candidate.type.trim().length > 0 &&
+      Array.isArray(candidate.children) &&
+      candidate.children.length > 0 &&
+      candidate.children.every((child) => isValidPlateChild(child, 1))
+    );
+  });
+}
+
 /** Recursively extracts plain text from any Plate node or block array. */
 export function getNodeText(node: unknown): string {
   if (!node) return "";

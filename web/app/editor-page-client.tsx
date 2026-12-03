@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { TRange, Value } from "platejs";
 import { type PlateEditor, usePlateEditor } from "platejs/react";
 import { AppTopBar } from "@/components/app-top-bar";
+import { DocumentHistoryModal } from "@/components/document-history-modal";
 import { CommentInteractionProvider } from "@/components/editor/comment-context";
 import { CommentRail } from "@/components/editor/comment-rail";
 import { waleEditorPlugins } from "@/components/editor/plate-plugins";
@@ -22,7 +23,6 @@ import {
   replaceCommentedRange,
 } from "@/lib/document/comment-editor-ops";
 import type { DocumentComment } from "@/lib/document/comments";
-import { SessionExpiredError } from "@/lib/document/api";
 import { useDocumentSync } from "@/lib/document/use-document-sync";
 import { cn } from "@/lib/utils";
 import { Assistant } from "./assistant";
@@ -141,6 +141,7 @@ export function EditorPageClient({
   const [selectionText, setSelectionText] = useState<string | undefined>();
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [pageWidth, setPageWidth] = useState<PageWidthMode>("narrow");
   const didPersist = useRef(false);
 
@@ -262,13 +263,14 @@ export function EditorPageClient({
     [refreshComments],
   );
 
-  const { saveStatus, handleChange, save, syncFromServer } = useDocumentSync({
-    editor,
-    initialValue,
-    docId,
-    useTempStorage,
-    onExternalSync: handleExternalDocumentSync,
-  });
+  const { saveStatus, handleChange, save, syncFromServer, applyServerDoc } =
+    useDocumentSync({
+      editor,
+      initialValue,
+      docId,
+      useTempStorage,
+      onExternalSync: handleExternalDocumentSync,
+    });
 
   const handleAssistantRunEnd = useCallback(() => {
     void syncFromServer().then(() => refreshComments());
@@ -366,15 +368,23 @@ export function EditorPageClient({
           );
 
           if (appliedEdit && typeof appliedEdit.newText === "string") {
-            const replaced = replaceCommentedRange(
-              editor,
-              commentId,
-              appliedEdit.newText,
-            );
-            if (replaced) {
-              setActiveAnchorIds(getActiveCommentIds(editor.children));
-              setLayoutVersion((v) => v + 1);
-              await save();
+            const currentText = getCommentText(editor, commentId);
+            const expectedText = appliedEdit.previousText;
+            // Only replace the live span if the user didn't edit it while the
+            // model was responding; otherwise preserve the user's newer prose.
+            const textUnchanged =
+              typeof expectedText !== "string" || currentText === expectedText;
+            if (textUnchanged) {
+              const replaced = replaceCommentedRange(
+                editor,
+                commentId,
+                appliedEdit.newText,
+              );
+              if (replaced) {
+                setActiveAnchorIds(getActiveCommentIds(editor.children));
+                setLayoutVersion((v) => v + 1);
+                await save();
+              }
             }
           }
         }
@@ -588,10 +598,10 @@ export function EditorPageClient({
       if (targetId === docId) return;
       try {
         await save();
-      } catch (err) {
-        // Keep the editor mounted when the session expired so unsaved edits aren't lost
-        if (err instanceof SessionExpiredError) return;
-        // Proceed with navigation even if a transient save failed
+      } catch {
+        // Keep the editor mounted whenever a flush fails so unsaved prose is
+        // never silently discarded (top bar shows Retry / Sign in).
+        return;
       }
       if (targetId === null) {
         navigateHome();
@@ -601,6 +611,26 @@ export function EditorPageClient({
     },
     [docId, save, navigateToDoc, navigateHome],
   );
+
+  const handleDeletedActiveDoc = useCallback(
+    (nextDocId: string | null) => {
+      if (nextDocId === null) {
+        navigateHome();
+        return;
+      }
+      navigateToDoc(nextDocId);
+    },
+    [navigateHome, navigateToDoc],
+  );
+
+  const handleOpenHistory = useCallback(() => {
+    void save().catch(() => {});
+    setHistoryOpen(true);
+  }, [save]);
+
+  const handleRetrySave = useCallback(() => {
+    void save().catch(() => {});
+  }, [save]);
 
   const commentInteraction = useMemo(
     () => ({
@@ -625,6 +655,8 @@ export function EditorPageClient({
         rightOpen={rightOpen}
         onToggleLeft={toggleLeft}
         onToggleRight={toggleRight}
+        onRetrySave={handleRetrySave}
+        onOpenHistory={handleOpenHistory}
       />
 
       <div className="flex min-h-0 flex-1">
@@ -635,6 +667,8 @@ export function EditorPageClient({
               useTempStorage={useTempStorage}
               onSelectDoc={handleSelectDoc}
               onRenameActive={setTitle}
+              onBeforeDeleteActive={save}
+              onDeletedActive={handleDeletedActiveDoc}
             />
           </div>
         )}
@@ -734,6 +768,16 @@ export function EditorPageClient({
           />
         </div>
       </div>
+
+      {historyOpen && (
+        <DocumentHistoryModal
+          docId={docId}
+          docTitle={title}
+          useTempStorage={useTempStorage}
+          onClose={() => setHistoryOpen(false)}
+          onRestored={applyServerDoc}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,5 @@
 import { withAuth } from "@/lib/auth/server";
+import { isValidPlateDocumentInput } from "@/lib/document/plate-doc";
 import {
   isValidDocumentId,
   readDocument,
@@ -51,9 +52,9 @@ export const PUT = withAuth(async (req: NextRequest) => {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  if (!body.content) {
+  if (!isValidPlateDocumentInput(body.content)) {
     return NextResponse.json(
-      { error: "Missing content field." },
+      { error: "Invalid document content." },
       { status: 400 },
     );
   }

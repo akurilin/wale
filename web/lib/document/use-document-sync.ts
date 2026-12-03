@@ -16,12 +16,14 @@ const POLL_INTERVAL_MS = 1000;
 export type SaveStatus = "saved" | "saving" | "error" | "expired";
 
 /**
- * Keeps the Plate editor automatically synchronized with Postgres (Notion /
- * Google Docs style):
+ * Keeps the Plate editor automatically synchronized with Postgres:
  * - Debounces saves (~600ms after typing pauses)
+ * - Serializes and coalesces PUT requests so only one save is in flight at a
+ *   time and an older slow request can never overwrite a newer edit
  * - Flushes immediately on `Cmd+S`, document switch, assistant calls, or tab hide
+ * - Warns on tab close (`beforeunload`) when edits are unsaved or failed to save
  * - Polls for external writes (e.g. sidebar assistant edits) only when no
- *   local debounce or save request is in flight, preventing stale overwrites.
+ *   local debounce or save request is in flight.
  */
 export function useDocumentSync({
   editor,
@@ -38,11 +40,14 @@ export function useDocumentSync({
 }) {
   const lastSavedRef = useRef<string>(canonicalJsonString(initialValue));
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const inFlightCountRef = useRef(0);
+  const activeSavePromiseRef = useRef<Promise<void> | null>(null);
+  const pendingKeepaliveRef = useRef(false);
   const epochRef = useRef(0);
   const onExternalSyncRef = useRef(onExternalSync);
   onExternalSyncRef.current = onExternalSync;
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("saved");
+  const saveStatusRef = useRef<SaveStatus>("saved");
+  saveStatusRef.current = saveStatus;
 
   const clearPendingTimer = useCallback(() => {
     if (debounceTimerRef.current !== null) {
@@ -54,35 +59,69 @@ export function useDocumentSync({
   const save = useCallback(
     async ({ keepalive = false }: { keepalive?: boolean } = {}) => {
       clearPendingTimer();
+      if (keepalive) {
+        pendingKeepaliveRef.current = true;
+      }
 
-      const content = editor.children;
-      const canonical = canonicalJsonString(content);
-      if (canonical === lastSavedRef.current) {
+      // If a PUT is already in flight, let its loop pick up the latest editor
+      // state as soon as it completes instead of sending overlapping PUTs.
+      if (activeSavePromiseRef.current) {
+        return activeSavePromiseRef.current;
+      }
+
+      if (canonicalJsonString(editor.children) === lastSavedRef.current) {
         setSaveStatus("saved");
+        pendingKeepaliveRef.current = false;
         return;
       }
 
-      epochRef.current += 1;
-      inFlightCountRef.current += 1;
-      setSaveStatus("saving");
+      let settled = false;
+      const run = (async () => {
+        try {
+          while (true) {
+            clearPendingTimer();
+            const content = editor.children;
+            const canonical = canonicalJsonString(content);
+            if (canonical === lastSavedRef.current) {
+              setSaveStatus("saved");
+              break;
+            }
 
-      try {
-        await saveDocumentToApi(docId, useTempStorage, content, { keepalive });
-        lastSavedRef.current = canonical;
-        if (canonicalJsonString(editor.children) === canonical) {
-          setSaveStatus("saved");
+            const useKeepalive = pendingKeepaliveRef.current;
+            pendingKeepaliveRef.current = false;
+
+            epochRef.current += 1;
+            setSaveStatus("saving");
+
+            await saveDocumentToApi(docId, useTempStorage, content, {
+              keepalive: useKeepalive,
+            });
+            lastSavedRef.current = canonical;
+
+            if (canonicalJsonString(editor.children) === canonical) {
+              setSaveStatus("saved");
+              break;
+            }
+          }
+        } catch (err) {
+          if (err instanceof SessionExpiredError) {
+            setSaveStatus("expired");
+          } else {
+            console.error("Document save failed:", err);
+            setSaveStatus("error");
+          }
+          throw err;
+        } finally {
+          settled = true;
+          activeSavePromiseRef.current = null;
+          pendingKeepaliveRef.current = false;
         }
-      } catch (err) {
-        if (err instanceof SessionExpiredError) {
-          setSaveStatus("expired");
-        } else {
-          console.error("Document save failed:", err);
-          setSaveStatus("error");
-        }
-        throw err;
-      } finally {
-        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+      })();
+
+      if (!settled) {
+        activeSavePromiseRef.current = run;
       }
+      return run;
     },
     [clearPendingTimer, docId, editor, useTempStorage],
   );
@@ -108,6 +147,19 @@ export function useDocumentSync({
     [clearPendingTimer, save],
   );
 
+  /** Applies an authoritative server document (e.g. after restoring a revision). */
+  const applyServerDoc = useCallback(
+    (doc: Value) => {
+      clearPendingTimer();
+      epochRef.current += 1;
+      lastSavedRef.current = canonicalJsonString(doc);
+      editor.tf.setValue(doc);
+      setSaveStatus("saved");
+      onExternalSyncRef.current?.(doc);
+    },
+    [clearPendingTimer, editor],
+  );
+
   // Cmd+S / Ctrl+S triggers an immediate silent flush (and blocks browser Save Page)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -121,8 +173,14 @@ export function useDocumentSync({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [save]);
 
-  // Flush any pending edits when hiding/leaving the tab
+  // Flush any pending edits when hiding/leaving the tab, and warn if unsaved
   useEffect(() => {
+    const hasUnsavedChanges = () =>
+      canonicalJsonString(editor.children) !== lastSavedRef.current ||
+      activeSavePromiseRef.current !== null ||
+      saveStatusRef.current === "error" ||
+      saveStatusRef.current === "expired";
+
     const flushOnLeave = () => {
       if (canonicalJsonString(editor.children) !== lastSavedRef.current) {
         save({ keepalive: true }).catch(() => {});
@@ -135,12 +193,22 @@ export function useDocumentSync({
       }
     };
 
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasUnsavedChanges()) {
+        flushOnLeave();
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("pagehide", flushOnLeave);
+    window.addEventListener("beforeunload", onBeforeUnload);
     return () => {
       clearPendingTimer();
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("pagehide", flushOnLeave);
+      window.removeEventListener("beforeunload", onBeforeUnload);
     };
   }, [clearPendingTimer, editor, save]);
 
@@ -148,7 +216,7 @@ export function useDocumentSync({
     // Never pull while the user has unsaved local edits or an active PUT
     if (
       debounceTimerRef.current !== null ||
-      inFlightCountRef.current > 0 ||
+      activeSavePromiseRef.current !== null ||
       canonicalJsonString(editor.children) !== lastSavedRef.current
     ) {
       return;
@@ -169,7 +237,7 @@ export function useDocumentSync({
       if (
         epochRef.current !== pollEpoch ||
         debounceTimerRef.current !== null ||
-        inFlightCountRef.current > 0 ||
+        activeSavePromiseRef.current !== null ||
         canonicalJsonString(editor.children) !== lastSavedRef.current
       ) {
         return;
@@ -215,5 +283,6 @@ export function useDocumentSync({
     handleChange,
     save,
     syncFromServer,
+    applyServerDoc,
   };
 }

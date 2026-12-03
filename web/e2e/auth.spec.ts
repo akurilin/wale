@@ -31,6 +31,8 @@ test.describe("Authentication Gate", () => {
       for (const path of [
         "/api/files?tmp=true",
         `/api/document?id=${doc.id}&tmp=true`,
+        `/api/document/revisions?id=${doc.id}&tmp=true`,
+        "/api/export?tmp=true",
         "/api/models",
       ]) {
         const res = await request.get(path);

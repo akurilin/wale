@@ -7,16 +7,41 @@ import {
   type PersistedChatSession,
 } from "@/lib/assistant/chat-session";
 import { getSql } from "@/lib/db/client";
+import { canonicalJsonString } from "./canonical-json";
 import { type DocumentMeta } from "./envelope";
 import { DocumentNotFoundError } from "./errors";
 import {
   createEmptyDocument,
+  getNodeText,
   normalizeDocument,
   type PlateValue,
 } from "./plate-doc";
 
 /** Safe URL-friendly document IDs (generated as 12-char base64url strings). */
 const VALID_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+
+/** Minimum gap between periodic autosave snapshots for the same document. */
+const REVISION_INTERVAL_MS = 10 * 60 * 1000;
+/** Minimum previous length before a sharp drop triggers an immediate snapshot. */
+const SHRINK_MIN_CHARS = 40;
+/** Any single save dropping below this fraction of previous length is snapshotted. */
+const SHRINK_RATIO = 0.7;
+
+export type RevisionReason = "autosave" | "shrink" | "assistant" | "restore";
+
+export type DocumentRevisionSummary = {
+  id: number;
+  documentId: string;
+  title: string;
+  reason: RevisionReason;
+  charCount: number;
+  createdAt: string;
+  preview: string;
+};
+
+export type DocumentRevision = DocumentRevisionSummary & {
+  doc: PlateValue;
+};
 
 export type DocumentStorageOptions = {
   /**
@@ -37,6 +62,16 @@ type DocumentRow = {
   doc: unknown;
   meta: DocumentMeta;
   messages: unknown;
+};
+
+type RevisionRow = {
+  id: string | number;
+  document_id: string;
+  title: string;
+  doc: unknown;
+  reason: string;
+  char_count: number;
+  created_at: Date | string;
 };
 
 /** Generates a short, URL-safe random document ID (e.g. `k8xP2m9qZ1vR`). */
@@ -62,6 +97,112 @@ function serializeDoc(doc: unknown): string {
   return JSON.stringify(doc, null, 2);
 }
 
+function toIsoString(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : String(value);
+}
+
+function normalizeRevisionReason(reason: string): RevisionReason {
+  if (
+    reason === "autosave" ||
+    reason === "shrink" ||
+    reason === "assistant" ||
+    reason === "restore"
+  ) {
+    return reason;
+  }
+  return "autosave";
+}
+
+function buildPreview(doc: PlateValue): string {
+  const collapsed = getNodeText(doc).replace(/\s+/g, " ").trim();
+  if (collapsed.length <= 140) return collapsed;
+  return `${collapsed.slice(0, 140).trimEnd()}…`;
+}
+
+function toRevisionSummary(row: RevisionRow): DocumentRevisionSummary {
+  const doc = normalizeDocument(row.doc);
+  return {
+    id: Number(row.id),
+    documentId: row.document_id,
+    title: row.title,
+    reason: normalizeRevisionReason(row.reason),
+    charCount: Number(row.char_count ?? 0),
+    createdAt: toIsoString(row.created_at),
+    preview: buildPreview(doc),
+  };
+}
+
+/**
+ * Captures `previousDoc` in `document_revisions` inside the active write
+ * transaction when the content actually changed and any of these hold:
+ * - it's an assistant edit or restore (always snapshot before mutating);
+ * - the document shrank sharply (>= 40 chars dropping by > 30%);
+ * - no revision exists yet (and previous text is non-empty) or the latest
+ *   revision is older than 10 minutes.
+ */
+async function maybeRecordRevision(
+  tx: DbTransaction,
+  {
+    documentId,
+    title,
+    previousDoc,
+    nextDoc,
+    reason,
+  }: {
+    documentId: string;
+    title: string;
+    previousDoc: PlateValue;
+    nextDoc: PlateValue;
+    reason: RevisionReason;
+  },
+): Promise<void> {
+  if (canonicalJsonString(previousDoc) === canonicalJsonString(nextDoc)) {
+    return;
+  }
+
+  const prevText = getNodeText(previousDoc);
+  const nextText = getNodeText(nextDoc);
+  const prevLen = prevText.length;
+  const nextLen = nextText.length;
+
+  const isSharpShrink =
+    prevLen >= SHRINK_MIN_CHARS && nextLen < prevLen * SHRINK_RATIO;
+
+  let shouldRecord = reason === "assistant" || reason === "restore" || isSharpShrink;
+  let effectiveReason: RevisionReason =
+    reason === "autosave" && isSharpShrink ? "shrink" : reason;
+
+  if (!shouldRecord) {
+    const [latest] = await tx<{ created_at: Date | string }[]>`
+      select created_at from document_revisions
+      where document_id = ${documentId}
+      order by created_at desc, id desc
+      limit 1
+    `;
+
+    if (!latest) {
+      shouldRecord = prevText.trim().length > 0;
+    } else {
+      const ageMs = Date.now() - new Date(latest.created_at).getTime();
+      shouldRecord = ageMs >= REVISION_INTERVAL_MS;
+    }
+    effectiveReason = "autosave";
+  }
+
+  if (!shouldRecord) return;
+
+  await tx`
+    insert into document_revisions (document_id, title, doc, reason, char_count)
+    values (
+      ${documentId},
+      ${title},
+      ${tx.json(previousDoc as never)},
+      ${effectiveReason},
+      ${prevLen}
+    )
+  `;
+}
+
 async function loadRow(
   id: string,
   options: DocumentStorageOptions,
@@ -69,7 +210,7 @@ async function loadRow(
   const sql = getSql();
   const [row] = await sql<DocumentRow[]>`
     select id, title, doc, meta, messages from documents
-    where id = ${id} and is_temporary = ${isTemporary(options)}
+    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
     limit 1
   `;
   if (!row) throw new DocumentNotFoundError(id);
@@ -108,7 +249,7 @@ export async function documentExists(
   const sql = getSql();
   const rows = await sql`
     select 1 from documents
-    where id = ${id} and is_temporary = ${isTemporary(options)}
+    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
   `;
   return rows.length > 0;
 }
@@ -128,7 +269,7 @@ export async function readDocumentRecord(
     Pick<DocumentRow, "id" | "title" | "doc" | "messages">[]
   >`
     select id, title, doc, messages from documents
-    where id = ${id} and is_temporary = ${isTemporary(options)}
+    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
     limit 1
   `;
   if (!row) return null;
@@ -170,17 +311,13 @@ export async function readDocumentMeta(
 export async function writeDocument(
   id: string,
   content: unknown,
-  options: DocumentStorageOptions = {},
+  options: DocumentStorageOptions & { revisionReason?: RevisionReason } = {},
 ): Promise<void> {
-  const sql = getSql();
   const normalized = normalizeDocument(content);
-  const rows = await sql`
-    update documents
-    set doc = ${sql.json(normalized as never)}, updated_at = now()
-    where id = ${id} and is_temporary = ${isTemporary(options)}
-    returning 1
-  `;
-  if (rows.length === 0) throw new DocumentNotFoundError(id);
+  await withLockedDocument(id, options, async () => ({
+    nextDoc: normalized,
+    result: undefined,
+  }));
 }
 
 export type DbTransaction = TransactionSql;
@@ -189,22 +326,24 @@ export type DbTransaction = TransactionSql;
  * Executes `fn` inside a Postgres transaction holding a `FOR UPDATE` row lock
  * on the document, serializing concurrent mutations (such as parallel assistant
  * `add_comment` or `edit_document` tool calls) so they never overwrite each
- * other. If `fn` returns `nextDoc`, the normalized value is persisted inside
- * the same transaction.
+ * other. If `fn` returns `nextDoc`, the previous state is snapshotted into
+ * `document_revisions` when warranted and the normalized value is persisted
+ * inside the same transaction.
  */
 export async function withLockedDocument<T>(
   id: string,
-  options: DocumentStorageOptions,
+  options: DocumentStorageOptions & { revisionReason?: RevisionReason },
   fn: (ctx: {
     doc: PlateValue;
     tx: DbTransaction;
   }) => Promise<{ nextDoc?: PlateValue; result: T }>,
 ): Promise<T> {
   const temporary = isTemporary(options);
+  const revisionReason = options.revisionReason ?? "autosave";
   return getSql().begin(async (tx) => {
-    const [row] = await tx<Pick<DocumentRow, "doc">[]>`
-      select doc from documents
-      where id = ${id} and is_temporary = ${temporary}
+    const [row] = await tx<Pick<DocumentRow, "title" | "doc">[]>`
+      select title, doc from documents
+      where id = ${id} and is_temporary = ${temporary} and deleted_at is null
       for update
     `;
     if (!row) throw new DocumentNotFoundError(id);
@@ -214,10 +353,17 @@ export async function withLockedDocument<T>(
 
     if (nextDoc) {
       const normalized = normalizeDocument(nextDoc);
+      await maybeRecordRevision(tx, {
+        documentId: id,
+        title: row.title,
+        previousDoc: doc,
+        nextDoc: normalized,
+        reason: revisionReason,
+      });
       await tx`
         update documents
         set doc = ${tx.json(normalized as never)}, updated_at = now()
-        where id = ${id} and is_temporary = ${temporary}
+        where id = ${id} and is_temporary = ${temporary} and deleted_at is null
       `;
     }
 
@@ -238,7 +384,7 @@ export async function updateDocumentMeta(
   await getSql().begin(async (tx) => {
     const [row] = await tx<Pick<DocumentRow, "meta">[]>`
       select meta from documents
-      where id = ${id} and is_temporary = ${temporary}
+      where id = ${id} and is_temporary = ${temporary} and deleted_at is null
       for update
     `;
     if (!row) throw new DocumentNotFoundError(id);
@@ -249,19 +395,19 @@ export async function updateDocumentMeta(
     await tx`
       update documents
       set meta = ${tx.json(meta as never)}, updated_at = now()
-      where id = ${id} and is_temporary = ${temporary}
+      where id = ${id} and is_temporary = ${temporary} and deleted_at is null
     `;
   });
 }
 
-/** Returns every document's ID and title in creation order. */
+/** Returns every active document's ID and title in creation order. */
 export async function listDocuments(
   options: DocumentStorageOptions = {},
 ): Promise<DocumentSummary[]> {
   const sql = getSql();
   return sql<DocumentSummary[]>`
     select id, title from documents
-    where is_temporary = ${isTemporary(options)}
+    where is_temporary = ${isTemporary(options)} and deleted_at is null
     order by created_at asc, id asc
   `;
 }
@@ -277,22 +423,27 @@ export async function renameDocument(
   const [row] = await sql<DocumentSummary[]>`
     update documents
     set title = ${cleanTitle}, updated_at = now()
-    where id = ${id} and is_temporary = ${isTemporary(options)}
+    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
     returning id, title
   `;
   if (!row) throw new DocumentNotFoundError(id);
   return row;
 }
 
-/** Deletes a document by ID. Throws DocumentNotFoundError if missing. */
+/**
+ * Soft-deletes a document by setting `deleted_at`, keeping its content,
+ * revisions, and comment rows intact for recovery. Throws DocumentNotFoundError
+ * if missing or already deleted.
+ */
 export async function deleteDocument(
   id: string,
   options: DocumentStorageOptions = {},
 ): Promise<void> {
   const sql = getSql();
   const rows = await sql`
-    delete from documents
-    where id = ${id} and is_temporary = ${isTemporary(options)}
+    update documents
+    set deleted_at = now(), updated_at = now()
+    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
@@ -318,10 +469,166 @@ export async function writeDocumentChatSession(
   const rows = await sql`
     update documents
     set messages = ${sql.json(payload as never)}, updated_at = now()
-    where id = ${id} and is_temporary = ${isTemporary(options)}
+    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
+}
+
+/** Lists recent saved revisions for an active document (newest first). */
+export async function listDocumentRevisions(
+  id: string,
+  options: DocumentStorageOptions & { limit?: number } = {},
+): Promise<DocumentRevisionSummary[]> {
+  if (!(await documentExists(id, options))) {
+    throw new DocumentNotFoundError(id);
+  }
+  const sql = getSql();
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 200);
+  const rows = await sql<RevisionRow[]>`
+    select id, document_id, title, doc, reason, char_count, created_at
+    from document_revisions
+    where document_id = ${id}
+    order by created_at desc, id desc
+    limit ${limit}
+  `;
+  return rows.map(toRevisionSummary);
+}
+
+/** Reads a single saved revision (including its full Plate document). */
+export async function readDocumentRevision(
+  id: string,
+  revisionId: number,
+  options: DocumentStorageOptions = {},
+): Promise<DocumentRevision | null> {
+  if (!(await documentExists(id, options))) {
+    throw new DocumentNotFoundError(id);
+  }
+  const sql = getSql();
+  const [row] = await sql<RevisionRow[]>`
+    select id, document_id, title, doc, reason, char_count, created_at
+    from document_revisions
+    where document_id = ${id} and id = ${revisionId}
+    limit 1
+  `;
+  if (!row) return null;
+  return {
+    ...toRevisionSummary(row),
+    doc: normalizeDocument(row.doc),
+  };
+}
+
+/**
+ * Restores an earlier revision onto the live document. Snapshots the current
+ * document with `reason = 'restore'` inside the same transaction so the restore
+ * itself can always be undone.
+ */
+export async function restoreDocumentRevision(
+  id: string,
+  revisionId: number,
+  options: DocumentStorageOptions = {},
+): Promise<PlateValue | null> {
+  return withLockedDocument<PlateValue | null>(
+    id,
+    { ...options, revisionReason: "restore" },
+    async ({ tx }) => {
+      const [row] = await tx<Pick<RevisionRow, "doc">[]>`
+        select doc from document_revisions
+        where document_id = ${id} and id = ${revisionId}
+        limit 1
+      `;
+      if (!row) {
+        return { result: null };
+      }
+      const restored = normalizeDocument(row.doc);
+      return {
+        nextDoc: restored,
+        result: restored,
+      };
+    },
+  );
+}
+
+export type ExportableDocument = {
+  id: string;
+  title: string;
+  doc: PlateValue;
+  meta: DocumentMeta;
+  messages: unknown;
+  createdAt: string;
+  updatedAt: string;
+  comments: Array<{
+    id: string;
+    status: string;
+    quotedText: string;
+    messages: unknown;
+    createdAt: string;
+    updatedAt: string;
+  }>;
+};
+
+/** Loads all active documents and their non-deleted comments for backup export. */
+export async function listDocumentsForExport(
+  options: DocumentStorageOptions = {},
+): Promise<ExportableDocument[]> {
+  const sql = getSql();
+  const temporary = isTemporary(options);
+
+  const docRows = await sql<
+    (DocumentRow & { created_at: Date | string; updated_at: Date | string })[]
+  >`
+    select id, title, doc, meta, messages, created_at, updated_at
+    from documents
+    where is_temporary = ${temporary} and deleted_at is null
+    order by created_at asc, id asc
+  `;
+
+  if (docRows.length === 0) return [];
+
+  const commentRows = await sql<
+    {
+      id: string;
+      document_id: string;
+      status: string;
+      quoted_text: string;
+      messages: unknown;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }[]
+  >`
+    select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
+    from document_comments c
+    join documents d on d.id = c.document_id
+    where d.is_temporary = ${temporary}
+      and d.deleted_at is null
+      and c.status <> 'deleted'
+    order by c.created_at asc, c.id asc
+  `;
+
+  const commentsByDoc = new Map<string, ExportableDocument["comments"]>();
+  for (const row of commentRows) {
+    const list = commentsByDoc.get(row.document_id) ?? [];
+    list.push({
+      id: row.id,
+      status: row.status,
+      quotedText: row.quoted_text,
+      messages: row.messages,
+      createdAt: toIsoString(row.created_at),
+      updatedAt: toIsoString(row.updated_at),
+    });
+    commentsByDoc.set(row.document_id, list);
+  }
+
+  return docRows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    doc: normalizeDocument(row.doc),
+    meta: row.meta,
+    messages: row.messages,
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+    comments: commentsByDoc.get(row.id) ?? [],
+  }));
 }
 
 /** Clears a document's persisted AI chat session back to an empty state. */

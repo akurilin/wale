@@ -7,7 +7,7 @@ import {
   useState,
   type KeyboardEvent,
 } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Download, Pencil, Plus, Trash2 } from "lucide-react";
 import type { DocumentSummary } from "@/lib/document/storage";
 
 /**
@@ -20,11 +20,15 @@ export function FileExplorer({
   useTempStorage,
   onSelectDoc,
   onRenameActive,
+  onBeforeDeleteActive,
+  onDeletedActive,
 }: {
   activeDocId: string | null;
   useTempStorage: boolean;
   onSelectDoc: (docId: string | null) => void;
   onRenameActive?: (newTitle: string) => void;
+  onBeforeDeleteActive?: () => Promise<void>;
+  onDeletedActive?: (nextDocId: string | null) => void;
 }) {
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -89,6 +93,12 @@ export function FileExplorer({
   const handleDelete = async (doc: DocumentSummary) => {
     if (!window.confirm(`Delete "${doc.title}"?`)) return;
 
+    const isDeletingActive = doc.id === activeDocId;
+    if (isDeletingActive && onBeforeDeleteActive) {
+      // Best-effort flush before soft-deleting so the latest prose is preserved.
+      await onBeforeDeleteActive().catch(() => {});
+    }
+
     const params = new URLSearchParams({ id: doc.id });
     if (useTempStorage) params.set("tmp", "true");
     try {
@@ -98,8 +108,13 @@ export function FileExplorer({
       if (res.ok) {
         const remaining = docs.filter((d) => d.id !== doc.id);
         setDocs(remaining);
-        if (doc.id === activeDocId) {
-          onSelectDoc(remaining.length > 0 ? remaining[0].id : null);
+        if (isDeletingActive) {
+          const nextId = remaining.length > 0 ? remaining[0].id : null;
+          if (onDeletedActive) {
+            onDeletedActive(nextId);
+          } else {
+            onSelectDoc(nextId);
+          }
         }
       }
     } catch {
@@ -250,6 +265,18 @@ export function FileExplorer({
             </div>
           );
         })}
+      </div>
+      <div className="border-t border-border px-3 py-2">
+        <a
+          href={useTempStorage ? "/api/export?tmp=true" : "/api/export"}
+          download
+          data-testid="export-all-button"
+          className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"
+          title="Download all documents as Markdown + JSON (.zip)"
+        >
+          <Download className="size-3.5" aria-hidden="true" />
+          Export backup (.zip)
+        </a>
       </div>
     </div>
   );

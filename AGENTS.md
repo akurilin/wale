@@ -6,7 +6,12 @@ Wale is a web-based document editor — a reimagining of Kale (an Electron markd
 
 - don't bother with unit tests and integration tests
 - only implement a few solid high-leverag e2e smoke tests to validate you didn't break core flows
+- never let Playwright open its HTML report (`localhost:9323`) in the default browser — keep `open: "never"` in `playwright.config.ts` and/or pass `--reporter=list`
 
 ### Temporary Files
 
 All temporary files (screenshots, logs, scratch files, etc.) must be written under `/tmp/`, not inside the repository. Use a subdirectory like `/tmp/wale/` to keep things organized.
+
+### Git
+
+- When you finish making and verifying changes, automatically commit and push them (even directly on `main`).

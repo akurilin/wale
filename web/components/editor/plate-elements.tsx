@@ -115,6 +115,18 @@ export function HighlightLeaf(props: PlateLeafProps) {
   );
 }
 
+export function CodeLeaf(props: PlateLeafProps) {
+  return (
+    <PlateLeaf
+      {...props}
+      as="code"
+      className="rounded bg-[#EEF4FA] px-1.5 py-0.5 font-mono text-[0.875em] text-[#172534]"
+    >
+      {props.children}
+    </PlateLeaf>
+  );
+}
+
 /**
  * Renders inline Google Docs-style yellow highlights for commented spans.
  * Supports overlapping comments (deeper amber tint), active/hover states, and

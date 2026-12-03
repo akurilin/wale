@@ -60,7 +60,13 @@ export default defineConfig({
   workers: 1,
   outputDir: path.join(outputRoot, "test-results"),
   reporter: [
-    ["html", { outputFolder: path.join(outputRoot, "playwright-report") }],
+    [
+      "html",
+      {
+        outputFolder: path.join(outputRoot, "playwright-report"),
+        open: "never",
+      },
+    ],
   ],
   use: {
     baseURL: E2E_APP_URL,

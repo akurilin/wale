@@ -222,6 +222,196 @@ test.describe("Plate Editor", () => {
     }).toPass({ timeout: 5000 });
   });
 
+  test("converts pasted Markdown (plain text and code-editor HTML) into formatted blocks and marks", async ({
+    page,
+  }) => {
+    const editor = page.getByTestId("plate-editor");
+    await editor.click();
+
+    const markdownSample = [
+      "# Essay Title",
+      "",
+      "## Section One",
+      "",
+      "This has **bold**, *italic*, ~~struck~~, `inline`, and ==highlighted== text.",
+      "",
+      "> A quoted line with *emphasis*.",
+      "",
+      "- Bullet one",
+      "  - Nested bullet",
+      "- Bullet two",
+      "",
+      "1. First step",
+      "2. Second step",
+      "",
+      "---",
+    ].join("\n");
+
+    await page.evaluate((md) => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const dt = new DataTransfer();
+      dt.setData("text/plain", md);
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertFromPaste",
+          dataTransfer: dt,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, markdownSample);
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+
+      expect(value[0]).toMatchObject({ type: "h1" });
+      expect(getNodeText(value[0])).toBe("Essay Title");
+
+      expect(value[1]).toMatchObject({ type: "h2" });
+      expect(getNodeText(value[1])).toBe("Section One");
+
+      expect(value[2]).toMatchObject({
+        type: "p",
+        children: [
+          { text: "This has " },
+          { text: "bold", bold: true },
+          { text: ", " },
+          { text: "italic", italic: true },
+          { text: ", " },
+          { text: "struck", strikethrough: true },
+          { text: ", " },
+          { text: "inline", code: true },
+          { text: ", and " },
+          { text: "highlighted", highlight: true },
+          { text: " text." },
+        ],
+      });
+
+      expect(value[3]).toMatchObject({ type: "blockquote" });
+      expect(getNodeText(value[3])).toBe("A quoted line with emphasis.");
+
+      expect(value[4]).toMatchObject({
+        type: "p",
+        indent: 1,
+        listStyleType: "disc",
+      });
+      expect(getNodeText(value[4])).toBe("Bullet one");
+
+      expect(value[5]).toMatchObject({
+        type: "p",
+        indent: 2,
+        listStyleType: "disc",
+      });
+      expect(getNodeText(value[5])).toBe("Nested bullet");
+
+      expect(value[6]).toMatchObject({
+        type: "p",
+        indent: 1,
+        listStyleType: "disc",
+      });
+      expect(getNodeText(value[6])).toBe("Bullet two");
+
+      expect(value[7]).toMatchObject({
+        type: "p",
+        indent: 1,
+        listStyleType: "decimal",
+      });
+      expect(getNodeText(value[7])).toBe("First step");
+
+      expect(value[8]).toMatchObject({
+        type: "p",
+        indent: 1,
+        listStyleType: "decimal",
+      });
+      expect(getNodeText(value[8])).toBe("Second step");
+
+      expect(value[9]).toMatchObject({ type: "hr" });
+
+      for (const block of value.slice(0, 10)) {
+        expect(typeof block.id).toBe("string");
+        expect(block.id.length).toBeGreaterThan(0);
+      }
+    }).toPass({ timeout: 5000 });
+
+    // Reset to an empty document and simulate pasting Markdown from a code
+    // editor (VS Code / Cursor) where text/html wraps raw Markdown tokens in
+    // styled <div>/<span> elements
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "" }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 0 },
+        focus: { path: [0, 0], offset: 0 },
+      });
+    });
+
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const dt = new DataTransfer();
+      dt.setData(
+        "text/html",
+        `<meta charset="utf-8"><div style="font-family: Menlo; white-space: pre;"><div><span style="color: #569cd6; font-weight: bold;">### From Editor</span></div><br><div><span>Keep </span><span style="font-weight: bold;">**formatting**</span></div></div>`,
+      );
+      dt.setData("text/plain", "### From Editor\n\nKeep **formatting**");
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertFromPaste",
+          dataTransfer: dt,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      expect(value[0]).toMatchObject({ type: "h3" });
+      expect(getNodeText(value[0])).toBe("From Editor");
+      expect(value[1]).toMatchObject({
+        type: "p",
+        children: [{ text: "Keep " }, { text: "formatting", bold: true }],
+      });
+    }).toPass({ timeout: 5000 });
+
+    // Pasting inline Markdown mid-paragraph merges formatting inline
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "Hello  world" }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 6 },
+        focus: { path: [0, 0], offset: 6 },
+      });
+    });
+
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "**bold** and *italic*");
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertFromPaste",
+          dataTransfer: dt,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      expect(value[0]).toMatchObject({
+        type: "p",
+        children: [
+          { text: "Hello " },
+          { text: "bold", bold: true },
+          { text: " and " },
+          { text: "italic", italic: true },
+          { text: " world" },
+        ],
+      });
+    }).toPass({ timeout: 5000 });
+  });
+
   test("supports Notion-style Cmd/Ctrl + Option/Shift + 0..6 block shortcuts", async ({
     page,
   }) => {

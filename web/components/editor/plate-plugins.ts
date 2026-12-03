@@ -3,6 +3,7 @@
 import {
   BlockquoteRules,
   BoldRules,
+  CodeRules,
   HeadingRules,
   HighlightRules,
   HorizontalRuleRules,
@@ -12,6 +13,7 @@ import {
 import {
   BlockquotePlugin,
   BoldPlugin,
+  CodePlugin,
   H1Plugin,
   H2Plugin,
   H3Plugin,
@@ -44,10 +46,15 @@ import {
   type TText,
 } from "platejs";
 import { createPlatePlugin, ParagraphPlugin } from "platejs/react";
+import {
+  htmlHasRichFormatting,
+  parseMarkdownToPlate,
+} from "@/lib/document/markdown-to-plate";
 import { splitElementOnBlankLines } from "@/lib/document/split-blocks";
 import {
   BlockList,
   BlockquoteElement,
+  CodeLeaf,
   CommentLeaf,
   H1Element,
   H2Element,
@@ -125,9 +132,12 @@ const WaleCommentPlugin = CommentPlugin.withComponent(CommentLeaf).overrideEdito
 );
 
 /**
- * Splits pasted content on blank lines (`\n\n` or `<br><br>` from web pages
- * like Genius) into real separate blocks while preserving single line breaks
- * inside stanzas/paragraphs and all inline formatting marks.
+ * Handles smart pasting in Wale:
+ * 1. Converts pasted Markdown (plain-text or code-editor-wrapped HTML without
+ *    semantic rich formatting) into formatted Plate blocks and inline marks.
+ * 2. Splits pasted content on blank lines (`\n\n` or `<br><br>` from web pages
+ *    like Genius) into real separate blocks while preserving single line breaks
+ *    inside stanzas/paragraphs and all inline formatting marks.
  */
 const SPLITTABLE_PASTE_TYPES = new Set<string>([KEYS.p, KEYS.blockquote]);
 const BLANK_LINE_RE = /\r?\n[ \t]*\r?\n+/;
@@ -152,22 +162,35 @@ const WalePastePlugin = createSlatePlugin({
       const hasSlateFragment = Boolean(
         data.getData("application/x-slate-fragment"),
       );
-      const hasHtml = Boolean(data.getData("text/html"));
+      if (hasSlateFragment) {
+        insertData(data);
+        return;
+      }
+
+      const html = data.getData("text/html");
       const plainText = data.getData("text/plain");
 
-      if (!hasSlateFragment && !hasHtml && plainText && BLANK_LINE_RE.test(plainText)) {
-        const blocks = plainText
-          .replace(/\r\n/g, "\n")
-          .split(/\n[ \t]*\n+/)
-          .filter((part) => part.trim().length > 0)
-          .map((part) => ({
-            type: KEYS.p,
-            children: [{ text: part }],
-          }));
-
-        if (blocks.length > 1) {
-          editor.tf.insertFragment(blocks);
+      if (plainText && (!html || !htmlHasRichFormatting(html))) {
+        const parsed = parseMarkdownToPlate(plainText);
+        if (parsed.hasFormatting && parsed.nodes.length > 0) {
+          editor.tf.insertFragment(parsed.nodes);
           return;
+        }
+
+        if (!html && BLANK_LINE_RE.test(plainText)) {
+          const blocks = plainText
+            .replace(/\r\n/g, "\n")
+            .split(/\n[ \t]*\n+/)
+            .filter((part) => part.trim().length > 0)
+            .map((part) => ({
+              type: KEYS.p,
+              children: [{ text: part }],
+            }));
+
+          if (blocks.length > 1) {
+            editor.tf.insertFragment(blocks);
+            return;
+          }
         }
       }
 
@@ -313,6 +336,9 @@ export const waleEditorPlugins = [
   ItalicPlugin.extend({ inputRules: [ItalicRules.markdown()] }),
   UnderlinePlugin,
   StrikethroughPlugin.extend({ inputRules: [StrikethroughRules.markdown()] }),
+  CodePlugin.withComponent(CodeLeaf).extend({
+    inputRules: [CodeRules.markdown()],
+  }),
   HighlightPlugin.withComponent(HighlightLeaf).extend({
     inputRules: [HighlightRules.markdown()],
   }),

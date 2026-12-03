@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import type { TElement, TText, Value } from "platejs";
 
 export type PlateLeaf = TText & {
@@ -29,11 +29,20 @@ export function generateBlockId(): string {
   return randomUUID().slice(0, 10);
 }
 
+/**
+ * Generates a deterministic fallback block ID for read-time normalization so
+ * repeated reads of an older stored row without IDs always produce identical
+ * JSON instead of triggering spurious client `setValue` reloads every poll.
+ */
+function deterministicBlockId(seed: string): string {
+  return createHash("sha256").update(seed).digest("hex").slice(0, 10);
+}
+
 /** Creates a minimal valid Plate document containing one empty paragraph. */
-export function createEmptyDocument(): PlateValue {
+export function createEmptyDocument(blockId = generateBlockId()): PlateValue {
   return [
     {
-      id: generateBlockId(),
+      id: blockId,
       type: "p",
       children: [{ text: "" }],
     },
@@ -104,18 +113,20 @@ export function getNodeText(node: unknown): string {
 
 /**
  * Ensures every top-level block has a non-empty `id` and valid `children`.
- * Preserves existing IDs so references remain stable across saves.
+ * Preserves existing IDs so references remain stable across saves, and derives
+ * deterministic fallback IDs when missing so read-only normalization is
+ * idempotent across polls.
  */
 export function ensureBlockIds(value: Value): PlateValue {
   if (!Array.isArray(value) || value.length === 0) {
-    return createEmptyDocument();
+    return createEmptyDocument(deterministicBlockId("empty"));
   }
 
-  return value.map((block) => {
+  return value.map((block, index) => {
     const existingId =
       typeof block.id === "string" && block.id.trim().length > 0
         ? block.id
-        : generateBlockId();
+        : deterministicBlockId(`block:${index}:${JSON.stringify(block)}`);
 
     const children =
       Array.isArray(block.children) && block.children.length > 0
@@ -163,14 +174,15 @@ function convertTipTapInline(nodes: LegacyTipTapNode[] | undefined): PlateLeaf[]
   return leaves.length > 0 ? leaves : [{ text: "" }];
 }
 
-function convertTipTapBlock(node: LegacyTipTapNode): PlateBlock[] {
+function convertTipTapBlock(node: LegacyTipTapNode, index: number): PlateBlock[] {
+  const seed = `tiptap:${index}:${JSON.stringify(node)}`;
   switch (node.type) {
     case "heading": {
       const level = Number(node.attrs?.level ?? 1);
       const headingType = level === 2 ? "h2" : level === 3 ? "h3" : "h1";
       return [
         {
-          id: generateBlockId(),
+          id: deterministicBlockId(seed),
           type: headingType,
           children: convertTipTapInline(node.content),
         },
@@ -179,7 +191,7 @@ function convertTipTapBlock(node: LegacyTipTapNode): PlateBlock[] {
     case "blockquote":
       return [
         {
-          id: generateBlockId(),
+          id: deterministicBlockId(seed),
           type: "blockquote",
           children: convertTipTapInline(node.content),
         },
@@ -191,7 +203,7 @@ function convertTipTapBlock(node: LegacyTipTapNode): PlateBlock[] {
       const lines = rawText.split("\n");
       return [
         {
-          id: generateBlockId(),
+          id: deterministicBlockId(seed),
           type: "code_block",
           children: lines.map((line) => ({
             type: "code_line",
@@ -201,12 +213,12 @@ function convertTipTapBlock(node: LegacyTipTapNode): PlateBlock[] {
       ];
     }
     case "horizontalRule":
-      return [{ id: generateBlockId(), type: "hr", children: [{ text: "" }] }];
+      return [{ id: deterministicBlockId(seed), type: "hr", children: [{ text: "" }] }];
     case "bulletList":
     case "orderedList": {
       const listStyleType = node.type === "orderedList" ? "decimal" : "disc";
-      return (node.content ?? []).map((item) => ({
-        id: generateBlockId(),
+      return (node.content ?? []).map((item, itemIdx) => ({
+        id: deterministicBlockId(`${seed}:item:${itemIdx}`),
         type: "p",
         indent: 1,
         listStyleType,
@@ -216,7 +228,7 @@ function convertTipTapBlock(node: LegacyTipTapNode): PlateBlock[] {
     default:
       return [
         {
-          id: generateBlockId(),
+          id: deterministicBlockId(seed),
           type: "p",
           children: convertTipTapInline(node.content),
         },
@@ -241,10 +253,12 @@ export function normalizeDocument(raw: unknown): PlateValue {
     Array.isArray((raw as LegacyTipTapNode).content)
   ) {
     const blocks = ((raw as LegacyTipTapNode).content ?? []).flatMap(
-      convertTipTapBlock,
+      (node, index) => convertTipTapBlock(node, index),
     );
-    return blocks.length > 0 ? blocks : createEmptyDocument();
+    return blocks.length > 0
+      ? blocks
+      : createEmptyDocument(deterministicBlockId("empty"));
   }
 
-  return createEmptyDocument();
+  return createEmptyDocument(deterministicBlockId("empty"));
 }

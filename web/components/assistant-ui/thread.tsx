@@ -256,7 +256,6 @@ const Composer: FC<{ selectionText?: string }> = ({ selectionText }) => {
           placeholder="Send a message..."
           className="aui-composer-input max-h-32 min-h-10 w-full resize-none bg-transparent px-1.75 py-1 text-sm outline-none placeholder:text-muted-foreground/80"
           rows={1}
-          autoFocus
           aria-label="Message input"
         />
         <ComposerAction />

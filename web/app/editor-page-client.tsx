@@ -13,6 +13,7 @@ import { WaleEditor } from "@/components/editor/wale-editor";
 import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
 import type { PersistedChatSession } from "@/lib/assistant/chat-session";
+import { canonicalJsonString } from "@/lib/document/canonical-json";
 import {
   applyDraftCommentMark,
   clearDraftCommentMark,
@@ -254,8 +255,11 @@ export function EditorPageClient({
     }
   }, [docId, editor, useTempStorage]);
 
+  const lastEditorDocRef = useRef<string>(canonicalJsonString(initialValue));
+
   const handleExternalDocumentSync = useCallback(
     (doc: Value) => {
+      lastEditorDocRef.current = canonicalJsonString(doc);
       setActiveAnchorIds(getActiveCommentIds(doc));
       setLayoutVersion((v) => v + 1);
       void refreshComments();
@@ -279,7 +283,23 @@ export function EditorPageClient({
   const handleEditorChange = useCallback(
     (value: Value) => {
       handleChange(value);
-      setActiveAnchorIds(getActiveCommentIds(value));
+
+      // Plate's `onChange` also fires on pure selection moves; skip comment
+      // rail state/layout updates unless the document tree actually changed.
+      const canonical = canonicalJsonString(value);
+      if (canonical === lastEditorDocRef.current) return;
+      lastEditorDocRef.current = canonical;
+
+      const nextAnchorIds = getActiveCommentIds(value);
+      setActiveAnchorIds((prev) => {
+        if (
+          prev.size === nextAnchorIds.size &&
+          [...nextAnchorIds].every((id) => prev.has(id))
+        ) {
+          return prev;
+        }
+        return nextAnchorIds;
+      });
       setLayoutVersion((v) => v + 1);
     },
     [handleChange],

@@ -22,10 +22,13 @@ import { cn } from "@/lib/utils";
 import { useCommentInteraction } from "./comment-context";
 
 export function ParagraphElement(props: PlateElementProps) {
+  const isListItem = Boolean(
+    (props.element as { listStyleType?: unknown }).listStyleType,
+  );
   return (
     <PlateElement
       {...props}
-      as="p"
+      as={isListItem ? "div" : "p"}
       className="my-2 text-[1.0625rem] leading-[1.8] text-[#1B2838]"
     >
       {props.children}

@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import os from "os";
+import { getSql } from "../lib/db/client";
 import type { PlateValue } from "../lib/document/plate-doc";
 import {
   createEmptyDocument,
@@ -115,5 +116,44 @@ test.describe("Document Sync", () => {
     await page.waitForURL(`**/?doc=${doc.id}&tmp=true`);
 
     expect(page.url()).toContain(`doc=${doc.id}`);
+  });
+
+  test("preserves text selection across background sync polls even when stored blocks lack IDs", async ({
+    page,
+  }) => {
+    const sql = getSql();
+    const id = "selkeep00001";
+    await sql`delete from documents where id = ${id}`;
+    await sql`
+      insert into documents (id, is_temporary, title, doc)
+      values (
+        ${id},
+        true,
+        'Legacy Missing ID',
+        ${sql.json([{ type: "p", children: [{ text: "Paragraph missing an id field in Postgres." }] }])}
+      )
+    `;
+
+    await page.goto(`/?doc=${id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const paragraph = page.locator('[data-testid="plate-editor"] p').first();
+    const box = (await paragraph.boundingBox())!;
+    await page.mouse.move(box.x + 10, box.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 180, box.y + 12, { steps: 6 });
+    await page.mouse.up();
+
+    const initialSelection = await page.evaluate(
+      () => window.getSelection()?.toString() ?? "",
+    );
+    expect(initialSelection.length).toBeGreaterThan(5);
+
+    // Wait past at least one 1s poll interval — selection must stay intact
+    await page.waitForTimeout(1500);
+    const afterPollSelection = await page.evaluate(
+      () => window.getSelection()?.toString() ?? "",
+    );
+    expect(afterPollSelection).toBe(initialSelection);
   });
 });

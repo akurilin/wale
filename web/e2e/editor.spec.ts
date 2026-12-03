@@ -412,6 +412,146 @@ test.describe("Plate Editor", () => {
     }).toPass({ timeout: 5000 });
   });
 
+  test("creates, edits, and removes hyperlinks via Cmd/Ctrl+K, Markdown typing/pasting, and pasting URLs", async ({
+    page,
+  }) => {
+    const editor = page.getByTestId("plate-editor");
+    await editor.click();
+
+    // 1. Add a link to selected text with Cmd/Ctrl+K (bare domain auto-prefixes https://)
+    await page.keyboard.type("Read this essay today.");
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 5 },
+        focus: { path: [0, 0], offset: 15 },
+      });
+    });
+
+    await page.keyboard.press(`${mod}+k`);
+    const popover = page.getByTestId("link-popover");
+    await expect(popover).toBeVisible();
+    await expect(page.getByTestId("link-text-input")).toHaveValue("this essay");
+
+    await page.getByTestId("link-url-input").fill("example.com/essay");
+    await page.keyboard.press("Enter");
+    await expect(popover).toBeHidden();
+
+    const linkEl = editor.locator('a[data-link-url="https://example.com/essay"]');
+    await expect(linkEl).toHaveText("this essay");
+
+    // 2. Clicking inside the link shows the preview bar; edit & remove work cleanly
+    await linkEl.click();
+    const previewBar = page.getByTestId("link-preview-bar");
+    await expect(previewBar).toBeVisible();
+    await expect(previewBar.locator("a")).toHaveAttribute(
+      "href",
+      "https://example.com/essay",
+    );
+
+    await previewBar.getByRole("button", { name: "Edit link" }).click();
+    await expect(popover).toBeVisible();
+    await page.getByTestId("link-url-input").fill("https://example.com/updated");
+    await page.getByTestId("link-apply-button").click();
+    await expect(
+      editor.locator('a[data-link-url="https://example.com/updated"]'),
+    ).toHaveText("this essay");
+
+    await editor
+      .locator('a[data-link-url="https://example.com/updated"]')
+      .click();
+    await expect(previewBar).toBeVisible();
+    await previewBar.getByRole("button", { name: "Remove link" }).click();
+    await expect(editor.locator("a")).toHaveCount(0);
+    expect(getNodeText((await getEditorValue(page))[0])).toBe(
+      "Read this essay today.",
+    );
+
+    // 3. Typing Markdown link syntax `[label](url)` converts on closing `)`
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "" }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 0 },
+        focus: { path: [0, 0], offset: 0 },
+      });
+    });
+    await editor.click();
+    await page.keyboard.type("See [Wale](https://wale.kuril.in) for more.");
+
+    await expect(
+      editor.locator('a[data-link-url="https://wale.kuril.in"]'),
+    ).toHaveText("Wale");
+    expect(getNodeText((await getEditorValue(page))[0])).toBe(
+      "See Wale for more.",
+    );
+
+    // 4. Pasting Markdown with links and pasting a URL onto selected text
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "" }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 0 },
+        focus: { path: [0, 0], offset: 0 },
+      });
+    });
+
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const dt = new DataTransfer();
+      dt.setData(
+        "text/plain",
+        "Check [the **docs**](https://docs.example.com) or https://plain.example.com",
+      );
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertFromPaste",
+          dataTransfer: dt,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    await expect(
+      editor.locator('a[data-link-url="https://docs.example.com"]'),
+    ).toHaveText("the docs");
+    await expect(
+      editor.locator('a[data-link-url="https://plain.example.com"]'),
+    ).toHaveText("https://plain.example.com");
+
+    // 5. Pasting a standalone URL over selected text turns that selection into a link
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "Visit our site now" }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 6 },
+        focus: { path: [0, 0], offset: 14 },
+      });
+    });
+
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const dt = new DataTransfer();
+      dt.setData("text/plain", "https://kuril.in");
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertFromPaste",
+          dataTransfer: dt,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+
+    await expect(
+      editor.locator('a[data-link-url="https://kuril.in"]'),
+    ).toHaveText("our site");
+    expect(getNodeText((await getEditorValue(page))[0])).toBe(
+      "Visit our site now",
+    );
+  });
+
   test("supports Notion-style Cmd/Ctrl + Option/Shift + 0..6 block shortcuts", async ({
     page,
   }) => {

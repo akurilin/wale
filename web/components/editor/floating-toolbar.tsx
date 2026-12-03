@@ -12,6 +12,7 @@ import {
   Heading2,
   Highlighter,
   Italic,
+  Link2,
   MessageSquarePlus,
   Quote,
   Strikethrough,
@@ -24,8 +25,10 @@ import {
   useEditorSelector,
   useEventEditorValue,
 } from "platejs/react";
+import { getLinkAbove } from "@/lib/document/link-utils";
 import { cn } from "@/lib/utils";
 import { useCommentInteraction } from "./comment-context";
+import { useLinkPopover } from "./link-popover";
 
 const MARK_BUTTONS = [
   { key: KEYS.bold, label: "Bold", icon: Bold },
@@ -50,10 +53,12 @@ export function FloatingToolbar() {
   const editorId = useEditorId();
   const focusedEditorId = useEventEditorValue("focus");
   const commentInteraction = useCommentInteraction();
+  const linkPopover = useLinkPopover();
 
   const floatingToolbarState = useFloatingToolbarState({
     editorId,
     focusedEditorId,
+    hideToolbar: Boolean(linkPopover?.isOpen),
     floatingOptions: {
       placement: "top",
       middleware: [offset(10), flip({ padding: 12 })],
@@ -71,6 +76,7 @@ export function FloatingToolbar() {
     const entry = ed.api.block();
     return entry ? (entry[0].type as string) : KEYS.p;
   }, []);
+  const isInLink = useEditorSelector((ed) => Boolean(getLinkAbove(ed)), []);
 
   if (hidden) return null;
 
@@ -106,6 +112,26 @@ export function FloatingToolbar() {
           </button>
         );
       })}
+
+      {linkPopover && (
+        <button
+          type="button"
+          title="Link (⌘K)"
+          aria-label="Link"
+          aria-pressed={isInLink}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            linkPopover.openLinkPopover();
+          }}
+          className={cn(
+            "flex size-7 items-center justify-center rounded-md text-[#54687B] transition-colors hover:bg-[#FDEBF0] hover:text-[#A83353]",
+            isInLink &&
+              "bg-[#129472] text-white hover:bg-[#0E7A5E] hover:text-white",
+          )}
+        >
+          <Link2 className="size-3.5" />
+        </button>
+      )}
 
       <div className="mx-1 h-4 w-px bg-[#E1EBF4]" />
 

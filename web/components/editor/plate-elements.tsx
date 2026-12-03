@@ -127,6 +127,41 @@ export function CodeLeaf(props: PlateLeafProps) {
   );
 }
 
+export function LinkElement(props: PlateElementProps) {
+  const rawUrl = (props.element as Record<string, unknown>).url;
+  const url = typeof rawUrl === "string" ? rawUrl : "";
+
+  return (
+    <PlateElement
+      {...props}
+      as="a"
+      attributes={{
+        ...props.attributes,
+        href: url,
+        target: "_blank",
+        rel: "noopener noreferrer",
+        "data-link-url": url,
+        title: url ? `${url} (⌘+Click to open)` : undefined,
+        onClick: (e: React.MouseEvent<HTMLAnchorElement>) => {
+          if (e.metaKey || e.ctrlKey) {
+            if (url) {
+              e.preventDefault();
+              window.open(url, "_blank", "noopener,noreferrer");
+            }
+            return;
+          }
+          // Plain click places the caret inside the link and reveals the
+          // floating link bar rather than navigating away while editing.
+          e.preventDefault();
+        },
+      }}
+      className="cursor-pointer text-[#0E7A5E] underline decoration-[#129472]/45 underline-offset-[3px] transition-colors hover:text-[#095C47] hover:decoration-[#129472]"
+    >
+      {props.children}
+    </PlateElement>
+  );
+}
+
 /**
  * Renders inline Google Docs-style yellow highlights for commented spans.
  * Supports overlapping comments (deeper amber tint), active/hover states, and

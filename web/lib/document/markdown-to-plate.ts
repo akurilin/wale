@@ -6,10 +6,11 @@ import type {
   Root,
   Table,
 } from "mdast";
-import { KEYS, type TElement, type TText } from "platejs";
+import { ElementApi, KEYS, type TElement, type TText } from "platejs";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { normalizeLinkUrl } from "./link-utils";
 
 type LeafMarks = {
   bold?: true;
@@ -22,12 +23,20 @@ type LeafMarks = {
 
 type MarkdownLeaf = TText & LeafMarks;
 
+type InlineLinkElement = TElement & {
+  type: typeof KEYS.link;
+  url: string;
+  children: MarkdownLeaf[];
+};
+
+type InlineNode = MarkdownLeaf | InlineLinkElement;
+
 export type MarkdownParseResult = {
   nodes: TElement[];
   /**
    * True when the input contained actual Markdown syntax (headings, lists,
-   * blockquotes, rules, fenced code, tables, inline emphasis/bold/code/strike/
-   * highlight/links), as opposed to plain prose or multi-paragraph text.
+   * blockquotes, rules, fenced code, tables, links/URLs, inline emphasis/bold/
+   * code/strike/highlight), as opposed to plain prose or multi-paragraph text.
    */
   hasFormatting: boolean;
 };
@@ -72,6 +81,10 @@ export function htmlHasRichFormatting(html: string): boolean {
   return false;
 }
 
+function isMarkdownLeaf(node: InlineNode): node is MarkdownLeaf {
+  return !ElementApi.isElement(node);
+}
+
 function sameMarks(a: MarkdownLeaf, b: MarkdownLeaf): boolean {
   return (
     Boolean(a.bold) === Boolean(b.bold) &&
@@ -95,6 +108,36 @@ function normalizeLeaves(leaves: MarkdownLeaf[]): MarkdownLeaf[] {
     }
   }
   return merged.length > 0 ? merged : [{ text: "" }];
+}
+
+function normalizeInlineNodes(nodes: InlineNode[]): InlineNode[] {
+  const merged: InlineNode[] = [];
+  for (const node of nodes) {
+    if (isMarkdownLeaf(node)) {
+      if (node.text.length === 0) continue;
+      const prev = merged.at(-1);
+      if (prev && isMarkdownLeaf(prev) && sameMarks(prev, node)) {
+        prev.text += node.text;
+      } else {
+        merged.push({ ...node });
+      }
+    } else {
+      merged.push(node);
+    }
+  }
+  return merged.length > 0 ? merged : [{ text: "" }];
+}
+
+function extractLeaves(nodes: InlineNode[]): MarkdownLeaf[] {
+  const leaves: MarkdownLeaf[] = [];
+  for (const node of nodes) {
+    if (isMarkdownLeaf(node)) {
+      leaves.push(node);
+    } else {
+      leaves.push(...node.children);
+    }
+  }
+  return normalizeLeaves(leaves);
 }
 
 function makeLeaf(text: string, marks: LeafMarks): MarkdownLeaf {
@@ -157,6 +200,22 @@ function splitTextWithHighlights(
   return leaves;
 }
 
+function collectDefinitions(
+  nodes: Array<BlockContent | DefinitionContent>,
+  out: Map<string, string>,
+): void {
+  for (const node of nodes) {
+    if (node.type === "definition") {
+      out.set(node.identifier.toLowerCase(), node.url);
+    } else if ("children" in node && Array.isArray(node.children)) {
+      collectDefinitions(
+        node.children as Array<BlockContent | DefinitionContent>,
+        out,
+      );
+    }
+  }
+}
+
 /**
  * Parses a Markdown string into Wale-compatible Plate v53 elements.
  *
@@ -171,16 +230,46 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
   }
 
   const tree = markdownParser.parse(normalized) as Root;
+  const definitions = new Map<string, string>();
+  collectDefinitions(
+    tree.children as Array<BlockContent | DefinitionContent>,
+    definitions,
+  );
+
   let hasFormatting = false;
   const markFormatted = () => {
     hasFormatting = true;
   };
 
+  function buildLinkOrFallback(
+    rawUrl: string | undefined,
+    childrenNodes: PhrasingContent[],
+    marks: LeafMarks,
+  ): InlineNode[] {
+    const childInline = convertPhrasing(childrenNodes, marks);
+    const safeUrl = rawUrl ? normalizeLinkUrl(rawUrl) : null;
+
+    if (!safeUrl) {
+      return childInline;
+    }
+
+    markFormatted();
+    const linkLeaves = extractLeaves(childInline);
+    const hasLabel = linkLeaves.some((leaf) => leaf.text.length > 0);
+    return [
+      {
+        type: KEYS.link,
+        url: safeUrl,
+        children: hasLabel ? linkLeaves : [makeLeaf(safeUrl, marks)],
+      },
+    ];
+  }
+
   function convertPhrasing(
     nodes: PhrasingContent[],
     baseMarks: LeafMarks = {},
-  ): MarkdownLeaf[] {
-    const out: MarkdownLeaf[] = [];
+  ): InlineNode[] {
+    const out: InlineNode[] = [];
     let underlineDepth = 0;
     let markDepth = 0;
 
@@ -231,29 +320,12 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
           break;
         }
         case "link": {
-          const start = node.position?.start?.offset;
-          const end = node.position?.end?.offset;
-          const raw =
-            typeof start === "number" && typeof end === "number"
-              ? normalized.slice(start, end)
-              : "";
-          // Bare GFM autolinks (`https://example.com`) aren't explicit Markdown
-          // formatting; explicit `[label](url)` and `<url>` are.
-          if (raw !== node.url) {
-            markFormatted();
-          }
-          const children = convertPhrasing(node.children, marks);
-          if (children.some((leaf) => leaf.text.length > 0)) {
-            out.push(...children);
-          } else {
-            out.push(makeLeaf(node.url, marks));
-          }
+          out.push(...buildLinkOrFallback(node.url, node.children, marks));
           break;
         }
         case "linkReference": {
-          markFormatted();
-          const children = convertPhrasing(node.children, marks);
-          out.push(...children);
+          const resolvedUrl = definitions.get(node.identifier.toLowerCase());
+          out.push(...buildLinkOrFallback(resolvedUrl, node.children, marks));
           break;
         }
         case "image": {
@@ -305,7 +377,7 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
       }
     }
 
-    return normalizeLeaves(out);
+    return normalizeInlineNodes(out);
   }
 
   function convertBlockquoteParagraphs(
@@ -328,7 +400,12 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
           break;
         }
         case "list": {
-          const listBlocks = convertList(child.children, Boolean(child.ordered), child.start ?? 1, 1);
+          const listBlocks = convertList(
+            child.children,
+            Boolean(child.ordered),
+            child.start ?? 1,
+            1,
+          );
           for (const block of listBlocks) {
             paragraphs.push({
               type: KEYS.p,
@@ -371,19 +448,19 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
   function convertTable(table: Table): TElement[] {
     markFormatted();
     return table.children.map((row, rowIndex) => {
-      const rowLeaves: MarkdownLeaf[] = [];
+      const rowNodes: InlineNode[] = [];
       const rowMarks: LeafMarks = rowIndex === 0 ? { bold: true } : {};
 
       row.children.forEach((cell, cellIndex) => {
         if (cellIndex > 0) {
-          rowLeaves.push(makeLeaf(" | ", rowMarks));
+          rowNodes.push(makeLeaf(" | ", rowMarks));
         }
-        rowLeaves.push(...convertPhrasing(cell.children, rowMarks));
+        rowNodes.push(...convertPhrasing(cell.children, rowMarks));
       });
 
       return {
         type: KEYS.p,
-        children: normalizeLeaves(rowLeaves),
+        children: normalizeInlineNodes(rowNodes),
       };
     });
   }
@@ -408,17 +485,17 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
 
       let emittedLeadItem = false;
 
-      const makeListItemElement = (children: MarkdownLeaf[]): TElement => {
-        const leaves =
+      const makeListItemElement = (children: InlineNode[]): TElement => {
+        const inlineChildren =
           taskPrefix && !emittedLeadItem
-            ? normalizeLeaves([{ text: taskPrefix }, ...children])
+            ? normalizeInlineNodes([{ text: taskPrefix }, ...children])
             : children;
 
         const el: TElement = {
           type: KEYS.p,
           indent: depth,
           listStyleType,
-          children: leaves,
+          children: inlineChildren,
         };
 
         if (ordered && itemIndex === 0 && start > 1) {
@@ -432,14 +509,14 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
 
       for (const child of item.children) {
         if (child.type === "paragraph" || child.type === "heading") {
-          const leaves = convertPhrasing(child.children);
+          const inlineChildren = convertPhrasing(child.children);
           if (!emittedLeadItem) {
-            blocks.push(makeListItemElement(leaves));
+            blocks.push(makeListItemElement(inlineChildren));
           } else {
             blocks.push({
               type: KEYS.p,
               indent: depth,
-              children: leaves,
+              children: inlineChildren,
             });
           }
         } else if (child.type === "list") {
@@ -459,7 +536,7 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
           for (const para of quoted) {
             if (!emittedLeadItem) {
               blocks.push(
-                makeListItemElement(para.children as MarkdownLeaf[]),
+                makeListItemElement(para.children as InlineNode[]),
               );
             } else {
               blocks.push({
@@ -593,6 +670,8 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
     return blocks;
   }
 
-  const nodes = convertBlocks(tree.children as Array<BlockContent | DefinitionContent>);
+  const nodes = convertBlocks(
+    tree.children as Array<BlockContent | DefinitionContent>,
+  );
   return { nodes, hasFormatting };
 }

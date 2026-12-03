@@ -32,6 +32,18 @@ function renderInline(nodes: PlateNode[] | undefined): string {
   return nodes
     .map((node) => {
       if (isTextLeaf(node)) return renderLeaf(node);
+      if (
+        "type" in node &&
+        node.type === "a" &&
+        "children" in node &&
+        Array.isArray(node.children)
+      ) {
+        const rawUrl = (node as Record<string, unknown>).url;
+        if (typeof rawUrl === "string") {
+          const label = renderInline(node.children as PlateNode[]);
+          return `[${label}](${rawUrl})`;
+        }
+      }
       if ("children" in node && Array.isArray(node.children)) {
         return renderInline(node.children as PlateNode[]);
       }

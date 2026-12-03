@@ -47,6 +47,14 @@ import {
 } from "platejs";
 import { createPlatePlugin, ParagraphPlugin } from "platejs/react";
 import {
+  extractStandaloneUrl,
+  getLinkAbove,
+  isLinkElement,
+  normalizeLinkUrl,
+  selectAfterLink,
+  upsertLink,
+} from "@/lib/document/link-utils";
+import {
   htmlHasRichFormatting,
   parseMarkdownToPlate,
 } from "@/lib/document/markdown-to-plate";
@@ -61,6 +69,7 @@ import {
   H3Element,
   HighlightLeaf,
   HrElement,
+  LinkElement,
   ParagraphElement,
 } from "./plate-elements";
 
@@ -132,10 +141,167 @@ const WaleCommentPlugin = CommentPlugin.withComponent(CommentLeaf).overrideEdito
 );
 
 /**
+ * Inline hyperlinks (`a` elements):
+ * - Deserializes `<a href="...">` from pasted HTML
+ * - Converts typed Markdown links `[label](url)` on closing `)`
+ * - Auto-links typed `http(s)://...` URLs when followed by a space
+ * - Removes empty link wrappers during normalization
+ */
+const MARKDOWN_LINK_TYPED_RE = /\[([^\[\]]+)\]\(([^()\s]+)\)$/;
+const TYPED_BARE_URL_RE = /(?:^|[\s(])(https?:\/\/[^\s<>()[\]]+)$/;
+
+function extractLeafMarks(leaf: TText): Record<string, unknown> {
+  const marks: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(leaf)) {
+    if (key !== "text" && value !== undefined) {
+      marks[key] = value;
+    }
+  }
+  return marks;
+}
+
+const WaleLinkPlugin = createPlatePlugin({
+  key: KEYS.link,
+  node: {
+    isElement: true,
+    isInline: true,
+  },
+  parsers: {
+    html: {
+      deserializer: {
+        rules: [{ validNodeName: "A" }],
+        parse: ({ element }) => {
+          const url = normalizeLinkUrl(element.getAttribute("href") ?? "");
+          if (!url) return undefined;
+          return {
+            type: KEYS.link,
+            url,
+          };
+        },
+      },
+    },
+  },
+})
+  .withComponent(LinkElement)
+  .overrideEditor(({ editor, tf: { insertText, normalizeNode } }) => ({
+    transforms: {
+      normalizeNode([node, path]) {
+        if (isLinkElement(node)) {
+          if (editor.api.string(path).length === 0) {
+            editor.tf.removeNodes({ at: path });
+            return;
+          }
+          const parentLink = editor.api.above({
+            at: path,
+            match: (n, p) => p.length < path.length && isLinkElement(n),
+          });
+          if (parentLink) {
+            editor.tf.unwrapNodes({ at: path });
+            return;
+          }
+        }
+        normalizeNode([node, path]);
+      },
+      insertText(text, options) {
+        const selection = editor.selection;
+        if (
+          !options?.at &&
+          selection &&
+          editor.api.isCollapsed() &&
+          !getLinkAbove(editor)
+        ) {
+          const point = selection.anchor;
+          const entry = editor.api.node<TText>(point.path);
+
+          if (entry && TextApi.isText(entry[0])) {
+            const [leaf, path] = entry;
+            const textBefore = leaf.text.slice(0, point.offset);
+
+            // Typing `[label](url)` converts on closing `)`
+            if (text === ")") {
+              const match = MARKDOWN_LINK_TYPED_RE.exec(textBefore + ")");
+              if (match) {
+                const label = match[1];
+                const url = normalizeLinkUrl(match[2]);
+                if (url) {
+                  const startOffset = point.offset - (match[0].length - 1);
+                  const marks = extractLeafMarks(leaf);
+                  editor.tf.delete({
+                    at: {
+                      anchor: { path, offset: startOffset },
+                      focus: point,
+                    },
+                  });
+                  editor.tf.insertNodes({
+                    type: KEYS.link,
+                    url,
+                    children: [{ ...marks, text: label }],
+                  });
+                  const created = getLinkAbove(editor);
+                  if (created) {
+                    selectAfterLink(editor, created[1]);
+                  }
+                  return;
+                }
+              }
+            }
+
+            // Typing `https://example.com ` auto-links on Space
+            if (text === " ") {
+              const match = TYPED_BARE_URL_RE.exec(textBefore);
+              if (match) {
+                const rawUrl = match[1];
+                const trailingPunct = /[.,!?;:]+$/.exec(rawUrl)?.[0] ?? "";
+                const cleanUrl = rawUrl.slice(
+                  0,
+                  rawUrl.length - trailingPunct.length,
+                );
+                const url = normalizeLinkUrl(cleanUrl);
+                if (url && cleanUrl.length > 0) {
+                  const urlEndOffset = point.offset - trailingPunct.length;
+                  const urlStartOffset = urlEndOffset - cleanUrl.length;
+                  const marks = extractLeafMarks(leaf);
+                  editor.tf.delete({
+                    at: {
+                      anchor: { path, offset: urlStartOffset },
+                      focus: { path, offset: urlEndOffset },
+                    },
+                  });
+                  editor.tf.insertNodes({
+                    type: KEYS.link,
+                    url,
+                    children: [{ ...marks, text: cleanUrl }],
+                  });
+                  const created = getLinkAbove(editor);
+                  if (created) {
+                    selectAfterLink(editor, created[1]);
+                  }
+                  if (trailingPunct.length > 0 && editor.selection) {
+                    editor.tf.select({
+                      path: editor.selection.anchor.path,
+                      offset:
+                        editor.selection.anchor.offset + trailingPunct.length,
+                    });
+                  }
+                  insertText(text, options);
+                  return;
+                }
+              }
+            }
+          }
+        }
+
+        insertText(text, options);
+      },
+    },
+  }));
+
+/**
  * Handles smart pasting in Wale:
- * 1. Converts pasted Markdown (plain-text or code-editor-wrapped HTML without
+ * 1. Pasting a URL over selected text wraps the selection into a hyperlink.
+ * 2. Converts pasted Markdown (plain-text or code-editor-wrapped HTML without
  *    semantic rich formatting) into formatted Plate blocks and inline marks.
- * 2. Splits pasted content on blank lines (`\n\n` or `<br><br>` from web pages
+ * 3. Splits pasted content on blank lines (`\n\n` or `<br><br>` from web pages
  *    like Genius) into real separate blocks while preserving single line breaks
  *    inside stanzas/paragraphs and all inline formatting marks.
  */
@@ -169,6 +335,15 @@ const WalePastePlugin = createSlatePlugin({
 
       const html = data.getData("text/html");
       const plainText = data.getData("text/plain");
+
+      // Notion / Google Docs style: pasting a URL over selected text turns it into a link
+      if (plainText && editor.selection && !editor.api.isCollapsed()) {
+        const standaloneUrl = extractStandaloneUrl(plainText);
+        if (standaloneUrl) {
+          upsertLink(editor, { url: standaloneUrl });
+          return;
+        }
+      }
 
       if (plainText && (!html || !htmlHasRichFormatting(html))) {
         const parsed = parseMarkdownToPlate(plainText);
@@ -343,8 +518,9 @@ export const waleEditorPlugins = [
     inputRules: [HighlightRules.markdown()],
   }),
 
-  // Google Docs-style inline comments, smart paste splitting, and Notion block shortcuts
+  // Google Docs-style inline comments, hyperlinks, smart paste, and Notion block shortcuts
   WaleCommentPlugin,
+  WaleLinkPlugin,
   WalePastePlugin,
   WaleShortcutsPlugin,
 

@@ -377,6 +377,22 @@ export async function readDocumentMeta(
   return meta;
 }
 
+/** Append to History only. A snapshot must never update the live article. */
+export async function archiveConflictDraft(
+  id: string,
+  draft: unknown,
+  options: DocumentStorageOptions,
+) {
+  await withLockedDocument(id, options, async ({ title, tx }) => {
+    await recordConflictDraftRevision(tx, {
+      documentId: id,
+      title,
+      draftDoc: normalizeDocument(draft),
+    });
+    return { result: undefined };
+  });
+}
+
 export type WriteDocumentResult =
   | { ok: true; revision: string }
   | {

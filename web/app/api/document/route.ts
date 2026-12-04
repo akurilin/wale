@@ -14,27 +14,9 @@ const INVALID_ID = NextResponse.json(
   { status: 400 },
 );
 
-function parseExpectedRevision(
-  req: NextRequest,
-  bodyBaseRevision: unknown,
-): string | null {
-  const ifMatch = req.headers.get("if-match")?.trim();
-  if (ifMatch) {
-    const cleaned = ifMatch.replace(/^W\//i, "").replace(/^"+|"+$/g, "").trim();
-    if (cleaned.length > 0 && cleaned !== "*") {
-      return cleaned;
-    }
-  }
-  if (typeof bodyBaseRevision === "string" && bodyBaseRevision.trim().length > 0) {
-    return bodyBaseRevision.trim();
-  }
-  return null;
-}
-
 function revisionHeaders(revision: string): Record<string, string> {
   return {
     ETag: `"${revision}"`,
-    "X-Document-Revision": revision,
     "Cache-Control": "no-store",
   };
 }
@@ -50,7 +32,7 @@ export const GET = withAuth(async (req: NextRequest) => {
   try {
     const doc = await readDocumentValue(id, { temporary: useTempStorage });
     const revision = getDocumentRevision(doc);
-    return new NextResponse(JSON.stringify(doc, null, 2), {
+    return new NextResponse(JSON.stringify(doc), {
       headers: {
         "Content-Type": "application/json",
         ...revisionHeaders(revision),
@@ -69,7 +51,7 @@ export const GET = withAuth(async (req: NextRequest) => {
 
 /**
  * Persists a full Plate document snapshot from the client with optimistic
- * concurrency control (`If-Match` header or `baseRevision` body field).
+ * concurrency control (`If-Match` header).
  */
 export const PUT = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
@@ -80,7 +62,6 @@ export const PUT = withAuth(async (req: NextRequest) => {
 
   let body: {
     content?: unknown;
-    baseRevision?: unknown;
     conflictOverride?: unknown;
   };
   try {
@@ -96,7 +77,7 @@ export const PUT = withAuth(async (req: NextRequest) => {
     );
   }
 
-  const expectedRevision = parseExpectedRevision(req, body.baseRevision);
+  const expectedRevision = req.headers.get("if-match")?.match(/^"([^"]+)"$/)?.[1];
   if (!expectedRevision) {
     return NextResponse.json(
       { error: "Missing If-Match revision precondition." },
@@ -120,7 +101,6 @@ export const PUT = withAuth(async (req: NextRequest) => {
           error: "Document was modified elsewhere.",
           conflict: true,
           doc: result.currentDoc,
-          revision: result.currentRevision,
         },
         {
           status: 409,
@@ -130,7 +110,7 @@ export const PUT = withAuth(async (req: NextRequest) => {
     }
 
     return NextResponse.json(
-      { ok: true, revision: result.revision },
+      { ok: true },
       { headers: revisionHeaders(result.revision) },
     );
   } catch (error: unknown) {

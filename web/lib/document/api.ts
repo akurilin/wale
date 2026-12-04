@@ -1,5 +1,8 @@
 import type { Value } from "platejs";
 
+const UNAUTHORIZED = 401;
+const CONFLICT = 409;
+
 /** Thrown when an API request fails with 401 because the auth session expired. */
 export class SessionExpiredError extends Error {
   constructor() {
@@ -25,15 +28,11 @@ export class DocumentConflictError extends Error {
   }
 }
 
-/** Extracts an unquoted revision hash from response headers (`X-Document-Revision` or `ETag`). */
-export function extractRevisionHeader(headers: Headers): string | null {
-  const direct = headers.get("x-document-revision")?.trim();
-  if (direct) return direct;
-
-  const etag = headers.get("etag")?.trim();
-  if (!etag) return null;
-  const cleaned = etag.replace(/^W\//i, "").replace(/^"+|"+$/g, "").trim();
-  return cleaned.length > 0 ? cleaned : null;
+/** A document without its revision cannot safely be used as a save base. */
+export function extractRevisionHeader(headers: Headers): string {
+  const revision = headers.get("etag")?.trim().match(/^(?:W\/)?"([^"]+)"$/)?.[1];
+  if (!revision) throw new Error("Missing document ETag.");
+  return revision;
 }
 
 /**
@@ -56,16 +55,21 @@ export function getDocumentApiUrl(
 // Fetch spec cap on in-flight `keepalive` request bodies (64 KiB).
 export const KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024;
 
+// Large drafts still get a normal fetch instead of being rejected outright.
+function fitsKeepalive(body: string) {
+  return new TextEncoder().encode(body).byteLength < KEEPALIVE_BODY_LIMIT_BYTES;
+}
+
 /** Fetches the latest Plate document and its server revision token. */
 export async function fetchDocumentFromApi(
   docId: string,
   useTempStorage: boolean,
-): Promise<{ doc: Value; revision: string | null } | null> {
+): Promise<{ doc: Value; revision: string } | null> {
   const response = await fetch(getDocumentApiUrl(docId, useTempStorage), {
     cache: "no-store",
   });
 
-  if (response.status === 401) {
+  if (response.status === UNAUTHORIZED) {
     throw new SessionExpiredError();
   }
 
@@ -94,23 +98,8 @@ export async function saveDocumentToApi(
     keepalive?: boolean;
     conflictOverride?: boolean;
   },
-): Promise<{ revision: string | null }> {
-  const payload: {
-    content: unknown;
-    baseRevision: string;
-    conflictOverride?: boolean;
-  } = {
-    content,
-    baseRevision,
-    ...(conflictOverride ? { conflictOverride: true } : {}),
-  };
-  const body = JSON.stringify(payload);
-  // Browsers reject `keepalive: true` requests whose body exceeds 64 KiB
-  // outright, so large documents fall back to an ordinary fetch.
-  const useKeepalive =
-    keepalive &&
-    new TextEncoder().encode(body).byteLength < KEEPALIVE_BODY_LIMIT_BYTES;
-
+): Promise<{ revision: string }> {
+  const body = JSON.stringify({ content, conflictOverride });
   const response = await fetch(getDocumentApiUrl(docId, useTempStorage), {
     method: "PUT",
     headers: {
@@ -118,21 +107,17 @@ export async function saveDocumentToApi(
       "If-Match": `"${baseRevision}"`,
     },
     body,
-    keepalive: useKeepalive,
+    keepalive: keepalive && fitsKeepalive(body),
   });
 
-  if (response.status === 401) {
+  if (response.status === UNAUTHORIZED) {
     throw new SessionExpiredError();
   }
 
-  if (response.status === 409) {
-    const conflictBody = (await response.json().catch(() => null)) as {
-      doc?: Value;
-      revision?: string;
-    } | null;
-    const serverRevision =
-      conflictBody?.revision ?? extractRevisionHeader(response.headers) ?? "";
-    if (Array.isArray(conflictBody?.doc) && serverRevision) {
+  if (response.status === CONFLICT) {
+    const conflictBody = await response.json();
+    const serverRevision = extractRevisionHeader(response.headers);
+    if (Array.isArray(conflictBody?.doc)) {
       throw new DocumentConflictError(conflictBody.doc, serverRevision);
     }
     throw new Error("Document conflict without server payload.");
@@ -142,10 +127,24 @@ export async function saveDocumentToApi(
     throw new Error(`PUT failed: ${response.status}`);
   }
 
-  const json = (await response.json().catch(() => null)) as {
-    revision?: string;
-  } | null;
-  return {
-    revision: json?.revision ?? extractRevisionHeader(response.headers),
-  };
+  return { revision: extractRevisionHeader(response.headers) };
+}
+
+/** Archive edits typed while the rejected save was in flight, without a live write. */
+export async function archiveConflictDraft(
+  docId: string,
+  useTempStorage: boolean,
+  draft: Value,
+) {
+  const params = new URLSearchParams({ id: docId });
+  if (useTempStorage) params.set("tmp", "true");
+  const body = JSON.stringify({ draft });
+  const response = await fetch(`/api/document/revisions?${params}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+    keepalive: fitsKeepalive(body),
+  });
+  if (response.status === UNAUTHORIZED) throw new SessionExpiredError();
+  if (!response.ok) throw new Error("Could not archive draft.");
 }

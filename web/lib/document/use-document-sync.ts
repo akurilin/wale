@@ -4,19 +4,22 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Value } from "platejs";
 import type { PlateEditor } from "platejs/react";
 import {
+  archiveConflictDraft,
   DocumentConflictError,
   fetchDocumentFromApi,
   saveDocumentToApi,
   SessionExpiredError,
 } from "./api";
+import { replaceEditorDocument } from "./replace-editor-document";
 import { canonicalJsonString } from "./canonical-json";
 
 const AUTOSAVE_DEBOUNCE_MS = 600;
-const POLL_INTERVAL_MS = 1000;
+const POLL_INTERVAL_MS = 3_000;
 
 export type SaveStatus = "saved" | "saving" | "error" | "expired" | "conflict";
 
 export type DocumentConflict = {
+  archived: Promise<string | null>;
   serverDoc: Value;
   serverRevision: string;
 };
@@ -25,142 +28,6 @@ type SyncBroadcastMessage = {
   type: "saved";
   revision: string;
 };
-
-type CapturedPoint = {
-  blockId: string;
-  offset: number;
-};
-
-function getTextLength(node: unknown): number {
-  if (!node || typeof node !== "object") return 0;
-  if ("text" in node && typeof (node as { text?: unknown }).text === "string") {
-    return (node as { text: string }).text.length;
-  }
-  if ("children" in node && Array.isArray((node as { children?: unknown[] }).children)) {
-    let total = 0;
-    for (const child of (node as { children: unknown[] }).children) {
-      total += getTextLength(child);
-    }
-    return total;
-  }
-  return 0;
-}
-
-/** Computes a linear character offset within a top-level block for a Slate point. */
-function captureBlockPoint(
-  children: Value,
-  point: { path: number[]; offset: number },
-): CapturedPoint | null {
-  const blockIndex = point.path[0];
-  const block = children[blockIndex] as
-    | { id?: unknown; children?: unknown[] }
-    | undefined;
-  if (!block || typeof block.id !== "string") return null;
-
-  let offset = 0;
-  let current: unknown = block;
-  for (let depth = 1; depth < point.path.length; depth++) {
-    const idx = point.path[depth];
-    if (
-      !current ||
-      typeof current !== "object" ||
-      !("children" in current) ||
-      !Array.isArray((current as { children?: unknown[] }).children)
-    ) {
-      return null;
-    }
-    const siblings = (current as { children: unknown[] }).children;
-    for (let i = 0; i < idx && i < siblings.length; i++) {
-      offset += getTextLength(siblings[i]);
-    }
-    current = siblings[idx];
-  }
-
-  return { blockId: block.id, offset: offset + point.offset };
-}
-
-/** Resolves a `{ blockId, offset }` back to a valid Slate point in `children`. */
-function resolveBlockPoint(
-  children: Value,
-  captured: CapturedPoint,
-): { path: number[]; offset: number } | null {
-  const blockIndex = children.findIndex(
-    (node) =>
-      typeof node === "object" &&
-      node !== null &&
-      "id" in node &&
-      (node as { id?: unknown }).id === captured.blockId,
-  );
-  if (blockIndex === -1) return null;
-
-  let remaining = Math.max(0, captured.offset);
-  let lastTextPoint: { path: number[]; offset: number } | null = null;
-
-  const walk = (
-    node: unknown,
-    path: number[],
-  ): { path: number[]; offset: number } | null => {
-    if (!node || typeof node !== "object") return null;
-    if ("text" in node && typeof (node as { text?: unknown }).text === "string") {
-      const len = (node as { text: string }).text.length;
-      lastTextPoint = { path, offset: len };
-      if (remaining <= len) {
-        return { path, offset: remaining };
-      }
-      remaining -= len;
-      return null;
-    }
-    if ("children" in node && Array.isArray((node as { children?: unknown[] }).children)) {
-      const list = (node as { children: unknown[] }).children;
-      for (let i = 0; i < list.length; i++) {
-        const hit = walk(list[i], [...path, i]);
-        if (hit) return hit;
-      }
-    }
-    return null;
-  };
-
-  return walk(children[blockIndex], [blockIndex]) ?? lastTextPoint;
-}
-
-/**
- * Replaces the Plate document from an external source (another tab, assistant,
- * or revision restore) without polluting local undo history, clearing stale
- * undo/redo entries and restoring the user's selection when their block still
- * exists.
- */
-function replaceEditorDocument(editor: PlateEditor, nextDoc: Value): void {
-  const prevSelection = editor.selection;
-  const capturedAnchor = prevSelection
-    ? captureBlockPoint(editor.children, prevSelection.anchor)
-    : null;
-  const capturedFocus = prevSelection
-    ? captureBlockPoint(editor.children, prevSelection.focus)
-    : null;
-
-  editor.tf.withoutSaving(() => {
-    editor.tf.setValue(nextDoc);
-  });
-
-  if (editor.history) {
-    editor.history.undos = [];
-    editor.history.redos = [];
-  }
-
-  if (capturedAnchor && capturedFocus) {
-    const nextAnchor = resolveBlockPoint(editor.children, capturedAnchor);
-    const nextFocus = resolveBlockPoint(editor.children, capturedFocus);
-    if (nextAnchor && nextFocus) {
-      try {
-        editor.tf.withoutSaving(() => {
-          editor.tf.select({ anchor: nextAnchor, focus: nextFocus });
-        });
-      } catch {
-        // Ignore if selection cannot be restored cleanly
-      }
-    }
-  }
-}
 
 function createSyncChannel(
   docId: string,
@@ -187,7 +54,7 @@ function createSyncChannel(
  * - Flushes immediately on `Cmd+S`, document switch, assistant calls, or tab hide
  * - Warns on tab close (`beforeunload`) when edits are unsaved, conflicted, or failed
  * - Stays fresh across tabs via BroadcastChannel, focus/visibility/pageshow, and
- *   single-flight 1s polling (for other devices and server-side assistant writes).
+ *   visible-tab polling (for other devices and server-side assistant writes).
  */
 export function useDocumentSync({
   editor,
@@ -206,7 +73,7 @@ export function useDocumentSync({
 }) {
   const lastSavedRef = useRef<string>(canonicalJsonString(initialValue));
   const baseRevisionRef = useRef<string>(initialRevision);
-  const lastConflictSnapshotRef = useRef<string | null>(null);
+  const [conflictError, setConflictError] = useState(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeSavePromiseRef = useRef<Promise<void> | null>(null);
   const pendingKeepaliveRef = useRef(false);
@@ -233,7 +100,7 @@ export function useDocumentSync({
     }
   }, []);
 
-  const broadcastSaved = useCallback((revision: string | null) => {
+  const broadcastSaved = useCallback((revision: string) => {
     if (!revision || !channelRef.current) return;
     try {
       const msg: SyncBroadcastMessage = { type: "saved", revision };
@@ -246,27 +113,51 @@ export function useDocumentSync({
   const applyServerDoc = useCallback(
     (
       doc: Value,
-      revision?: string | null,
+      revision: string,
       { broadcast = false }: { broadcast?: boolean } = {},
     ) => {
       clearPendingTimer();
       epochRef.current += 1;
       conflictRef.current = null;
       setConflict(null);
-      lastConflictSnapshotRef.current = null;
-      if (revision) {
-        baseRevisionRef.current = revision;
-      }
+      setConflictError(false);
+      baseRevisionRef.current = revision;
       lastSavedRef.current = canonicalJsonString(doc);
       replaceEditorDocument(editor, doc);
       lastSavedRef.current = canonicalJsonString(editor.children);
       setSaveStatus("saved");
       onExternalSyncRef.current?.(doc);
-      if (broadcast && revision) {
+      if (broadcast) {
         broadcastSaved(revision);
       }
     },
     [broadcastSaved, clearPendingTimer, editor],
+  );
+
+  // The rejected PUT already archived its payload. Back up any typing that
+  // happened during that request as soon as the editor becomes read-only.
+  const enterConflict = useCallback(
+    (err: DocumentConflictError, sent: string) => {
+      clearPendingTimer();
+      const draft = editor.children;
+      const current = canonicalJsonString(draft);
+      const archived = current === sent
+        ? Promise.resolve(sent)
+        : archiveConflictDraft(docId, useTempStorage, draft).then(
+            () => current,
+            () => null,
+          );
+      const next = {
+        serverDoc: err.serverDoc,
+        serverRevision: err.serverRevision,
+        archived,
+      };
+      conflictRef.current = next;
+      setConflict(next);
+      setConflictError(false);
+      setSaveStatus("conflict");
+    },
+    [clearPendingTimer, docId, editor, useTempStorage],
   );
 
   const save = useCallback(
@@ -331,24 +222,12 @@ export function useDocumentSync({
                   keepalive: useKeepalive,
                 },
               );
-              if (result.revision) {
-                baseRevisionRef.current = result.revision;
-              }
+              baseRevisionRef.current = result.revision;
               lastSavedRef.current = canonical;
-              lastConflictSnapshotRef.current = null;
               broadcastSaved(result.revision);
             } catch (err) {
               if (err instanceof DocumentConflictError) {
-                clearPendingTimer();
-                lastConflictSnapshotRef.current = canonical;
-                const nextConflict: DocumentConflict = {
-                  serverDoc: err.serverDoc,
-                  serverRevision: err.serverRevision,
-                };
-                conflictRef.current = nextConflict;
-                setConflict(nextConflict);
-                setSaveStatus("conflict");
-                throw err;
+                enterConflict(err, canonical);
               }
               throw err;
             }
@@ -380,7 +259,7 @@ export function useDocumentSync({
       }
       return run;
     },
-    [broadcastSaved, clearPendingTimer, docId, editor, useTempStorage],
+    [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, useTempStorage],
   );
 
   const handleChange = useCallback(
@@ -438,7 +317,7 @@ export function useDocumentSync({
           }
 
           const pollEpoch = epochRef.current;
-          let fetched: { doc: Value; revision: string | null } | null = null;
+          let fetched: { doc: Value; revision: string } | null = null;
           try {
             fetched = await fetchDocumentFromApi(docId, useTempStorage);
           } catch (err) {
@@ -461,21 +340,10 @@ export function useDocumentSync({
             return;
           }
 
-          const canonical = canonicalJsonString(fetched.doc);
-          if (canonical === lastSavedRef.current) {
-            if (fetched.revision) {
-              baseRevisionRef.current = fetched.revision;
-            }
-          } else {
-            epochRef.current += 1;
-            if (fetched.revision) {
-              baseRevisionRef.current = fetched.revision;
-            }
-            lastSavedRef.current = canonical;
-            replaceEditorDocument(editor, fetched.doc);
-            lastSavedRef.current = canonicalJsonString(editor.children);
-            setSaveStatus("saved");
-            onExternalSyncRef.current?.(fetched.doc);
+          // Plate may normalize the document locally. An unchanged ETag
+          // means we can leave selection and undo history alone.
+          if (fetched.revision !== baseRevisionRef.current) {
+            applyServerDoc(fetched.doc, fetched.revision);
           }
         } while (syncQueuedRef.current);
       } finally {
@@ -488,59 +356,35 @@ export function useDocumentSync({
       syncInFlightRef.current = run;
     }
     return run;
-  }, [editor, docId, useTempStorage]);
+  }, [applyServerDoc, editor, docId, useTempStorage]);
 
-  /**
-   * Resolves a conflict by loading the latest server version. If the user typed
-   * additional text after the initial 409, snapshots that draft on the server
-   * first (via a guaranteed-stale PUT) so nothing is ever lost in History.
-   */
+  // Both Restore and Load latest replace the editor. Retry a failed backup
+  // or archive any changes made by editor commands while typing was locked.
+  const preserveDraft = useCallback(async () => {
+    const active = conflictRef.current;
+    if (!active) return save();
+    const archived = await active.archived;
+    if (archived !== canonicalJsonString(editor.children)) {
+      await archiveConflictDraft(docId, useTempStorage, editor.children);
+    }
+  }, [docId, editor, save, useTempStorage]);
+
   const loadLatestFromConflict = useCallback(async () => {
-    const activeConflict = conflictRef.current;
-    if (!activeConflict || resolvingConflictRef.current) return;
+    if (!conflictRef.current || resolvingConflictRef.current) return;
     resolvingConflictRef.current = true;
-
-    let latestDoc = activeConflict.serverDoc;
-    let latestRevision: string | null = activeConflict.serverRevision;
-
+    setConflictError(false);
     try {
-      const fetched = await fetchDocumentFromApi(docId, useTempStorage);
-      if (fetched) {
-        latestDoc = fetched.doc;
-        latestRevision = fetched.revision ?? latestRevision;
-      }
-
-      const currentCanonical = canonicalJsonString(editor.children);
-      if (
-        currentCanonical !== lastConflictSnapshotRef.current &&
-        latestRevision &&
-        latestRevision !== baseRevisionRef.current
-      ) {
-        // Trigger a server-side conflict snapshot of any edits typed after 409.
-        try {
-          await saveDocumentToApi(docId, useTempStorage, editor.children, {
-            baseRevision: baseRevisionRef.current,
-          });
-        } catch (err) {
-          if (err instanceof DocumentConflictError) {
-            latestDoc = err.serverDoc;
-            latestRevision = err.serverRevision;
-          }
-        }
-      }
-
-      applyServerDoc(latestDoc, latestRevision);
+      const latest = await fetchDocumentFromApi(docId, useTempStorage);
+      if (!latest) throw new Error("Could not load latest article.");
+      await preserveDraft();
+      applyServerDoc(latest.doc, latest.revision);
     } catch (err) {
-      if (err instanceof SessionExpiredError) {
-        setSaveStatus("expired");
-        return;
-      }
-      // Fall back to the serverDoc already captured in the 409 response.
-      applyServerDoc(latestDoc, latestRevision);
+      if (err instanceof SessionExpiredError) setSaveStatus("expired");
+      else setConflictError(true);
     } finally {
       resolvingConflictRef.current = false;
     }
-  }, [applyServerDoc, docId, editor, useTempStorage]);
+  }, [applyServerDoc, preserveDraft, docId, useTempStorage]);
 
   /**
    * Resolves a conflict by keeping the local editor draft. Sends the reviewed
@@ -567,10 +411,8 @@ export function useDocumentSync({
 
       conflictRef.current = null;
       setConflict(null);
-      lastConflictSnapshotRef.current = null;
-      if (result.revision) {
-        baseRevisionRef.current = result.revision;
-      }
+      setConflictError(false);
+      baseRevisionRef.current = result.revision;
       lastSavedRef.current = canonical;
       broadcastSaved(result.revision);
 
@@ -581,14 +423,7 @@ export function useDocumentSync({
       }
     } catch (err) {
       if (err instanceof DocumentConflictError) {
-        lastConflictSnapshotRef.current = canonical;
-        const nextConflict: DocumentConflict = {
-          serverDoc: err.serverDoc,
-          serverRevision: err.serverRevision,
-        };
-        conflictRef.current = nextConflict;
-        setConflict(nextConflict);
-        setSaveStatus("conflict");
+        enterConflict(err, canonical);
       } else if (err instanceof SessionExpiredError) {
         setSaveStatus("expired");
       } else {
@@ -598,7 +433,7 @@ export function useDocumentSync({
     } finally {
       resolvingConflictRef.current = false;
     }
-  }, [broadcastSaved, clearPendingTimer, docId, editor, save, useTempStorage]);
+  }, [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, save, useTempStorage]);
 
   // Same-browser cross-tab notification channel
   useEffect(() => {
@@ -652,31 +487,21 @@ export function useDocumentSync({
       saveStatusRef.current === "conflict";
 
     const flushOnLeave = () => {
-      const currentCanonical = canonicalJsonString(editor.children);
       if (conflictRef.current) {
-        // Snapshot any extra edits typed after a conflict using the stale base
-        // revision so the server records them in History without overwriting.
-        if (currentCanonical !== lastConflictSnapshotRef.current) {
-          lastConflictSnapshotRef.current = currentCanonical;
-          saveDocumentToApi(docId, useTempStorage, editor.children, {
-            baseRevision: baseRevisionRef.current,
-            keepalive: true,
-          }).catch(() => {});
-        }
-        return;
-      }
-
-      if (currentCanonical !== lastSavedRef.current) {
+        // Retry an interrupted backup without touching the live document.
+        void preserveDraft().catch(() => {});
+      } else if (canonicalJsonString(editor.children) !== lastSavedRef.current) {
         save({ keepalive: true }).catch(() => {});
       }
     };
 
     const syncOnReturn = () => {
       if (saveStatusRef.current === "expired") {
-        if (
-          !conflictRef.current &&
-          canonicalJsonString(editor.children) !== lastSavedRef.current
-        ) {
+        if (conflictRef.current) {
+          setSaveStatus("conflict");
+          return;
+        }
+        if (canonicalJsonString(editor.children) !== lastSavedRef.current) {
           save().catch(() => {});
         } else {
           void syncFromServer();
@@ -723,12 +548,17 @@ export function useDocumentSync({
       window.removeEventListener("pagehide", flushOnLeave);
       window.removeEventListener("beforeunload", onBeforeUnload);
     };
-  }, [clearPendingTimer, docId, editor, save, syncFromServer, useTempStorage]);
+  }, [preserveDraft, clearPendingTimer, editor, save, syncFromServer]);
 
   // Poll for external writes (other devices, sidebar assistant tool edits)
   useEffect(() => {
     const interval = setInterval(() => {
-      void syncFromServer();
+      if (
+        document.visibilityState === "visible" &&
+        saveStatusRef.current !== "expired"
+      ) {
+        void syncFromServer();
+      }
     }, POLL_INTERVAL_MS);
 
     return () => clearInterval(interval);
@@ -737,10 +567,12 @@ export function useDocumentSync({
   return {
     saveStatus,
     conflict,
+    conflictError,
     handleChange,
     save,
     syncFromServer,
     applyServerDoc,
+    preserveDraft,
     loadLatestFromConflict,
     keepLocalDraft,
   };

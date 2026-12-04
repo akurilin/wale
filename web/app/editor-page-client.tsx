@@ -332,10 +332,13 @@ export function EditorPageClient({
 
   const {
     saveStatus,
+    conflict,
+    conflictError,
     handleChange,
     save,
     syncFromServer,
     applyServerDoc,
+    preserveDraft,
     loadLatestFromConflict,
     keepLocalDraft,
   } = useDocumentSync({
@@ -779,13 +782,8 @@ export function EditorPageClient({
     void saveArticle().catch(() => {});
   }, [saveArticle]);
 
-  const handleBeforeRestore = useCallback(async () => {
-    if (saveStatus === "conflict") return;
-    await save().catch(() => {});
-  }, [save, saveStatus]);
-
   const handleRestoredRevision = useCallback(
-    (doc: Value, revision: string | null) => {
+    (doc: Value, revision: string) => {
       applyServerDoc(doc, revision, { broadcast: true });
     },
     [applyServerDoc],
@@ -854,6 +852,11 @@ export function EditorPageClient({
         onOpenHistory={handleOpenHistory}
       />
 
+      {conflictError && (
+        <p role="alert" className="text-center text-sm text-destructive">
+          Couldn’t load the latest version. Your draft is still here. Try again.
+        </p>
+      )}
       <ArticleChecklist
         compact={compact}
         value={checklist.value}
@@ -929,6 +932,7 @@ export function EditorPageClient({
                   </button>
                   <WaleEditor
                     editor={editor}
+                    readOnly={!!conflict}
                     onChange={handleEditorChange}
                     onSelectionChange={handleSelectionChange}
                   />
@@ -990,7 +994,7 @@ export function EditorPageClient({
           docTitle={title}
           useTempStorage={useTempStorage}
           onClose={() => setHistoryOpen(false)}
-          onBeforeRestore={handleBeforeRestore}
+          onBeforeRestore={preserveDraft}
           onRestored={handleRestoredRevision}
         />
       )}

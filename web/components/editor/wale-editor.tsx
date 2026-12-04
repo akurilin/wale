@@ -7,21 +7,24 @@ import { LinkPopoverProvider } from "./link-popover";
 
 export function WaleEditor({
   editor,
+  readOnly,
   onChange,
   onSelectionChange,
 }: {
   editor: PlateEditor;
+  readOnly: boolean;
   onChange: (value: Value) => void;
   onSelectionChange?: () => void;
 }) {
   return (
     <Plate
       editor={editor}
+      readOnly={readOnly}
       onChange={({ value }) => onChange(value)}
       onSelectionChange={onSelectionChange}
     >
       <LinkPopoverProvider>
-        <FloatingToolbar />
+        {!readOnly && <FloatingToolbar />}
         <PlateContent
           data-testid="plate-editor"
           autoFocus

@@ -149,8 +149,12 @@ test.describe("Document Sync", () => {
     );
     expect(initialSelection.length).toBeGreaterThan(5);
 
-    // Wait past at least one 1s poll interval — selection must stay intact
-    await page.waitForTimeout(1500);
+    // Wait for a real poll so this still tests selection when the interval changes.
+    const poll = await page.waitForResponse(
+      (res) => res.request().method() === "GET" &&
+        res.url().includes(`/api/document?id=${id}&`),
+    );
+    await poll.finished();
     const afterPollSelection = await page.evaluate(
       () => window.getSelection()?.toString() ?? "",
     );
@@ -213,7 +217,7 @@ test.describe("Document Sync", () => {
       "Conflict Safety Doc",
     );
 
-    // Direct PUT without If-Match/baseRevision must be rejected with 428
+    // Direct PUT without If-Match must be rejected with 428
     const missingPrecondition = await request.put(
       `/api/document?id=${doc.id}&tmp=true`,
       {
@@ -232,7 +236,22 @@ test.describe("Document Sync", () => {
 
       // Simulate Tab 2 being backgrounded / unable to pull before typing
       let blockTab2Gets = true;
+      let failBackup = true;
+      const historyUrl = `**/api/document/revisions?id=${doc.id}&tmp=true`;
+      await tab2.route(historyUrl, async (route) => {
+        if (failBackup && route.request().method() === "POST") {
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+      // Hold the first response so the writer can type beyond the saved snapshot.
+      let release!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
+      });
       await tab2.route(`**/api/document?id=${doc.id}&tmp=true`, async (route) => {
+        if (route.request().method() === "PUT") await pending;
         if (route.request().method() === "GET" && blockTab2Gets) {
           await route.abort();
           return;
@@ -252,7 +271,12 @@ test.describe("Document Sync", () => {
       // Stale Tab 2 types — must NOT clobber Tab 1's version
       await tab2.getByTestId("plate-editor").click();
       await tab2.keyboard.press(`${mod}+a`);
+      const saving = tab2.waitForRequest((req) => req.method() === "PUT" &&
+        req.url().includes("/api/document?"));
       await tab2.keyboard.type("Stale tab two draft.");
+      await saving;
+      await tab2.keyboard.type(" More words.");
+      release();
 
       await expect(tab2.getByTestId("save-status")).toContainText(
         "Updated elsewhere",
@@ -266,15 +290,22 @@ test.describe("Document Sync", () => {
         "Tab one newer version.",
       );
       expect(getNodeText(await getEditorValue(tab2))).toBe(
-        "Stale tab two draft.",
+        "Stale tab two draft. More words.",
       );
-
-      // Clicking "Load latest" brings Tab 2 up to date while preserving its rejected draft in History
+      const editor = tab2.getByTestId("plate-editor");
+      await expect(editor).toHaveJSProperty("isContentEditable", false);
       blockTab2Gets = false;
+      await tab2.getByTestId("conflict-load-latest").click();
+      await expect(tab2.getByText(/Your draft is still here/)).toBeVisible();
+      await expect(editor).toContainText("More words.");
+      failBackup = false;
+
+      // Retry must archive the complete draft before replacing it.
       await tab2.getByTestId("conflict-load-latest").click();
       await expect(tab2.getByTestId("save-status")).toHaveText("Saved", {
         timeout: 5000,
       });
+      await expect(editor).toBeEditable();
       expect(getNodeText(await getEditorValue(tab2))).toBe(
         "Tab one newer version.",
       );
@@ -289,7 +320,7 @@ test.describe("Document Sync", () => {
       expect(
         revJson.revisions.some(
           (r) =>
-            r.reason === "conflict" && r.preview.includes("Stale tab two draft."),
+            r.reason === "conflict" && r.preview.includes("Stale tab two draft. More words."),
         ),
       ).toBe(true);
 

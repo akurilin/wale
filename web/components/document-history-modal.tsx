@@ -7,6 +7,7 @@ import type {
   DocumentRevisionSummary,
   RevisionReason,
 } from "@/lib/document/storage";
+import { extractRevisionHeader } from "@/lib/document/api";
 import { cn } from "@/lib/utils";
 
 const REASON_LABELS: Record<RevisionReason, string> = {
@@ -46,7 +47,7 @@ export function DocumentHistoryModal({
   useTempStorage: boolean;
   onClose: () => void;
   onBeforeRestore?: () => Promise<void>;
-  onRestored: (doc: Value, revision: string | null) => void;
+  onRestored: (doc: Value, revision: string) => void;
 }) {
   const [revisions, setRevisions] = useState<DocumentRevisionSummary[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -151,8 +152,8 @@ export function DocumentHistoryModal({
         body: JSON.stringify({ revisionId: selectedId }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = (await res.json()) as { doc: Value; revision?: string };
-      onRestored(body.doc, body.revision ?? null);
+      const body = (await res.json()) as { doc: Value };
+      onRestored(body.doc, extractRevisionHeader(res.headers));
       onClose();
     } catch {
       setError("Failed to restore that version. Please try again.");

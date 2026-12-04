@@ -1,7 +1,8 @@
 import { withAuth } from "@/lib/auth/server";
 import { DocumentNotFoundError } from "@/lib/document/errors";
-import { getNodeText } from "@/lib/document/plate-doc";
+import { getNodeText, isValidPlateDocumentInput } from "@/lib/document/plate-doc";
 import {
+  archiveConflictDraft,
   getDocumentRevision,
   isValidDocumentId,
   listDocumentRevisions,
@@ -10,9 +11,10 @@ import {
 } from "@/lib/document/storage";
 import { type NextRequest, NextResponse } from "next/server";
 
+const BAD_REQUEST = 400;
 const INVALID_ID = NextResponse.json(
   { error: "Invalid document id." },
-  { status: 400 },
+  { status: BAD_REQUEST },
 );
 
 function parseRevisionId(raw: unknown): number | null {
@@ -40,7 +42,7 @@ export const GET = withAuth(async (req: NextRequest) => {
       if (revisionId === null) {
         return NextResponse.json(
           { error: "Invalid revision id." },
-          { status: 400 },
+          { status: BAD_REQUEST },
         );
       }
 
@@ -84,7 +86,7 @@ export const GET = withAuth(async (req: NextRequest) => {
   }
 });
 
-/** Restores a saved revision onto the active document (snapshotting current state first). */
+/** Archives a conflict draft or restores a saved revision. */
 export const POST = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
   const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
@@ -93,22 +95,33 @@ export const POST = withAuth(async (req: NextRequest) => {
     return INVALID_ID;
   }
 
-  let body: { revisionId?: unknown };
+  let body: { revisionId?: unknown; draft?: unknown };
   try {
     body = await req.json();
   } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
-  }
-
-  const revisionId = parseRevisionId(body.revisionId);
-  if (revisionId === null) {
-    return NextResponse.json(
-      { error: "Invalid revision id." },
-      { status: 400 },
-    );
+    return NextResponse.json({ error: "Invalid JSON body." }, { status: BAD_REQUEST });
   }
 
   try {
+    if (body?.draft !== undefined) {
+      if (!isValidPlateDocumentInput(body.draft)) {
+        return NextResponse.json(
+          { error: "Invalid conflict draft." },
+          { status: BAD_REQUEST },
+        );
+      }
+      await archiveConflictDraft(id, body.draft, { temporary: useTempStorage });
+      return NextResponse.json({ ok: true });
+    }
+
+    const revisionId = parseRevisionId(body?.revisionId);
+    if (revisionId === null) {
+      return NextResponse.json(
+        { error: "Invalid revision id." },
+        { status: BAD_REQUEST },
+      );
+    }
+
     const doc = await restoreDocumentRevision(id, revisionId, {
       temporary: useTempStorage,
     });
@@ -120,11 +133,10 @@ export const POST = withAuth(async (req: NextRequest) => {
     }
     const revision = getDocumentRevision(doc);
     return NextResponse.json(
-      { ok: true, doc, revision },
+      { ok: true, doc },
       {
         headers: {
           ETag: `"${revision}"`,
-          "X-Document-Revision": revision,
           "Cache-Control": "no-store",
         },
       },
@@ -137,7 +149,7 @@ export const POST = withAuth(async (req: NextRequest) => {
       );
     }
     return NextResponse.json(
-      { error: "Failed to restore revision." },
+      { error: "Failed to save or restore revision." },
       { status: 500 },
     );
   }

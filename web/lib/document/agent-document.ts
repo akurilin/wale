@@ -10,6 +10,7 @@ import {
   readComment,
   updateCommentStatus,
 } from "./comments";
+import { normalizeLinkUrl } from "./link-utils";
 import {
   createEmptyDocument,
   generateBlockId,
@@ -55,12 +56,18 @@ const MARK_KEYS: InlineMarkType[] = [
   "highlight",
 ];
 
+export type AssistantDocumentLink = {
+  text: string;
+  url: string;
+};
+
 export type AssistantDocumentBlock = {
   id: string;
   type: string;
   text: string;
   listType?: string;
   checked?: boolean;
+  links?: AssistantDocumentLink[];
 };
 
 export type ReadDocumentForAssistantResult = {
@@ -86,6 +93,19 @@ export type DocumentOperation =
       from: number;
       to: number;
       mark: InlineMarkType;
+    }
+  | {
+      type: "set_link";
+      blockId: string;
+      text: string;
+      url: string;
+      occurrence?: number;
+    }
+  | {
+      type: "remove_link";
+      blockId: string;
+      text: string;
+      occurrence?: number;
     }
   | {
       type: "insert_block";
@@ -133,6 +153,52 @@ function getRevision(doc: PlateValue): string {
   return createHash("sha256").update(canonicalJsonString(doc)).digest("hex");
 }
 
+type InlineLinkElement = {
+  type: "a";
+  url: string;
+  children: PlateBlock["children"];
+};
+
+type InlineSegment = {
+  text: string;
+  marks: Record<string, true>;
+  url?: string;
+};
+
+function isInlineLinkElement(node: unknown): node is InlineLinkElement {
+  return (
+    typeof node === "object" &&
+    node !== null &&
+    !isTextLeaf(node) &&
+    "type" in node &&
+    (node as { type?: unknown }).type === "a" &&
+    typeof (node as { url?: unknown }).url === "string" &&
+    Array.isArray((node as { children?: unknown }).children)
+  );
+}
+
+function extractBlockLinks(nodes: unknown[]): AssistantDocumentLink[] {
+  const links: AssistantDocumentLink[] = [];
+  for (const node of nodes) {
+    if (isInlineLinkElement(node)) {
+      const text = getNodeText(node);
+      if (text.length > 0) {
+        links.push({ text, url: node.url });
+      }
+    } else if (
+      typeof node === "object" &&
+      node !== null &&
+      "children" in node &&
+      Array.isArray((node as { children?: unknown[] }).children)
+    ) {
+      links.push(
+        ...extractBlockLinks((node as { children: unknown[] }).children),
+      );
+    }
+  }
+  return links;
+}
+
 function toAssistantBlock(block: PlateBlock): AssistantDocumentBlock {
   const summary: AssistantDocumentBlock = {
     id: block.id,
@@ -145,6 +211,11 @@ function toAssistantBlock(block: PlateBlock): AssistantDocumentBlock {
   }
   if (typeof block.checked === "boolean") {
     summary.checked = block.checked;
+  }
+
+  const links = extractBlockLinks(block.children);
+  if (links.length > 0) {
+    summary.links = links;
   }
 
   return summary;
@@ -197,9 +268,121 @@ function normalizeLeaves(nodes: PlateBlock["children"]): PlateBlock["children"] 
 }
 
 /**
+ * Flattens a block's inline children (text leaves and `a` link elements) into
+ * contiguous segments carrying marks + optional link URL. Returns `null` if an
+ * unrecognized inline element is present so callers can fall back safely.
+ */
+function flattenInlineSegments(
+  nodes: PlateBlock["children"],
+  inheritedUrl?: string,
+): InlineSegment[] | null {
+  const segments: InlineSegment[] = [];
+
+  for (const node of nodes) {
+    if (isTextLeaf(node)) {
+      if (node.text.length > 0) {
+        segments.push({
+          text: node.text,
+          marks: getLeafFormatProps(node),
+          ...(inheritedUrl ? { url: inheritedUrl } : {}),
+        });
+      }
+      continue;
+    }
+
+    if (isInlineLinkElement(node)) {
+      const inner = flattenInlineSegments(node.children, node.url);
+      if (!inner) return null;
+      segments.push(...inner);
+      continue;
+    }
+
+    return null;
+  }
+
+  return segments;
+}
+
+function mergeSegmentLeaves(segments: InlineSegment[]): PlateLeaf[] {
+  const leaves: PlateLeaf[] = [];
+  for (const seg of segments) {
+    if (seg.text.length === 0) continue;
+    const leaf = makeLeaf(seg.text, seg.marks);
+    const prev = leaves.at(-1);
+    if (prev && sameMarks(prev, leaf)) {
+      prev.text += leaf.text;
+    } else {
+      leaves.push(leaf);
+    }
+  }
+  return leaves.length > 0 ? leaves : [{ text: "" }];
+}
+
+/**
+ * Rebuilds Plate inline children from flattened segments, grouping consecutive
+ * same-URL segments into `{ type: "a", url, children }` inline elements and
+ * maintaining Slate's invariant that inline elements sit between text leaves.
+ */
+function rebuildInlineChildren(
+  segments: InlineSegment[],
+): PlateBlock["children"] {
+  const nonEmpty = segments.filter((seg) => seg.text.length > 0);
+  if (nonEmpty.length === 0) {
+    return [{ text: "" }];
+  }
+
+  const hasAnyLink = nonEmpty.some((seg) => Boolean(seg.url));
+  if (!hasAnyLink) {
+    return mergeSegmentLeaves(nonEmpty);
+  }
+
+  const rawNodes: PlateBlock["children"] = [];
+  let i = 0;
+  while (i < nonEmpty.length) {
+    const currentUrl = nonEmpty[i].url;
+    const run: InlineSegment[] = [nonEmpty[i]];
+    i += 1;
+    while (i < nonEmpty.length && nonEmpty[i].url === currentUrl) {
+      run.push(nonEmpty[i]);
+      i += 1;
+    }
+
+    if (currentUrl) {
+      rawNodes.push({
+        type: "a",
+        url: currentUrl,
+        children: mergeSegmentLeaves(run),
+      });
+    } else {
+      rawNodes.push(...mergeSegmentLeaves(run));
+    }
+  }
+
+  // Ensure Slate's inline-element invariant: every inline element has a text
+  // leaf before it and after it.
+  const normalized: PlateBlock["children"] = [];
+  for (const node of rawNodes) {
+    if (!isTextLeaf(node)) {
+      const prev = normalized.at(-1);
+      if (!prev || !isTextLeaf(prev)) {
+        normalized.push({ text: "" });
+      }
+      normalized.push(node);
+    } else {
+      normalized.push(node);
+    }
+  }
+  if (!isTextLeaf(normalized.at(-1))) {
+    normalized.push({ text: "" });
+  }
+
+  return normalized;
+}
+
+/**
  * Replaces only the changed span between `oldText` and `newText` so inline
- * marks on untouched spans stay intact and replacement text inherits the
- * surrounding span's formatting.
+ * marks and hyperlinks on untouched spans stay intact and replacement text
+ * inherits the surrounding span's formatting.
  */
 function replaceTextPreservingMarks(
   children: PlateBlock["children"],
@@ -231,6 +414,64 @@ function replaceTextPreservingMarks(
   const editStart = prefixLen;
   const editEndOld = oldText.length - suffixLen;
   const replacement = newText.slice(prefixLen, newText.length - suffixLen);
+
+  const flattened = flattenInlineSegments(children);
+  if (flattened) {
+    const nextSegments: InlineSegment[] = [];
+    let pos = 0;
+    let emitted = false;
+
+    for (const seg of flattened) {
+      const start = pos;
+      const end = pos + seg.text.length;
+      pos = end;
+
+      if (end <= editStart) {
+        nextSegments.push(seg);
+        continue;
+      }
+
+      if (start >= editEndOld) {
+        if (!emitted) {
+          if (replacement) {
+            nextSegments.push({ text: replacement, marks: {} });
+          }
+          emitted = true;
+        }
+        nextSegments.push(seg);
+        continue;
+      }
+
+      if (start < editStart) {
+        nextSegments.push({
+          ...seg,
+          text: seg.text.slice(0, editStart - start),
+        });
+      }
+      if (!emitted) {
+        if (replacement) {
+          nextSegments.push({
+            text: replacement,
+            marks: seg.marks,
+            ...(seg.url ? { url: seg.url } : {}),
+          });
+        }
+        emitted = true;
+      }
+      if (end > editEndOld) {
+        nextSegments.push({
+          ...seg,
+          text: seg.text.slice(editEndOld - start),
+        });
+      }
+    }
+
+    if (!emitted && replacement) {
+      nextSegments.push({ text: replacement, marks: {} });
+    }
+
+    return rebuildInlineChildren(nextSegments);
+  }
 
   const result: PlateBlock["children"] = [];
   let pos = 0;
@@ -287,6 +528,47 @@ function applyMarksToChildren(
   to: number,
   addedMarks: Record<string, true>,
 ): PlateBlock["children"] {
+  const flattened = flattenInlineSegments(children);
+  if (flattened) {
+    const nextSegments: InlineSegment[] = [];
+    let pos = 0;
+
+    for (const seg of flattened) {
+      const start = pos;
+      const end = pos + seg.text.length;
+      pos = end;
+
+      if (end <= from || start >= to) {
+        nextSegments.push(seg);
+        continue;
+      }
+
+      if (start < from) {
+        nextSegments.push({
+          ...seg,
+          text: seg.text.slice(0, from - start),
+        });
+      }
+
+      const sliceStart = Math.max(from, start) - start;
+      const sliceEnd = Math.min(to, end) - start;
+      nextSegments.push({
+        ...seg,
+        text: seg.text.slice(sliceStart, sliceEnd),
+        marks: { ...seg.marks, ...addedMarks },
+      });
+
+      if (end > to) {
+        nextSegments.push({
+          ...seg,
+          text: seg.text.slice(to - start),
+        });
+      }
+    }
+
+    return rebuildInlineChildren(nextSegments);
+  }
+
   const result: PlateBlock["children"] = [];
   let pos = 0;
 
@@ -325,6 +607,63 @@ function applyMarksToChildren(
   }
 
   return normalizeLeaves(result);
+}
+
+/** Sets or removes a hyperlink URL across `[from, to)` while preserving marks. */
+function updateLinkInChildren(
+  children: PlateBlock["children"],
+  from: number,
+  to: number,
+  url: string | undefined,
+): { children: PlateBlock["children"]; hadLinkInRange: boolean } | null {
+  const flattened = flattenInlineSegments(children);
+  if (!flattened) return null;
+
+  const nextSegments: InlineSegment[] = [];
+  let pos = 0;
+  let hadLinkInRange = false;
+
+  for (const seg of flattened) {
+    const start = pos;
+    const end = pos + seg.text.length;
+    pos = end;
+
+    if (end <= from || start >= to) {
+      nextSegments.push(seg);
+      continue;
+    }
+
+    if (seg.url) {
+      hadLinkInRange = true;
+    }
+
+    if (start < from) {
+      nextSegments.push({
+        ...seg,
+        text: seg.text.slice(0, from - start),
+      });
+    }
+
+    const sliceStart = Math.max(from, start) - start;
+    const sliceEnd = Math.min(to, end) - start;
+    nextSegments.push({
+      text: seg.text.slice(sliceStart, sliceEnd),
+      marks: seg.marks,
+      ...(url ? { url } : {}),
+    });
+
+    if (end > to) {
+      nextSegments.push({
+        ...seg,
+        text: seg.text.slice(to - start),
+      });
+    }
+  }
+
+  return {
+    children: rebuildInlineChildren(nextSegments),
+    hadLinkInRange,
+  };
 }
 
 /**
@@ -430,6 +769,94 @@ function applyOperation(
         op.to,
         { [op.mark]: true },
       );
+      return { ok: true, touchedIds: [block.id] };
+    }
+
+    case "set_link": {
+      const block = findBlock(doc, op.blockId);
+      if (!block || !EDITABLE_TEXT_BLOCK_TYPES.has(block.type)) {
+        return {
+          ok: false,
+          conflict: `Block "${op.blockId}" is not an editable text block.`,
+        };
+      }
+
+      const normalizedUrl = normalizeLinkUrl(op.url);
+      if (!normalizedUrl) {
+        return {
+          ok: false,
+          conflict: `Invalid or unsafe link URL "${op.url}".`,
+        };
+      }
+
+      const blockText = getNodeText(block);
+      const occurrence = op.occurrence ?? 1;
+      const match = findSubstringOccurrence(blockText, op.text, occurrence);
+      if (!match) {
+        return {
+          ok: false,
+          conflict: `Could not find occurrence #${occurrence} of "${op.text}" in block "${op.blockId}". Block text is: "${blockText}"`,
+        };
+      }
+
+      const container = getEditableContainer(block);
+      const updated = updateLinkInChildren(
+        container.children,
+        match.from,
+        match.to,
+        normalizedUrl,
+      );
+      if (!updated) {
+        return {
+          ok: false,
+          conflict: `Block "${op.blockId}" contains unsupported inline elements for set_link.`,
+        };
+      }
+
+      container.children = updated.children;
+      return { ok: true, touchedIds: [block.id] };
+    }
+
+    case "remove_link": {
+      const block = findBlock(doc, op.blockId);
+      if (!block || !EDITABLE_TEXT_BLOCK_TYPES.has(block.type)) {
+        return {
+          ok: false,
+          conflict: `Block "${op.blockId}" is not an editable text block.`,
+        };
+      }
+
+      const blockText = getNodeText(block);
+      const occurrence = op.occurrence ?? 1;
+      const match = findSubstringOccurrence(blockText, op.text, occurrence);
+      if (!match) {
+        return {
+          ok: false,
+          conflict: `Could not find occurrence #${occurrence} of "${op.text}" in block "${op.blockId}". Block text is: "${blockText}"`,
+        };
+      }
+
+      const container = getEditableContainer(block);
+      const updated = updateLinkInChildren(
+        container.children,
+        match.from,
+        match.to,
+        undefined,
+      );
+      if (!updated) {
+        return {
+          ok: false,
+          conflict: `Block "${op.blockId}" contains unsupported inline elements for remove_link.`,
+        };
+      }
+      if (!updated.hadLinkInRange) {
+        return {
+          ok: false,
+          conflict: `Text "${op.text}" in block "${op.blockId}" does not contain a link to remove.`,
+        };
+      }
+
+      container.children = updated.children;
       return { ok: true, touchedIds: [block.id] };
     }
 

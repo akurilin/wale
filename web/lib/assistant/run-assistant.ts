@@ -9,6 +9,7 @@ import { buildDocumentTools } from "./document-tools";
 import { createModel, defaultModelId } from "./model";
 import { buildSystemPrompt } from "./prompt";
 import type { AssistantRequest } from "./types";
+import { buildWebTools } from "./web-tools";
 
 /**
  * Reads the dollar cost OpenRouter attached to one model step via usage
@@ -27,9 +28,17 @@ function getOpenRouterCost(metadata: ProviderMetadata | undefined): number {
  */
 export async function runAssistant(request: AssistantRequest) {
   const messages = await convertToModelMessages(request.messages);
-  const tools = request.document
+  const documentTools = request.document
     ? buildDocumentTools(request.document)
     : undefined;
+  const webTools = buildWebTools();
+  const tools =
+    documentTools || webTools
+      ? {
+          ...documentTools,
+          ...webTools,
+        }
+      : undefined;
 
   const modelId = request.model ?? defaultModelId;
   const model = createModel(modelId);
@@ -40,10 +49,11 @@ export async function runAssistant(request: AssistantRequest) {
     instructions: buildSystemPrompt({
       ...request,
       modelId,
-      hasDocumentTools: Boolean(tools),
+      hasDocumentTools: Boolean(documentTools),
+      hasWebTools: Boolean(webTools),
     }),
     tools,
-    stopWhen: tools ? isStepCount(10) : undefined,
+    stopWhen: tools ? isStepCount(20) : undefined,
     // `usage` is summed across every step of the tool loop.
     onEnd: ({ usage, steps }) => {
       if (!request.document) return;

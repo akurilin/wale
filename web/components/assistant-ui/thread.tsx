@@ -8,6 +8,7 @@ import {
   ErrorPrimitive,
   MessagePrimitive,
   ThreadPrimitive,
+  type ToolCallMessagePartComponent,
   useAuiState,
 } from "@assistant-ui/react";
 import {
@@ -17,8 +18,12 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CopyIcon,
+  GlobeIcon,
+  LoaderIcon,
+  MapIcon,
   RefreshCwIcon,
   RotateCcwIcon,
+  SearchIcon,
   SquareIcon,
   TextSelectIcon,
 } from "lucide-react";
@@ -304,6 +309,79 @@ const MessageError: FC = () => {
   );
 };
 
+function formatCompactUrl(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    const path = parsed.pathname === "/" ? "" : parsed.pathname;
+    return `${parsed.host.replace(/^www\./, "")}${path}`;
+  } catch {
+    return rawUrl;
+  }
+}
+
+/**
+ * Compact inline status pill for live web research tool calls so users see
+ * what the assistant is searching or reading while Firecrawl fetches pages.
+ */
+const WebToolStatusPill: ToolCallMessagePartComponent = ({
+  toolName,
+  args,
+  status,
+}) => {
+  const isRunning = status?.type === "running";
+  const record =
+    args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+
+  let label = "Browsing the web";
+  let Icon = GlobeIcon;
+
+  if (toolName === "web_search") {
+    Icon = SearchIcon;
+    const query = typeof record.query === "string" ? record.query : "";
+    label = isRunning
+      ? query
+        ? `Searching “${query}”…`
+        : "Searching the web…"
+      : query
+        ? `Searched “${query}”`
+        : "Searched the web";
+  } else if (toolName === "read_webpage") {
+    Icon = GlobeIcon;
+    const url = typeof record.url === "string" ? formatCompactUrl(record.url) : "";
+    label = isRunning
+      ? url
+        ? `Reading ${url}…`
+        : "Reading webpage…"
+      : url
+        ? `Read ${url}`
+        : "Read webpage";
+  } else if (toolName === "map_website") {
+    Icon = MapIcon;
+    const url = typeof record.url === "string" ? formatCompactUrl(record.url) : "";
+    label = isRunning
+      ? url
+        ? `Mapping ${url}…`
+        : "Mapping website…"
+      : url
+        ? `Mapped ${url}`
+        : "Mapped website";
+  }
+
+  return (
+    <div
+      data-testid={`web-tool-${toolName}`}
+      className="my-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
+    >
+      {isRunning ? (
+        <LoaderIcon className="size-3 shrink-0 animate-spin" />
+      ) : (
+        <Icon className="size-3 shrink-0" />
+      )}
+      <span className="min-w-0 truncate">{label}</span>
+    </div>
+  );
+};
+
 /**
  * Defines the presentation of assistant-authored messages, including markdown
  * rendering and per-message controls.
@@ -318,6 +396,13 @@ const AssistantMessage: FC = () => {
         <MessagePrimitive.Parts
           components={{
             Text: MarkdownText,
+            tools: {
+              by_name: {
+                web_search: WebToolStatusPill,
+                read_webpage: WebToolStatusPill,
+                map_website: WebToolStatusPill,
+              },
+            },
           }}
         />
         <MessageError />

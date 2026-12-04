@@ -159,4 +159,54 @@ test.describe("Assistant Document Tools", () => {
       timeout: 10_000,
     });
   });
+
+  test("adds and removes clickable hyperlinks through edit_document", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument(
+        "Check out my GitHub profile for recent open-source projects.",
+      ),
+      "Hyperlink Tool Essay",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    await page
+      .getByLabel("Message input")
+      .fill('Link "my GitHub profile" to https://github.com/akurilin.');
+    await page.getByLabel("Send message").click();
+
+    const editorLink = page
+      .getByTestId("plate-editor")
+      .locator('a[href="https://github.com/akurilin"]');
+    await expect(editorLink).toHaveText("my GitHub profile", {
+      timeout: 15_000,
+    });
+
+    // Reloading preserves the agent-created hyperlink in Postgres
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    await expect(
+      page
+        .getByTestId("plate-editor")
+        .locator('a[href="https://github.com/akurilin"]'),
+    ).toHaveText("my GitHub profile");
+
+    // Removing the link unwraps the anchor while preserving the text
+    await page
+      .getByLabel("Message input")
+      .fill('Remove the link on "my GitHub profile".');
+    await page.getByLabel("Send message").click();
+
+    await expect(
+      page
+        .getByTestId("plate-editor")
+        .locator('a[href="https://github.com/akurilin"]'),
+    ).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId("plate-editor")).toContainText(
+      "Check out my GitHub profile for recent open-source projects.",
+    );
+  });
 });

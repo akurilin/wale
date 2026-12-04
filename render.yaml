@@ -69,6 +69,10 @@ services:
       # The assistant reaches every model through OpenRouter with this key.
       - key: OPENROUTER_API_KEY
         sync: false
+      # Optional: enables live web search, webpage reading, and site mapping in
+      # the sidebar assistant via Firecrawl (omitting it disables web tools).
+      - key: FIRECRAWL_API_KEY
+        sync: false
       # Single-user Google SSO gate (set in the Render dashboard).
       - key: ALLOWED_EMAIL
         sync: false

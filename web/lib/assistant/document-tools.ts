@@ -47,6 +47,45 @@ const editDocumentInputSchema = z.object({
           mark: inlineMarkSchema,
         }),
         z.object({
+          type: z.literal("set_link"),
+          blockId: z.string().trim().min(1),
+          text: z
+            .string()
+            .min(1)
+            .describe("Exact substring within the block to wrap as a clickable hyperlink."),
+          url: z
+            .string()
+            .trim()
+            .min(1)
+            .describe("Destination URL (http://, https://, mailto:, tel:, or relative /path)."),
+          occurrence: z
+            .number()
+            .int()
+            .min(1)
+            .optional()
+            .default(1)
+            .describe(
+              "1-based occurrence of text within the block when the substring appears multiple times.",
+            ),
+        }),
+        z.object({
+          type: z.literal("remove_link"),
+          blockId: z.string().trim().min(1),
+          text: z
+            .string()
+            .min(1)
+            .describe("Exact linked substring within the block whose hyperlink should be removed."),
+          occurrence: z
+            .number()
+            .int()
+            .min(1)
+            .optional()
+            .default(1)
+            .describe(
+              "1-based occurrence of text within the block when the substring appears multiple times.",
+            ),
+        }),
+        z.object({
           type: z.literal("insert_block"),
           index: z.number().int().min(0),
           blockType: editableBlockTypeSchema,
@@ -139,7 +178,7 @@ export function buildDocumentTools(document: AssistantDocumentHandle) {
   return {
     read_document: tool({
       description:
-        "Read the current document's blocks with their stable IDs, types (p, h1, h2, h3, blockquote, code_block, hr, etc.), and plain text.",
+        "Read the current document's blocks with their stable IDs, types (p, h1, h2, h3, blockquote, code_block, hr, etc.), plain text, and any existing hyperlinks.",
       inputSchema: readDocumentInputSchema,
       execute: async () =>
         readDocumentForAssistant(document.id, {
@@ -148,7 +187,7 @@ export function buildDocumentTools(document: AssistantDocumentHandle) {
     }),
     edit_document: tool({
       description:
-        "Apply atomic semantic document operations: replace_text, set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), insert_block, delete_block, or split_block (split a block on blank lines or at an offset).",
+        "Apply atomic semantic document operations: replace_text, set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), set_link, remove_link, insert_block, delete_block, or split_block (split a block on blank lines or at an offset).",
       inputSchema: editDocumentInputSchema,
       execute: async (input) =>
         editDocument(document.id, input, {

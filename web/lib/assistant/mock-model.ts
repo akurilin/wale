@@ -215,6 +215,38 @@ function buildRequestedOperations(
     readResult.blocks.find((block) => block.type === "p") ??
     readResult.blocks[0];
 
+  const linkMatch = userText.match(/link "([^"]+)" to (\S+)/i);
+  if (linkMatch) {
+    const linkText = linkMatch[1];
+    const url = linkMatch[2].replace(/[.,!?;:]+$/, "");
+    const blockWithText =
+      readResult.blocks.find((block) => block.text.includes(linkText)) ??
+      targetBlock;
+    return [
+      {
+        type: "set_link" as const,
+        blockId: blockWithText?.id ?? "0",
+        text: linkText,
+        url,
+      },
+    ];
+  }
+
+  const removeLinkMatch = userText.match(/remove the link on "([^"]+)"/i);
+  if (removeLinkMatch) {
+    const linkText = removeLinkMatch[1];
+    const blockWithText =
+      readResult.blocks.find((block) => block.text.includes(linkText)) ??
+      targetBlock;
+    return [
+      {
+        type: "remove_link" as const,
+        blockId: blockWithText?.id ?? "0",
+        text: linkText,
+      },
+    ];
+  }
+
   const headingMatch = userText.match(
     /turn the first paragraph into a level\s*(\d)\s*heading/i,
   );

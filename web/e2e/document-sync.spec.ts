@@ -156,4 +156,192 @@ test.describe("Document Sync", () => {
     );
     expect(afterPollSelection).toBe(initialSelection);
   });
+
+  test("syncs edits live between two open tabs without refreshing", async ({
+    context,
+    page,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument("Shared opening line."),
+      "Multi-Tab Doc",
+    );
+
+    const tab2 = await context.newPage();
+    try {
+      await page.goto(`/?doc=${doc.id}&tmp=true`);
+      await page.waitForFunction(() => !!window.waleEditor);
+      await tab2.goto(`/?doc=${doc.id}&tmp=true`);
+      await tab2.waitForFunction(() => !!window.waleEditor);
+
+      // Edit in Tab 1 -> Tab 2 reflects it automatically without reload
+      await page.getByTestId("plate-editor").click();
+      await page.keyboard.press("End");
+      await page.keyboard.type(" Added from tab one.");
+
+      await expect(page.getByTestId("save-status")).toHaveText("Saved", {
+        timeout: 5000,
+      });
+      await expect(async () => {
+        const tab2Text = getNodeText(await getEditorValue(tab2));
+        expect(tab2Text).toContain("Added from tab one.");
+      }).toPass({ timeout: 5000 });
+
+      // Edit in Tab 2 -> Tab 1 reflects it automatically without reload
+      await tab2.getByTestId("plate-editor").click();
+      await tab2.keyboard.press("End");
+      await tab2.keyboard.type(" Followed up from tab two.");
+
+      await expect(tab2.getByTestId("save-status")).toHaveText("Saved", {
+        timeout: 5000,
+      });
+      await expect(async () => {
+        const tab1Text = getNodeText(await getEditorValue(page));
+        expect(tab1Text).toContain("Followed up from tab two.");
+      }).toPass({ timeout: 5000 });
+    } finally {
+      await tab2.close();
+    }
+  });
+
+  test("prevents a stale tab from clobbering newer edits and supports Load latest and Keep mine", async ({
+    context,
+    page,
+    request,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument("Version one."),
+      "Conflict Safety Doc",
+    );
+
+    // Direct PUT without If-Match/baseRevision must be rejected with 428
+    const missingPrecondition = await request.put(
+      `/api/document?id=${doc.id}&tmp=true`,
+      {
+        headers: { origin: "http://localhost:3100" },
+        data: { content: createParagraphDocument("Unchecked write.") },
+      },
+    );
+    expect(missingPrecondition.status()).toBe(428);
+
+    const tab2 = await context.newPage();
+    try {
+      await page.goto(`/?doc=${doc.id}&tmp=true`);
+      await page.waitForFunction(() => !!window.waleEditor);
+      await tab2.goto(`/?doc=${doc.id}&tmp=true`);
+      await tab2.waitForFunction(() => !!window.waleEditor);
+
+      // Simulate Tab 2 being backgrounded / unable to pull before typing
+      let blockTab2Gets = true;
+      await tab2.route(`**/api/document?id=${doc.id}&tmp=true`, async (route) => {
+        if (route.request().method() === "GET" && blockTab2Gets) {
+          await route.abort();
+          return;
+        }
+        await route.continue();
+      });
+
+      // Tab 1 writes and saves Version 2
+      await page.getByTestId("plate-editor").click();
+      await page.keyboard.press(`${mod}+a`);
+      await page.keyboard.type("Tab one newer version.");
+      await expect(async () => {
+        const stored = await readStoredDocument(doc.id);
+        expect(getNodeText(stored)).toBe("Tab one newer version.");
+      }).toPass({ timeout: 5000 });
+
+      // Stale Tab 2 types — must NOT clobber Tab 1's version
+      await tab2.getByTestId("plate-editor").click();
+      await tab2.keyboard.press(`${mod}+a`);
+      await tab2.keyboard.type("Stale tab two draft.");
+
+      await expect(tab2.getByTestId("save-status")).toContainText(
+        "Updated elsewhere",
+        { timeout: 5000 },
+      );
+      await expect(tab2.getByTestId("conflict-load-latest")).toBeVisible();
+      await expect(tab2.getByTestId("conflict-keep-mine")).toBeVisible();
+
+      // Server still has Tab 1's newer prose, and Tab 2 still shows its own draft
+      expect(getNodeText(await readStoredDocument(doc.id))).toBe(
+        "Tab one newer version.",
+      );
+      expect(getNodeText(await getEditorValue(tab2))).toBe(
+        "Stale tab two draft.",
+      );
+
+      // Clicking "Load latest" brings Tab 2 up to date while preserving its rejected draft in History
+      blockTab2Gets = false;
+      await tab2.getByTestId("conflict-load-latest").click();
+      await expect(tab2.getByTestId("save-status")).toHaveText("Saved", {
+        timeout: 5000,
+      });
+      expect(getNodeText(await getEditorValue(tab2))).toBe(
+        "Tab one newer version.",
+      );
+
+      const revRes = await request.get(
+        `/api/document/revisions?id=${doc.id}&tmp=true`,
+      );
+      expect(revRes.ok()).toBe(true);
+      const revJson = (await revRes.json()) as {
+        revisions: Array<{ reason: string; preview: string }>;
+      };
+      expect(
+        revJson.revisions.some(
+          (r) =>
+            r.reason === "conflict" && r.preview.includes("Stale tab two draft."),
+        ),
+      ).toBe(true);
+
+      // Now trigger a second conflict and resolve with "Keep mine"
+      blockTab2Gets = true;
+      await page.getByTestId("plate-editor").click();
+      await page.keyboard.press(`${mod}+a`);
+      await page.keyboard.type("Tab one third version.");
+      await expect(async () => {
+        const stored = await readStoredDocument(doc.id);
+        expect(getNodeText(stored)).toBe("Tab one third version.");
+      }).toPass({ timeout: 5000 });
+
+      await tab2.getByTestId("plate-editor").click();
+      await tab2.keyboard.press(`${mod}+a`);
+      await tab2.keyboard.type("Tab two chosen override.");
+      await expect(tab2.getByTestId("conflict-keep-mine")).toBeVisible({
+        timeout: 5000,
+      });
+
+      blockTab2Gets = false;
+      await tab2.getByTestId("conflict-keep-mine").click();
+      await expect(tab2.getByTestId("save-status")).toHaveText("Saved", {
+        timeout: 5000,
+      });
+      await expect(async () => {
+        const stored = await readStoredDocument(doc.id);
+        expect(getNodeText(stored)).toBe("Tab two chosen override.");
+      }).toPass({ timeout: 5000 });
+
+      // Tab 1 automatically receives Tab 2's chosen override without refreshing
+      await expect(async () => {
+        const tab1Text = getNodeText(await getEditorValue(page));
+        expect(tab1Text).toBe("Tab two chosen override.");
+      }).toPass({ timeout: 5000 });
+
+      // And Tab 1's displaced version was also snapshotted in History
+      const revRes2 = await request.get(
+        `/api/document/revisions?id=${doc.id}&tmp=true`,
+      );
+      const revJson2 = (await revRes2.json()) as {
+        revisions: Array<{ reason: string; preview: string }>;
+      };
+      expect(
+        revJson2.revisions.some(
+          (r) =>
+            r.reason === "conflict" &&
+            r.preview.includes("Tab one third version."),
+        ),
+      ).toBe(true);
+    } finally {
+      await tab2.close();
+    }
+  });
 });

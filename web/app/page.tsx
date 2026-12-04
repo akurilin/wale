@@ -62,6 +62,7 @@ export default async function Home({
       docId={docId}
       initialTitle={record.title}
       initialValue={record.value}
+      initialRevision={record.revision}
       initialComments={initialComments}
       initialChecklist={record.meta.checklist}
       initialChatSession={record.chatSession}

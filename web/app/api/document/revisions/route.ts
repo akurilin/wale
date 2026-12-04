@@ -2,6 +2,7 @@ import { withAuth } from "@/lib/auth/server";
 import { DocumentNotFoundError } from "@/lib/document/errors";
 import { getNodeText } from "@/lib/document/plate-doc";
 import {
+  getDocumentRevision,
   isValidDocumentId,
   listDocumentRevisions,
   readDocumentRevision,
@@ -117,7 +118,17 @@ export const POST = withAuth(async (req: NextRequest) => {
         { status: 404 },
       );
     }
-    return NextResponse.json({ ok: true, doc });
+    const revision = getDocumentRevision(doc);
+    return NextResponse.json(
+      { ok: true, doc, revision },
+      {
+        headers: {
+          ETag: `"${revision}"`,
+          "X-Document-Revision": revision,
+          "Cache-Control": "no-store",
+        },
+      },
+    );
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
       return NextResponse.json(

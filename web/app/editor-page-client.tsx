@@ -143,6 +143,7 @@ export function EditorPageClient({
   docId,
   initialTitle,
   initialValue,
+  initialRevision,
   initialComments,
   initialChecklist,
   initialChatSession,
@@ -151,6 +152,7 @@ export function EditorPageClient({
   docId: string;
   initialTitle: string;
   initialValue: Value;
+  initialRevision: string;
   initialComments: DocumentComment[];
   initialChecklist?: Checklist;
   initialChatSession: PersistedChatSession;
@@ -297,27 +299,57 @@ export function EditorPageClient({
       lastEditorDocRef.current = canonicalJsonString(doc);
       setWordStats(getDocumentWordStats(doc));
       setActiveAnchorIds(getActiveCommentIds(doc));
+      // Draft comment ranges are Slate paths into the previous document tree;
+      // drop any uncommitted draft comment when an external update lands.
+      setDraftComment(null);
       setLayoutVersion((v) => v + 1);
       void refreshComments();
     },
     [refreshComments],
   );
 
-  const { saveStatus, handleChange, save, syncFromServer, applyServerDoc } =
-    useDocumentSync({
-      editor,
-      initialValue,
-      docId,
-      useTempStorage,
-      onExternalSync: handleExternalDocumentSync,
-    });
+  // Refresh comment threads when returning to this tab so replies added in
+  // another tab appear even when the document body itself didn't change.
+  useEffect(() => {
+    const onReturn = () => {
+      if (document.visibilityState === "visible") {
+        void refreshComments();
+      }
+    };
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    return () => {
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, [refreshComments]);
+
+  const {
+    saveStatus,
+    handleChange,
+    save,
+    syncFromServer,
+    applyServerDoc,
+    loadLatestFromConflict,
+    keepLocalDraft,
+  } = useDocumentSync({
+    editor,
+    initialValue,
+    initialRevision,
+    docId,
+    useTempStorage,
+    onExternalSync: handleExternalDocumentSync,
+  });
 
   const checklist = useChecklist(docId, useTempStorage, initialChecklist);
   const saveChecklist = checklist.save;
   const checklistFailed = checklist.status === "error" || checklist.status === "expired";
-  const articleStatus = checklistFailed || saveStatus === "saved"
-    ? checklist.status
-    : saveStatus;
+  const articleStatus =
+    saveStatus === "conflict"
+      ? "conflict"
+      : checklistFailed || saveStatus === "saved"
+        ? checklist.status
+        : saveStatus;
   const saveArticle = useCallback(async () => {
     await Promise.all([save(), saveChecklist()]);
   }, [save, saveChecklist]);
@@ -410,7 +442,11 @@ export function EditorPageClient({
           }
         }
 
-        await save();
+        try {
+          await save();
+        } catch {
+          return;
+        }
         const highlightedText = getCommentText(editor, commentId);
 
         const chatRes = await fetch(
@@ -448,7 +484,7 @@ export function EditorPageClient({
               if (replaced) {
                 setActiveAnchorIds(getActiveCommentIds(editor.children));
                 setLayoutVersion((v) => v + 1);
-                await save();
+                await save().catch(() => {});
               }
             }
           }
@@ -698,6 +734,18 @@ export function EditorPageClient({
     void saveArticle().catch(() => {});
   }, [saveArticle]);
 
+  const handleBeforeRestore = useCallback(async () => {
+    if (saveStatus === "conflict") return;
+    await save().catch(() => {});
+  }, [save, saveStatus]);
+
+  const handleRestoredRevision = useCallback(
+    (doc: Value, revision: string | null) => {
+      applyServerDoc(doc, revision, { broadcast: true });
+    },
+    [applyServerDoc],
+  );
+
   const commentInteraction = useMemo(
     () => ({
       activeCommentId,
@@ -739,6 +787,8 @@ export function EditorPageClient({
         onToggleLeft={toggleLeft}
         onToggleRight={toggleRight}
         onRetrySave={handleRetrySave}
+        onConflictLoadLatest={() => void loadLatestFromConflict()}
+        onConflictKeepMine={() => void keepLocalDraft()}
         onOpenHistory={handleOpenHistory}
       />
 
@@ -878,7 +928,8 @@ export function EditorPageClient({
           docTitle={title}
           useTempStorage={useTempStorage}
           onClose={() => setHistoryOpen(false)}
-          onRestored={applyServerDoc}
+          onBeforeRestore={handleBeforeRestore}
+          onRestored={handleRestoredRevision}
         />
       )}
     </div>

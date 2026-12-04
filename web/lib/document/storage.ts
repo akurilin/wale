@@ -1,4 +1,4 @@
-import { randomBytes } from "crypto";
+import { createHash, randomBytes } from "crypto";
 import type { TransactionSql } from "postgres";
 import {
   EMPTY_CHAT_SESSION,
@@ -27,7 +27,12 @@ const SHRINK_MIN_CHARS = 40;
 /** Any single save dropping below this fraction of previous length is snapshotted. */
 const SHRINK_RATIO = 0.7;
 
-export type RevisionReason = "autosave" | "shrink" | "assistant" | "restore";
+export type RevisionReason =
+  | "autosave"
+  | "shrink"
+  | "assistant"
+  | "restore"
+  | "conflict";
 
 export type DocumentRevisionSummary = {
   id: number;
@@ -101,12 +106,21 @@ function toIsoString(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
+/**
+ * Optimistic concurrency token: SHA-256 of the key-sorted JSON value so
+ * Postgres `jsonb` key reordering never causes false conflicts.
+ */
+export function getDocumentRevision(doc: PlateValue): string {
+  return createHash("sha256").update(canonicalJsonString(doc)).digest("hex");
+}
+
 function normalizeRevisionReason(reason: string): RevisionReason {
   if (
     reason === "autosave" ||
     reason === "shrink" ||
     reason === "assistant" ||
-    reason === "restore"
+    reason === "restore" ||
+    reason === "conflict"
   ) {
     return reason;
   }
@@ -168,7 +182,11 @@ async function maybeRecordRevision(
   const isSharpShrink =
     prevLen >= SHRINK_MIN_CHARS && nextLen < prevLen * SHRINK_RATIO;
 
-  let shouldRecord = reason === "assistant" || reason === "restore" || isSharpShrink;
+  let shouldRecord =
+    reason === "assistant" ||
+    reason === "restore" ||
+    reason === "conflict" ||
+    isSharpShrink;
   let effectiveReason: RevisionReason =
     reason === "autosave" && isSharpShrink ? "shrink" : reason;
 
@@ -199,6 +217,53 @@ async function maybeRecordRevision(
       ${tx.json(previousDoc as never)},
       ${effectiveReason},
       ${prevLen}
+    )
+  `;
+}
+
+/**
+ * Snapshots a rejected client draft inside the active transaction so stale
+ * writes (including `pagehide`/`keepalive` flushes) can never lose prose.
+ * Skips inserting a duplicate when the latest revision already holds the same
+ * conflict draft.
+ */
+async function recordConflictDraftRevision(
+  tx: DbTransaction,
+  {
+    documentId,
+    title,
+    draftDoc,
+  }: {
+    documentId: string;
+    title: string;
+    draftDoc: PlateValue;
+  },
+): Promise<void> {
+  const draftRevision = getDocumentRevision(draftDoc);
+  const [latest] = await tx<{ doc: unknown; reason: string }[]>`
+    select doc, reason from document_revisions
+    where document_id = ${documentId}
+    order by created_at desc, id desc
+    limit 1
+  `;
+
+  if (
+    latest &&
+    latest.reason === "conflict" &&
+    getDocumentRevision(normalizeDocument(latest.doc)) === draftRevision
+  ) {
+    return;
+  }
+
+  const charCount = getNodeText(draftDoc).length;
+  await tx`
+    insert into document_revisions (document_id, title, doc, reason, char_count)
+    values (
+      ${documentId},
+      ${title},
+      ${tx.json(draftDoc as never)},
+      'conflict',
+      ${charCount}
     )
   `;
 }
@@ -262,6 +327,7 @@ export async function readDocumentRecord(
   id: string;
   title: string;
   value: PlateValue;
+  revision: string;
   meta: DocumentMeta;
   chatSession: PersistedChatSession;
 } | null> {
@@ -274,10 +340,12 @@ export async function readDocumentRecord(
     limit 1
   `;
   if (!row) return null;
+  const value = normalizeDocument(row.doc);
   return {
     id: row.id,
     title: row.title,
-    value: normalizeDocument(row.doc),
+    value,
+    revision: getDocumentRevision(value),
     meta: row.meta,
     chatSession: normalizePersistedChatSession(row.messages),
   };
@@ -309,17 +377,71 @@ export async function readDocumentMeta(
   return meta;
 }
 
-/** Replaces a document's Plate content, leaving title, meta, and messages alone. */
+export type WriteDocumentResult =
+  | { ok: true; revision: string }
+  | {
+      ok: false;
+      conflict: true;
+      currentDoc: PlateValue;
+      currentRevision: string;
+    };
+
+/**
+ * Replaces a document's Plate content, leaving title, meta, and messages alone.
+ * When `expectedRevision` is supplied and does not match the locked row's
+ * current revision (and the incoming content actually differs), snapshots the
+ * rejected draft as a `conflict` revision and returns `{ ok: false, conflict: true }`
+ * instead of overwriting newer edits.
+ */
 export async function writeDocument(
   id: string,
   content: unknown,
-  options: DocumentStorageOptions & { revisionReason?: RevisionReason } = {},
-): Promise<void> {
+  options: DocumentStorageOptions & {
+    revisionReason?: RevisionReason;
+    expectedRevision?: string;
+  } = {},
+): Promise<WriteDocumentResult> {
   const normalized = normalizeDocument(content);
-  await withLockedDocument(id, options, async () => ({
-    nextDoc: normalized,
-    result: undefined,
-  }));
+  const incomingRevision = getDocumentRevision(normalized);
+
+  return withLockedDocument<WriteDocumentResult>(
+    id,
+    options,
+    async ({ doc, title, tx }) => {
+      const currentRevision = getDocumentRevision(doc);
+
+      // Identical content is always a no-op (also makes lost-response retries safe).
+      if (incomingRevision === currentRevision) {
+        return {
+          result: { ok: true, revision: currentRevision },
+        };
+      }
+
+      if (
+        options.expectedRevision !== undefined &&
+        options.expectedRevision !== currentRevision
+      ) {
+        await recordConflictDraftRevision(tx, {
+          documentId: id,
+          title,
+          draftDoc: normalized,
+        });
+        return {
+          result: {
+            ok: false,
+            conflict: true,
+            currentDoc: doc,
+            currentRevision,
+          },
+        };
+      }
+
+      return {
+        nextDoc: normalized,
+        result: { ok: true, revision: incomingRevision },
+      };
+    },
+  );
 }
 
 export type DbTransaction = TransactionSql;
@@ -337,6 +459,7 @@ export async function withLockedDocument<T>(
   options: DocumentStorageOptions & { revisionReason?: RevisionReason },
   fn: (ctx: {
     doc: PlateValue;
+    title: string;
     tx: DbTransaction;
   }) => Promise<{ nextDoc?: PlateValue; result: T }>,
 ): Promise<T> {
@@ -351,7 +474,7 @@ export async function withLockedDocument<T>(
     if (!row) throw new DocumentNotFoundError(id);
 
     const doc = normalizeDocument(row.doc);
-    const { nextDoc, result } = await fn({ doc, tx });
+    const { nextDoc, result } = await fn({ doc, title: row.title, tx });
 
     if (nextDoc) {
       const normalized = normalizeDocument(nextDoc);

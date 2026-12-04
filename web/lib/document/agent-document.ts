@@ -1,5 +1,3 @@
-import { createHash } from "crypto";
-import { canonicalJsonString } from "./canonical-json";
 import {
   appendCommentMessage,
   createComment,
@@ -26,6 +24,7 @@ import {
 } from "./split-blocks";
 import {
   type DocumentStorageOptions,
+  getDocumentRevision,
   readDocumentValue,
   withLockedDocument,
 } from "./storage";
@@ -145,12 +144,8 @@ type OperationOutcome =
   | { ok: true; touchedIds: string[] }
   | { ok: false; conflict: string };
 
-/**
- * Optimistic concurrency token: SHA-256 of the key-sorted JSON value so
- * Postgres `jsonb` key reordering never causes false conflicts.
- */
 function getRevision(doc: PlateValue): string {
-  return createHash("sha256").update(canonicalJsonString(doc)).digest("hex");
+  return getDocumentRevision(doc);
 }
 
 type InlineLinkElement = {

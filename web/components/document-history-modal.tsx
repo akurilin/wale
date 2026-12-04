@@ -14,6 +14,7 @@ const REASON_LABELS: Record<RevisionReason, string> = {
   shrink: "Before large change",
   assistant: "Before AI edit",
   restore: "Before restore",
+  conflict: "Conflict snapshot",
 };
 
 function formatTimestamp(iso: string): string {
@@ -37,13 +38,15 @@ export function DocumentHistoryModal({
   docTitle,
   useTempStorage,
   onClose,
+  onBeforeRestore,
   onRestored,
 }: {
   docId: string;
   docTitle: string;
   useTempStorage: boolean;
   onClose: () => void;
-  onRestored: (doc: Value) => void;
+  onBeforeRestore?: () => Promise<void>;
+  onRestored: (doc: Value, revision: string | null) => void;
 }) {
   const [revisions, setRevisions] = useState<DocumentRevisionSummary[]>([]);
   const [loadingList, setLoadingList] = useState(true);
@@ -141,14 +144,15 @@ export function DocumentHistoryModal({
     setRestoring(true);
     setError(null);
     try {
+      await onBeforeRestore?.();
       const res = await fetch(buildUrl(), {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ revisionId: selectedId }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = (await res.json()) as { doc: Value };
-      onRestored(body.doc);
+      const body = (await res.json()) as { doc: Value; revision?: string };
+      onRestored(body.doc, body.revision ?? null);
       onClose();
     } catch {
       setError("Failed to restore that version. Please try again.");

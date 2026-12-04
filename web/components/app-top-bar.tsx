@@ -117,6 +117,8 @@ export function AppTopBar({
   commentsOpen,
   onToggleComments,
   onRetrySave,
+  onConflictLoadLatest,
+  onConflictKeepMine,
   onOpenHistory,
 }: {
   title?: string;
@@ -132,6 +134,8 @@ export function AppTopBar({
   commentsOpen?: boolean;
   onToggleComments?: () => void;
   onRetrySave?: () => void;
+  onConflictLoadLatest?: () => void;
+  onConflictKeepMine?: () => void;
   onOpenHistory?: () => void;
 }) {
   const wordDisplay = wordStats
@@ -157,15 +161,52 @@ export function AppTopBar({
             {saveStatus && (
               <span
                 data-testid="save-status"
+                title={
+                  saveStatus === "conflict"
+                    ? "This document was edited in another tab or session. Your draft is preserved here and in Version History."
+                    : undefined
+                }
                 className={cn(
                   "shrink-0 text-[11px] transition-opacity max-lg:mr-1",
-                  saveStatus === "error" || saveStatus === "expired"
+                  saveStatus === "error" ||
+                    saveStatus === "expired" ||
+                    saveStatus === "conflict"
                     ? "text-[#D44466]"
                     : "text-muted-foreground/65 max-sm:hidden",
                 )}
               >
                 {saveStatus === "saving" ? (
                   "Saving…"
+                ) : saveStatus === "conflict" ? (
+                  <>
+                    Updated elsewhere
+                    {onConflictLoadLatest && (
+                      <>
+                        {" — "}
+                        <button
+                          type="button"
+                          data-testid="conflict-load-latest"
+                          onClick={onConflictLoadLatest}
+                          className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+                        >
+                          Load latest
+                        </button>
+                      </>
+                    )}
+                    {onConflictKeepMine && (
+                      <>
+                        {" · "}
+                        <button
+                          type="button"
+                          data-testid="conflict-keep-mine"
+                          onClick={onConflictKeepMine}
+                          className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+                        >
+                          Keep mine
+                        </button>
+                      </>
+                    )}
+                  </>
                 ) : saveStatus === "expired" ? (
                   <>
                     Signed out —{" "}

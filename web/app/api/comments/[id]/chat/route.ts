@@ -3,22 +3,64 @@ import {
   isStepCount,
   type ProviderMetadata,
   tool,
+  type UIMessage,
 } from "ai";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { getActiveSessionMessages } from "@/lib/assistant/chat-session";
 import { createModel, defaultModelId } from "@/lib/assistant/model";
+import { buildWebTools } from "@/lib/assistant/web-tools";
 import { withAuth } from "@/lib/auth/server";
 import {
   appendCommentMessage,
   isValidCommentId,
   readComment,
 } from "@/lib/document/comments";
-import { getNodeText } from "@/lib/document/plate-doc";
+import { plateDocToMarkdown } from "@/lib/document/plate-to-markdown";
 import {
+  readDocumentChatSession,
   readDocumentMeta,
   readDocumentValue,
   updateDocumentMeta,
 } from "@/lib/document/storage";
+
+const MAX_SIDEBAR_MESSAGES = 20;
+const MAX_SIDEBAR_CONTEXT_CHARS = 6_000;
+
+function extractUIMessageText(message: UIMessage): string {
+  return message.parts
+    .filter(
+      (part): part is Extract<UIMessage["parts"][number], { type: "text" }> =>
+        part.type === "text" && typeof part.text === "string",
+    )
+    .map((part) => part.text.trim())
+    .filter((text) => text.length > 0)
+    .join("\n");
+}
+
+function formatSidebarChatContext(messages: UIMessage[]): string | null {
+  const recent = messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .slice(-MAX_SIDEBAR_MESSAGES);
+
+  const lines: string[] = [];
+  for (const message of recent) {
+    const text = extractUIMessageText(message);
+    if (!text) continue;
+    const speaker = message.role === "user" ? "User" : "Wale";
+    lines.push(`${speaker}: ${text}`);
+  }
+
+  if (lines.length === 0) return null;
+
+  const joined = lines.join("\n\n");
+  if (joined.length <= MAX_SIDEBAR_CONTEXT_CHARS) {
+    return joined;
+  }
+
+  // Keep the most recent portion of the sidebar conversation when long.
+  return `...[earlier messages omitted]\n\n${joined.slice(-MAX_SIDEBAR_CONTEXT_CHARS)}`;
+}
 
 type RouteContext = {
   params: Promise<{ id: string }>;
@@ -60,9 +102,15 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
       return NextResponse.json({ error: "Comment not found." }, { status: 404 });
     }
 
-    const doc = await readDocumentValue(comment.documentId, { temporary });
-    const meta = await readDocumentMeta(comment.documentId, { temporary });
-    const essayText = doc.map((block) => getNodeText(block)).join("\n\n");
+    const [doc, meta, chatSession] = await Promise.all([
+      readDocumentValue(comment.documentId, { temporary }),
+      readDocumentMeta(comment.documentId, { temporary }),
+      readDocumentChatSession(comment.documentId, { temporary }),
+    ]);
+    const essayMarkdown = plateDocToMarkdown(doc).trim();
+    const sidebarContext = formatSidebarChatContext(
+      getActiveSessionMessages(chatSession),
+    );
     const highlightedText =
       typeof body.highlightedText === "string" && body.highlightedText.length > 0
         ? body.highlightedText
@@ -70,6 +118,7 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
 
     const modelId = body.model || meta.selectedModel || defaultModelId;
     const model = createModel(modelId);
+    const webTools = buildWebTools();
 
     let appliedEdit:
       | { previousText: string; newText: string; summary?: string }
@@ -93,27 +142,53 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
       });
     }
 
+    const instructionLines = [
+      "You are Wale, an attentive, concise essay editing partner responding inside an inline margin comment (like Google Docs).",
+      "Keep replies brief, thoughtful, and directly tied to the highlighted passage.",
+      "When the writer asks you to rewrite, tighten, fix, rephrase, link, or modify the highlighted text, call the `replace_highlighted_text` tool with the exact replacement for that highlighted span (do not include surrounding unhighlighted text).",
+      "In `replace_highlighted_text`, inline Markdown such as `[link text](https://example.com)`, `**bold**`, `*italic*`, and `` `code` `` is automatically converted into rich clickable links and formatting in the editor.",
+      "When they are only asking a question or seeking feedback, answer concisely without calling the tool.",
+    ];
+
+    if (webTools) {
+      instructionLines.push(
+        "You have live web research tools (`web_search`, `read_webpage`, `map_website`) powered by Firecrawl. If the comment asks for a link, repository, profile, or external fact, use the sidebar conversation context and your web tools to find and verify the exact real URL rather than inserting placeholder URLs.",
+        "Never invent or insert placeholder URLs (such as `YOUR-USERNAME`). Only use URLs verified from the essay, the sidebar conversation, the comment, or web tool results.",
+      );
+    }
+
+    instructionLines.push(
+      "",
+      `Currently highlighted text:\n"""\n${highlightedText}\n"""`,
+    );
+
+    if (sidebarContext) {
+      instructionLines.push(
+        "",
+        `Recent sidebar chat conversation for this document (the writer may reference details, links, or profiles discussed here):\n"""\n${sidebarContext}\n"""`,
+      );
+    }
+
+    instructionLines.push(
+      "",
+      `Full essay for context:\n"""\n${essayMarkdown}\n"""`,
+    );
+
     const result = await generateText({
       model,
-      instructions: [
-        "You are Wale, an attentive, concise essay editing partner responding inside an inline margin comment (like Google Docs).",
-        "Keep replies brief, thoughtful, and directly tied to the highlighted passage.",
-        "When the writer asks you to rewrite, tighten, fix, rephrase, or modify the highlighted text, call the `replace_highlighted_text` tool with the exact replacement text for that highlighted span (do not include surrounding unhighlighted text).",
-        "When they are only asking a question or seeking feedback, answer concisely without calling the tool.",
-        "",
-        `Currently highlighted text:\n"""\n${highlightedText}\n"""`,
-        "",
-        `Full essay for context:\n"""\n${essayText}\n"""`,
-      ].join("\n"),
+      instructions: instructionLines.join("\n"),
       messages: promptMessages,
       tools: {
+        ...webTools,
         replace_highlighted_text: tool({
           description:
-            "Replace the exact text highlighted by this inline comment with improved prose. Applied immediately to the document.",
+            "Replace the exact text highlighted by this inline comment with improved prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Applied immediately to the document.",
           inputSchema: z.object({
             newText: z
               .string()
-              .describe("Exact replacement text for the highlighted span."),
+              .describe(
+                "Exact replacement for the highlighted span. Supports inline Markdown like [label](https://...) for real clickable hyperlinks.",
+              ),
             summary: z
               .string()
               .optional()
@@ -133,7 +208,7 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
           },
         }),
       },
-      stopWhen: isStepCount(3),
+      stopWhen: isStepCount(15),
     });
 
     const replyText =

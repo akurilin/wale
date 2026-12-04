@@ -8,8 +8,18 @@ import {
   getDraftCommentKey,
   isCommentNodeById,
 } from "@platejs/comment";
-import { KEYS, TextApi, type TRange, type TText, type Value } from "platejs";
+import {
+  ElementApi,
+  KEYS,
+  TextApi,
+  type TElement,
+  type TRange,
+  type TText,
+  type Value,
+} from "platejs";
 import type { PlateEditor } from "platejs/react";
+import { isLinkElement } from "./link-utils";
+import { parseMarkdownToPlate } from "./markdown-to-plate";
 
 /**
  * Scans a Plate value and returns the set of all active (non-draft) comment
@@ -166,9 +176,61 @@ export function removeCommentMark(
   });
 }
 
+type InlineReplacementNode = TText | TElement;
+
+function applyMarksToInlineNodes(
+  nodes: InlineReplacementNode[],
+  baseMarks: Record<string, unknown>,
+): InlineReplacementNode[] {
+  return nodes.map((node) => {
+    if (TextApi.isText(node)) {
+      return { ...baseMarks, ...node } as TText;
+    }
+    if (ElementApi.isElement(node) && Array.isArray(node.children)) {
+      return {
+        ...node,
+        children: applyMarksToInlineNodes(
+          node.children as InlineReplacementNode[],
+          baseMarks,
+        ),
+      } as TElement;
+    }
+    return node;
+  });
+}
+
+function buildInlineReplacementNodes(
+  newText: string,
+  preservedMarks: Record<string, unknown>,
+): { nodes: InlineReplacementNode[]; hasLink: boolean } {
+  const parsed = parseMarkdownToPlate(newText);
+  if (
+    parsed.hasFormatting &&
+    parsed.nodes.length === 1 &&
+    parsed.nodes[0].type === KEYS.p &&
+    Array.isArray(parsed.nodes[0].children) &&
+    parsed.nodes[0].children.length > 0
+  ) {
+    const inlineChildren = parsed.nodes[0].children as InlineReplacementNode[];
+    const hasLink = inlineChildren.some((node) => isLinkElement(node));
+    return {
+      nodes: applyMarksToInlineNodes(inlineChildren, preservedMarks),
+      hasLink,
+    };
+  }
+
+  return {
+    nodes: [{ ...preservedMarks, text: newText } as TText],
+    hasLink: false,
+  };
+}
+
 /**
  * Replaces the text spanned by `comment_<id>` in ONE atomic, natively undoable
  * Slate transform (preserving `comment_<id>: true` and surrounding formatting).
+ * Inline Markdown (such as `[label](https://...)`, `**bold**`, `*italic*`, and
+ * `` `code` ``) is parsed into real Plate link/formatted nodes instead of raw
+ * Markdown text.
  *
  * Returns `true` if the comment span was found and updated.
  */
@@ -198,6 +260,11 @@ export function replaceCommentedRange(
   preservedMarks[KEYS.comment] = true;
   preservedMarks[getCommentKey(commentId)] = true;
 
+  const { nodes: replacementNodes, hasLink } = buildInlineReplacementNodes(
+    newText,
+    preservedMarks,
+  );
+
   const targetRange: TRange = {
     anchor: { path: firstPath, offset: 0 },
     focus: { path: lastPath, offset: (lastNode as TText).text.length },
@@ -206,11 +273,14 @@ export function replaceCommentedRange(
   editor.tf.withoutMerging(() => {
     editor.tf.withoutNormalizing(() => {
       editor.tf.select(targetRange);
+      if (hasLink) {
+        editor.tf.unwrapNodes({
+          match: (n) => isLinkElement(n),
+          split: true,
+        });
+      }
       editor.tf.delete();
-      editor.tf.insertNodes(
-        { ...preservedMarks, text: newText } as TText,
-        { select: false },
-      );
+      editor.tf.insertNodes(replacementNodes, { select: false });
     });
   });
 

@@ -78,6 +78,16 @@ function createTextStep(text: string) {
   };
 }
 
+function getSystemText(prompt: LanguageModelV4Prompt): string {
+  return prompt
+    .filter(
+      (message): message is Extract<(typeof prompt)[number], { role: "system" }> =>
+        message.role === "system",
+    )
+    .map((message) => message.content)
+    .join("\n");
+}
+
 /**
  * Extracts the latest user-authored text from the prompt transcript.
  * The mock model only needs a tiny slice of the conversation so the tests can
@@ -301,6 +311,36 @@ export function createMockAssistantModel() {
       }
 
       const userText = getLastUserText(prompt);
+      const githubLinkMatch = userText.match(/link.*github.*project\s+([a-z0-9_-]+)/i);
+      if (githubLinkMatch) {
+        const projectSlug = githubLinkMatch[1].toLowerCase();
+        const systemText = getSystemText(prompt);
+        const profileMatch = systemText.match(/https:\/\/github\.com\/[a-z0-9_-]+/i);
+        const highlightedMatch = systemText.match(
+          /Currently highlighted text:\n"""\n([\s\S]*?)\n"""/,
+        );
+        const label = highlightedMatch?.[1]?.trim() || projectSlug;
+        if (profileMatch) {
+          const url = `${profileMatch[0]}/${projectSlug}`;
+          return {
+            content: [
+              {
+                type: "tool-call" as const,
+                toolCallId: "tool-replace-highlighted-link",
+                toolName: "replace_highlighted_text",
+                input: JSON.stringify({
+                  newText: `[${label}](${url})`,
+                  summary: `Linked "${label}" to ${url}`,
+                }),
+              },
+            ],
+            finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
+            usage: createUsage(),
+            warnings: [],
+          };
+        }
+      }
+
       const rewriteMatch = userText.match(
         /(?:replace|rewrite|change)\s+(?:this\s+)?(?:to|with)\s*:?\s*(.+)$/i,
       );
@@ -338,6 +378,10 @@ export function createMockAssistantModel() {
     },
     doStream: async ({ prompt }) => {
       const userText = getLastUserText(prompt);
+
+      if (/^note that\b/i.test(userText)) {
+        return createTextStep("Noted.");
+      }
 
       if (/leave parallel comments on every paragraph/i.test(userText)) {
         const readResult = getToolResultSinceLastUser<ReadDocumentResult>(

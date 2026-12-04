@@ -3,6 +3,7 @@ import os from "os";
 import type { PlateValue } from "../lib/document/plate-doc";
 import {
   getNodeText,
+  readStoredChatSession,
   resetTemporaryDocuments,
   seedDocument,
 } from "./helpers/storage";
@@ -210,6 +211,83 @@ test.describe("Inline Comments", () => {
     await expect(bubble).toBeVisible();
     await expect(page.locator("[data-comment-id]").first()).toHaveText(
       "tarXXget",
+    );
+  });
+
+  test("uses sidebar chat context and renders real clickable links when Ask Wale links a commented phrase", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "b1",
+          type: "p",
+          children: [
+            { text: "Want a 3D space sim built with modern tools?" },
+          ],
+        },
+      ],
+      "Comment Link Essay",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // 1. Mention GitHub profile in the sidebar chat so it persists for this document
+    const composer = page.getByLabel("Message input");
+    await composer.fill(
+      "Note that my GitHub profile is https://github.com/akurilin.",
+    );
+    await page.getByLabel("Send message").click();
+    await expect(page.locator('[data-role="assistant"]').first()).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(async () => {
+      const session = await readStoredChatSession(doc.id);
+      expect(session.messages.length).toBeGreaterThanOrEqual(2);
+    }).toPass({ timeout: 5_000 });
+
+    // 2. Highlight "a 3D space sim" and ask Wale in a margin comment to link it
+    await selectSubstring(page, "a 3D space sim");
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+    const draft = page.getByTestId("draft-comment-bubble");
+    await draft
+      .getByLabel("New comment")
+      .fill("Link this to my GitHub project DRIFT");
+    await draft.getByRole("button", { name: "Comment", exact: true }).click();
+
+    const bubble = page
+      .getByTestId("comment-rail")
+      .locator('[data-testid^="comment-bubble-"]')
+      .first();
+    await expect(bubble).toBeVisible();
+
+    await bubble.getByRole("button", { name: "Ask Wale" }).click();
+
+    // 3. The commented phrase becomes a real clickable <a> link (not raw Markdown)
+    const link = page
+      .getByTestId("plate-editor")
+      .locator('a[href="https://github.com/akurilin/drift"]');
+    await expect(link).toHaveText("a 3D space sim", { timeout: 15_000 });
+    await expect(page.getByTestId("plate-editor")).not.toContainText(
+      "[a 3D space sim]",
+    );
+    await expect(page.locator("[data-comment-id]").first()).toHaveText(
+      "a 3D space sim",
+    );
+
+    // 4. One-click Undo removes the link and restores the original plain text
+    await bubble.getByRole("button", { name: "Undo" }).click();
+    await expect(
+      page
+        .getByTestId("plate-editor")
+        .locator('a[href="https://github.com/akurilin/drift"]'),
+    ).toHaveCount(0, { timeout: 5_000 });
+    await expect(page.locator("[data-comment-id]").first()).toHaveText(
+      "a 3D space sim",
     );
   });
 });

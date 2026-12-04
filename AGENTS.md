@@ -15,3 +15,7 @@ All temporary files (screenshots, logs, scratch files, etc.) must be written und
 ### Git
 
 - When you finish making and verifying changes, automatically commit and push them (even directly on `main`).
+
+### Other Coding Agents
+
+- When asked to interface with Antigravity, Claude, or Codex, invoke their respective CLI harnesses directly on the command line (`agy`, `claude`, and `codex`) rather than trying to invoke another agent from inside the current harness.

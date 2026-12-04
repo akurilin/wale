@@ -635,4 +635,37 @@ test.describe("Plate Editor", () => {
     const resetWidth = (await paper.boundingBox())!.width;
     expect(resetWidth).toBeLessThan(mediumWidth);
   });
+
+  test("shows an always-visible live and selection-aware word count in the top bar", async ({
+    page,
+  }) => {
+    const wordCount = page.getByTestId("word-count");
+    await expect(wordCount).toBeVisible();
+    await expect(wordCount).toHaveText("0 words");
+
+    const editor = page.getByTestId("plate-editor");
+    await editor.click();
+    await page.keyboard.type("Writing one");
+    await expect(wordCount).toHaveText("2 words");
+
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("short essay—well-crafted");
+    await expect(wordCount).toHaveText("5 words");
+
+    // Selecting a subset shows "<selected> / <total> words"
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.focus({
+        at: {
+          anchor: { path: [0, 0], offset: 0 },
+          focus: { path: [0, 0], offset: "Writing one".length },
+        },
+      });
+    });
+    await expect(wordCount).toHaveText("2 / 5 words");
+
+    // Collapsing selection returns to total word count
+    await page.keyboard.press("ArrowRight");
+    await expect(wordCount).toHaveText("5 words");
+  });
 });

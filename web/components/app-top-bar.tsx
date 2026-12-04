@@ -3,6 +3,7 @@
 import { History, LogOut } from "lucide-react";
 import { WaleLogo } from "@/components/wale-logo";
 import type { SaveStatus } from "@/lib/document/use-document-sync";
+import type { DocumentWordStats } from "@/lib/document/word-count";
 import { cn } from "@/lib/utils";
 
 /**
@@ -67,6 +68,36 @@ function SidebarPaneIcon({
   );
 }
 
+const READING_WPM = 225;
+
+function formatWordCountDisplay(
+  stats: DocumentWordStats,
+  selectionStats?: DocumentWordStats | null,
+): { label: string; tooltip: string } {
+  const totalWords = stats.words.toLocaleString();
+  const totalChars = stats.characters.toLocaleString();
+  const wordUnit = stats.words === 1 ? "word" : "words";
+  const charUnit = stats.characters === 1 ? "character" : "characters";
+  const readingNote =
+    stats.words > 0
+      ? ` · ~${Math.max(1, Math.ceil(stats.words / READING_WPM))} min read`
+      : "";
+
+  if (selectionStats && selectionStats.words > 0) {
+    const selectedWords = selectionStats.words.toLocaleString();
+    const selectedChars = selectionStats.characters.toLocaleString();
+    return {
+      label: `${selectedWords} / ${totalWords} ${wordUnit}`,
+      tooltip: `${selectedWords} of ${totalWords} ${wordUnit} selected · ${selectedChars} of ${totalChars} ${charUnit}${readingNote}`,
+    };
+  }
+
+  return {
+    label: `${totalWords} ${wordUnit}`,
+    tooltip: `${totalWords} ${wordUnit} · ${totalChars} ${charUnit}${readingNote}`,
+  };
+}
+
 /**
  * Persistent top application bar inspired by VS Code's title bar.
  * Houses the document identity on the left and unified layout panel toggles
@@ -75,6 +106,8 @@ function SidebarPaneIcon({
 export function AppTopBar({
   title,
   saveStatus,
+  wordStats,
+  selectionWordStats,
   leftOpen,
   rightOpen,
   onToggleLeft,
@@ -84,6 +117,8 @@ export function AppTopBar({
 }: {
   title?: string;
   saveStatus?: SaveStatus;
+  wordStats?: DocumentWordStats;
+  selectionWordStats?: DocumentWordStats | null;
   leftOpen: boolean;
   rightOpen: boolean;
   onToggleLeft: () => void;
@@ -91,6 +126,9 @@ export function AppTopBar({
   onRetrySave?: () => void;
   onOpenHistory?: () => void;
 }) {
+  const wordDisplay = wordStats
+    ? formatWordCountDisplay(wordStats, selectionWordStats)
+    : null;
   return (
     <header
       data-testid="app-top-bar"
@@ -158,12 +196,29 @@ export function AppTopBar({
         )}
       </div>
 
-      {/* Right: VS Code-style layout controls */}
+      {/* Right: always-visible word count + VS Code-style layout controls */}
       <div
         role="group"
         aria-label="Layout controls"
-        className="flex items-center gap-1"
+        className="flex shrink-0 items-center gap-1"
       >
+        {wordDisplay && (
+          <>
+            <span
+              data-testid="word-count"
+              title={wordDisplay.tooltip}
+              aria-label={wordDisplay.tooltip}
+              className="shrink-0 pr-1 text-[11px] tabular-nums text-muted-foreground/80"
+            >
+              {wordDisplay.label}
+            </span>
+            <span
+              aria-hidden="true"
+              className="mx-1 h-4 w-px bg-border"
+            />
+          </>
+        )}
+
         {onOpenHistory && (
           <button
             type="button"

@@ -25,6 +25,11 @@ import {
 } from "@/lib/document/comment-editor-ops";
 import type { CommentEdit, DocumentComment } from "@/lib/document/comments";
 import { useDocumentSync } from "@/lib/document/use-document-sync";
+import {
+  type DocumentWordStats,
+  getDocumentWordStats,
+  getTextWordStats,
+} from "@/lib/document/word-count";
 import { cn } from "@/lib/utils";
 import { Assistant } from "./assistant";
 
@@ -140,6 +145,9 @@ export function EditorPageClient({
   const paperRef = useRef<HTMLDivElement>(null);
   const [title, setTitle] = useState(initialTitle);
   const [selectionText, setSelectionText] = useState<string | undefined>();
+  const [wordStats, setWordStats] = useState<DocumentWordStats>(() =>
+    getDocumentWordStats(initialValue),
+  );
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -260,6 +268,7 @@ export function EditorPageClient({
   const handleExternalDocumentSync = useCallback(
     (doc: Value) => {
       lastEditorDocRef.current = canonicalJsonString(doc);
+      setWordStats(getDocumentWordStats(doc));
       setActiveAnchorIds(getActiveCommentIds(doc));
       setLayoutVersion((v) => v + 1);
       void refreshComments();
@@ -289,6 +298,7 @@ export function EditorPageClient({
       const canonical = canonicalJsonString(value);
       if (canonical === lastEditorDocRef.current) return;
       lastEditorDocRef.current = canonical;
+      setWordStats(getDocumentWordStats(value));
 
       const nextAnchorIds = getActiveCommentIds(value);
       setActiveAnchorIds((prev) => {
@@ -659,6 +669,11 @@ export function EditorPageClient({
     [activeCommentId, hoveredCommentId, startDraftComment],
   );
 
+  const selectionWordStats = useMemo(
+    () => getTextWordStats(selectionText),
+    [selectionText],
+  );
+
   const hasMarginRail = anchoredComments.length > 0 || draftComment !== null;
   const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
@@ -667,6 +682,8 @@ export function EditorPageClient({
       <AppTopBar
         title={title}
         saveStatus={saveStatus}
+        wordStats={wordStats}
+        selectionWordStats={selectionWordStats}
         leftOpen={leftOpen}
         rightOpen={rightOpen}
         onToggleLeft={toggleLeft}

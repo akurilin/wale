@@ -254,7 +254,7 @@ export async function documentExists(
   return rows.length > 0;
 }
 
-/** Loads a document's ID, title, Plate value, and persisted chat session in one query. */
+/** Loads a document's ID, title, Plate value, metadata, and persisted chat session in one query. */
 export async function readDocumentRecord(
   id: string,
   options: DocumentStorageOptions = {},
@@ -262,13 +262,14 @@ export async function readDocumentRecord(
   id: string;
   title: string;
   value: PlateValue;
+  meta: DocumentMeta;
   chatSession: PersistedChatSession;
 } | null> {
   const sql = getSql();
   const [row] = await sql<
-    Pick<DocumentRow, "id" | "title" | "doc" | "messages">[]
+    Pick<DocumentRow, "id" | "title" | "doc" | "meta" | "messages">[]
   >`
-    select id, title, doc, messages from documents
+    select id, title, doc, meta, messages from documents
     where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
     limit 1
   `;
@@ -277,6 +278,7 @@ export async function readDocumentRecord(
     id: row.id,
     title: row.title,
     value: normalizeDocument(row.doc),
+    meta: row.meta,
     chatSession: normalizePersistedChatSession(row.messages),
   };
 }

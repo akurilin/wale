@@ -1,98 +1,148 @@
-import type { AssistantDocumentContext, AssistantMode } from "./types";
+import type { UIMessage } from "ai";
+import type { AssistantDocumentContext } from "./types";
+
+const MAX_SIDEBAR_MESSAGES = 20;
+const MAX_SIDEBAR_CONTEXT_CHARS = 6_000;
 
 /**
- * Builds the shared assistant identity and operating constraints used for every
- * chat request. The model ID is the one actually serving this request, since
- * each document can pick a different OpenRouter model.
+ * Heading delimiting the highlighted passage inside comment prompts. Exported
+ * so the deterministic mock model stays in sync with the real prompt format.
  */
-const buildBaseChatPrompt = (modelId: string) =>
-  [
+export const HIGHLIGHTED_TEXT_HEADING = "Currently highlighted text:";
+
+/**
+ * Stable base identity and universal guardrails shared by every Wale surface
+ * (sidebar chat and inline margin comments). Kept free of per-request dynamic
+ * timestamps at the prefix so provider prompt caching can hit on the static
+ * instructions block.
+ */
+function buildBasePrompt(modelId: string): string {
+  return [
     "You are Wale, an AI writing assistant embedded in a document editor.",
     `You are running as the model "${modelId}", served through OpenRouter.`,
-    `The current time is ${new Date().toISOString()}.`,
     "Help the user with their writing clearly, accurately, and concisely.",
     "Use the provided document context when it is relevant, and say when context is missing instead of inventing it.",
+    "Only cite or insert URLs that came from the user, the current document, the sidebar conversation, or your web tool results—never invent URLs or placeholder links (such as `YOUR-USERNAME`).",
   ].join(" ");
+}
+
+function buildCurrentTimeNote(): string {
+  // Rounded to the minute and placed after static tool guidance so prompt
+  // prefixes stay cacheable across turns.
+  const now = new Date();
+  now.setSeconds(0, 0);
+  return `Current time: ${now.toISOString()}`;
+}
+
+function extractUIMessageText(message: UIMessage): string {
+  return message.parts
+    .filter(
+      (part): part is Extract<UIMessage["parts"][number], { type: "text" }> =>
+        part.type === "text" && typeof part.text === "string",
+    )
+    .map((part) => part.text.trim())
+    .filter((text) => text.length > 0)
+    .join("\n");
+}
 
 /**
- * Adds document-specific instructions and any focused editor context to the
- * base prompt. This keeps the tool guidance close to the context it depends on.
+ * Formats the active branch of a document's sidebar chat session into a
+ * bounded plain-text transcript for inline comment context. Lives here (server
+ * only) so client components importing `chat-session.ts` don't pull prompt code.
  */
-const buildChatContextPrompt = (
-  modelId: string,
-  documentContext: AssistantDocumentContext | undefined,
-  hasDocumentTools: boolean,
-  hasWebTools: boolean,
-) => {
-  const sections = [buildBaseChatPrompt(modelId)];
+export function formatSidebarChatContext(messages: UIMessage[]): string | null {
+  const recent = messages
+    .filter((m) => m.role === "user" || m.role === "assistant")
+    .slice(-MAX_SIDEBAR_MESSAGES);
 
-  if (hasDocumentTools) {
-    sections.push(
-      [
-        "The current document is available through tools.",
-        "Use read_document to inspect the canonical document before making document-specific claims.",
-        "Use edit_document to modify the document.",
-        "Do not claim an edit was made unless edit_document returned ok: true.",
-        "Use read_comments to inspect existing inline margin comments on the document.",
-        "Use add_comment to leave an inline margin comment anchored to an exact quotedText substring inside a block from read_document (never invent a blockId or quotedText), reply_to_comment to respond inside an existing comment thread, resolve_comment to resolve a comment thread, and delete_comment to permanently remove a comment thread (including unanchored comments). Do not claim a comment was added, resolved, or deleted unless the tool returned ok: true. When both editing text and adding comments in the same task, finish text edits before adding comments so anchors stay attached to the final wording.",
-        "Prefer semantic operations such as set_block_type, apply_mark, set_link, remove_link, insert_block, delete_block, and split_block using each block's stable id from read_document. To add clickable hyperlinks to text in a block, use set_link with the exact substring and URL (you can insert or update text first and then call set_link in the same or next edit_document call). If multiple sections or stanzas live inside one block separated by blank lines, use split_block before turning section titles into headings.",
-        "When replacing text, copy the exact expectedText from read_document so conflicts are detected cleanly.",
-      ].join(" "),
-    );
+  const lines: string[] = [];
+  for (const message of recent) {
+    const text = extractUIMessageText(message);
+    if (!text) continue;
+    const speaker = message.role === "user" ? "User" : "Wale";
+    lines.push(`${speaker}: ${text}`);
   }
 
-  if (hasWebTools) {
-    sections.push(
-      [
-        "You also have live web research tools powered by Firecrawl: web_search (search the web), read_webpage (fetch any http/https page as clean Markdown along with its outgoing links), and map_website (discover subpages and URLs on a website).",
-        "When the user asks you to inspect a webpage, GitHub profile, repository, documentation site, or look up online information, use these tools rather than guessing from memory. You can follow links returned by read_webpage or map_website in subsequent read_webpage calls to inspect deeper pages (such as individual repositories linked from a profile).",
-        "Only cite or insert URLs that came from the user, the current document, or your web tool results—never invent URLs.",
-      ].join(" "),
-    );
+  if (lines.length === 0) return null;
+
+  const joined = lines.join("\n\n");
+  if (joined.length <= MAX_SIDEBAR_CONTEXT_CHARS) {
+    return joined;
   }
 
-  if (!documentContext) {
-    return sections.join("\n\n");
-  }
+  return `...[earlier messages omitted]\n\n${joined.slice(-MAX_SIDEBAR_CONTEXT_CHARS)}`;
+}
 
-  sections.push("Document context:");
+/**
+ * Builds the system prompt for the sidebar chat surface.
+ * Capability instructions come directly from the mounted tool bundles so tool
+ * availability and prompt guidance cannot drift apart.
+ */
+export function buildChatSystemPrompt({
+  modelId,
+  capabilityInstructions,
+  documentContext,
+}: {
+  modelId: string;
+  capabilityInstructions: ReadonlyArray<string>;
+  documentContext?: AssistantDocumentContext;
+}): string {
+  const sections = [buildBasePrompt(modelId), ...capabilityInstructions];
 
-  if (documentContext.selectionText) {
-    sections.push(`Current selection:\n${documentContext.selectionText}`);
-  }
+  sections.push(buildCurrentTimeNote());
 
-  if (documentContext.excerpt) {
-    sections.push(`Document excerpt:\n${documentContext.excerpt}`);
+  if (documentContext) {
+    sections.push("Document context:");
+    if (documentContext.selectionText) {
+      sections.push(`Current selection:\n${documentContext.selectionText}`);
+    }
+    if (documentContext.excerpt) {
+      sections.push(`Document excerpt:\n${documentContext.excerpt}`);
+    }
   }
 
   return sections.join("\n\n");
-};
+}
 
 /**
- * Selects the prompt builder for the current assistant mode.
- * There is only one mode today, but the switch keeps future mode-specific
- * prompt logic from leaking into the route or runtime setup.
+ * Builds the system prompt for an inline margin comment ("Ask Wale") thread.
+ * Shares Wale's base identity, URL safety rule, and cross-surface capability
+ * instructions with the sidebar chat, while adding comment-scoped editing
+ * guidance, the highlighted span, recent sidebar context, and the full essay.
  */
-export function buildSystemPrompt({
-  mode,
+export function buildCommentSystemPrompt({
   modelId,
-  hasDocumentTools,
-  hasWebTools = false,
-  documentContext,
+  capabilityInstructions,
+  highlightedText,
+  essayMarkdown,
+  sidebarContext,
 }: {
-  mode: AssistantMode;
   modelId: string;
-  hasDocumentTools: boolean;
-  hasWebTools?: boolean;
-  documentContext?: AssistantDocumentContext;
-}) {
-  switch (mode) {
-    case "chat":
-      return buildChatContextPrompt(
-        modelId,
-        documentContext,
-        hasDocumentTools,
-        hasWebTools,
-      );
+  capabilityInstructions: ReadonlyArray<string>;
+  highlightedText: string;
+  essayMarkdown: string;
+  sidebarContext: string | null;
+}): string {
+  const sections = [
+    buildBasePrompt(modelId),
+    [
+      "You are responding inside an inline margin comment (like Google Docs). Keep replies brief, thoughtful, and directly tied to the highlighted passage.",
+      "When the writer asks you to rewrite, tighten, fix, rephrase, link, or modify the highlighted text, call the `replace_highlighted_text` tool with the exact replacement for that highlighted span (do not include surrounding unhighlighted text).",
+      "In `replace_highlighted_text`, inline Markdown such as `[link text](https://example.com)`, `**bold**`, `*italic*`, and `` `code` `` is automatically converted into rich clickable links and formatting in the editor.",
+      "When they are only asking a question or seeking feedback, answer concisely without calling the tool.",
+    ].join(" "),
+    ...capabilityInstructions,
+    buildCurrentTimeNote(),
+    `${HIGHLIGHTED_TEXT_HEADING}\n"""\n${highlightedText}\n"""`,
+  ];
+
+  if (sidebarContext) {
+    sections.push(
+      `Recent sidebar chat conversation for this document (the writer may reference details, links, or profiles discussed here):\n"""\n${sidebarContext}\n"""`,
+    );
   }
+
+  sections.push(`Full essay for context:\n"""\n${essayMarkdown}\n"""`);
+
+  return sections.join("\n\n");
 }

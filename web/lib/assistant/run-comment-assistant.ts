@@ -1,0 +1,175 @@
+import { generateText, isStepCount, tool } from "ai";
+import { z } from "zod";
+import {
+  appendCommentMessage,
+  type CommentEdit,
+  type DocumentComment,
+  readComment,
+} from "@/lib/document/comments";
+import { plateDocToMarkdown } from "@/lib/document/plate-to-markdown";
+import { readDocumentRecord } from "@/lib/document/storage";
+import { getActiveSessionMessages } from "./chat-session";
+import { resolveAssistantModel } from "./model";
+import { buildCommentSystemPrompt, formatSidebarChatContext } from "./prompt";
+import {
+  buildSharedCapabilities,
+  createUsageRecorder,
+  MAX_ASSISTANT_TOOL_STEPS,
+} from "./runtime";
+
+export type RunCommentAssistantInput = {
+  commentId: string;
+  temporary?: boolean;
+  highlightedText?: string;
+  model?: string;
+};
+
+export type RunCommentAssistantResult =
+  | {
+      ok: true;
+      comment: DocumentComment;
+      appliedEdit: CommentEdit | null;
+    }
+  | {
+      ok: false;
+      status: 404;
+      error: string;
+    };
+
+/**
+ * Runs Wale for a single inline margin comment thread.
+ *
+ * Shares model resolution, cross-surface capabilities (Firecrawl web tools),
+ * base prompt rules, step ceiling, and usage accounting with the sidebar
+ * assistant, while keeping comment-scoped editing (`replace_highlighted_text`)
+ * client-applied so native Cmd+Z and one-click Undo stay atomic.
+ *
+ * IMPORTANT: Never wire server-side document-mutating tools (`edit_document`,
+ * `reply_to_comment`, etc.) here. After this call returns, the client applies
+ * `appliedEdit` locally via `replaceCommentedRange` and calls `save()` with
+ * its live editor state, which would overwrite any server-side document edits.
+ */
+export async function runCommentAssistant({
+  commentId,
+  temporary = false,
+  highlightedText: requestedHighlight,
+  model: requestedModel,
+}: RunCommentAssistantInput): Promise<RunCommentAssistantResult> {
+  const comment = await readComment(commentId, { temporary });
+  if (!comment) {
+    return { ok: false, status: 404, error: "Comment not found." };
+  }
+
+  const record = await readDocumentRecord(comment.documentId, { temporary });
+  if (!record) {
+    return { ok: false, status: 404, error: "Document not found." };
+  }
+
+  const essayMarkdown = plateDocToMarkdown(record.value).trim();
+  const sidebarContext = formatSidebarChatContext(
+    getActiveSessionMessages(record.chatSession),
+  );
+  const highlightedText =
+    typeof requestedHighlight === "string" && requestedHighlight.length > 0
+      ? requestedHighlight
+      : comment.quotedText;
+
+  const { model, modelId } = resolveAssistantModel({
+    requestedModel,
+    selectedModel: record.meta.selectedModel,
+  });
+  const sharedCapabilities = buildSharedCapabilities();
+
+  let appliedEdit: CommentEdit | undefined;
+
+  const promptMessages: Array<{ role: "user" | "assistant"; content: string }> =
+    comment.messages.map((m) => ({
+      role: m.role,
+      content: m.content,
+    }));
+  if (promptMessages.length === 0 || promptMessages[0].role !== "user") {
+    promptMessages.unshift({
+      role: "user",
+      content: "Review the highlighted passage.",
+    });
+  }
+  if (promptMessages[promptMessages.length - 1].role !== "user") {
+    promptMessages.push({
+      role: "user",
+      content: "Please follow up on your comment above.",
+    });
+  }
+
+  const result = await generateText({
+    model,
+    instructions: buildCommentSystemPrompt({
+      modelId,
+      capabilityInstructions: sharedCapabilities.instructions,
+      highlightedText,
+      essayMarkdown,
+      sidebarContext,
+    }),
+    messages: promptMessages,
+    tools: {
+      ...sharedCapabilities.tools,
+      replace_highlighted_text: tool({
+        description:
+          "Propose a replacement for the exact text highlighted by this inline comment using prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Applied to the editor when the reply returns.",
+        inputSchema: z.object({
+          newText: z
+            .string()
+            .describe(
+              "Exact replacement for the highlighted span. Supports inline Markdown like [label](https://...) for real clickable hyperlinks.",
+            ),
+          summary: z
+            .string()
+            .optional()
+            .describe("Brief 3-8 word summary of the edit."),
+        }),
+        execute: async ({ newText, summary }) => {
+          appliedEdit = {
+            previousText: highlightedText,
+            newText,
+            summary,
+          };
+          return {
+            ok: true,
+            previousText: highlightedText,
+            newText,
+          };
+        },
+      }),
+    },
+    stopWhen: isStepCount(MAX_ASSISTANT_TOOL_STEPS),
+    onEnd: createUsageRecorder({
+      document: { id: comment.documentId, temporary },
+      modelId,
+    }),
+  });
+
+  const replyText =
+    result.text.trim() ||
+    (appliedEdit
+      ? appliedEdit.summary || "Updated the highlighted passage."
+      : "Let me know how you'd like to revise this passage.");
+
+  const updatedComment = await appendCommentMessage(
+    commentId,
+    {
+      role: "assistant",
+      content: replyText,
+      ...(appliedEdit ? { edit: appliedEdit } : {}),
+    },
+    { temporary },
+  );
+
+  if (!updatedComment) {
+    return { ok: false, status: 404, error: "Comment no longer exists." };
+  }
+
+  return {
+    ok: true,
+    comment: updatedComment,
+    appliedEdit: appliedEdit ?? null,
+  };
+}

@@ -6,6 +6,8 @@ import {
   parseAssistantRequest,
 } from "@/lib/assistant/types";
 
+export const maxDuration = 120;
+
 /**
  * Validates a chat request and forwards it into the assistant streaming
  * runtime. Client payload problems are mapped to 400s so only true server-side

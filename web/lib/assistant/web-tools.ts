@@ -240,6 +240,11 @@ type FirecrawlScrapeData = {
   };
 };
 
+const WEB_TOOLS_INSTRUCTIONS = [
+  "You have live web research tools powered by Firecrawl: web_search (search the web), read_webpage (fetch any http/https page as clean Markdown along with its outgoing links), and map_website (discover subpages and URLs on a website).",
+  "When the user asks you to inspect a webpage, GitHub profile, repository, documentation site, or look up online information, use these tools rather than guessing from memory. You can follow links returned by read_webpage or map_website in subsequent read_webpage calls to inspect deeper pages (such as individual repositories linked from a profile).",
+].join(" ");
+
 /**
  * Builds the Firecrawl-backed web research tools exposed to the assistant when
  * `FIRECRAWL_API_KEY` is configured. Returns `undefined` when unconfigured so
@@ -390,5 +395,21 @@ export function buildWebTools() {
         };
       },
     }),
+  };
+}
+
+/**
+ * Returns the Firecrawl web tools paired with their co-located prompt guidance
+ * so tool definitions and prompt instructions stay in lockstep across every
+ * assistant surface.
+ */
+export function buildWebCapabilities() {
+  const tools = buildWebTools();
+  if (!tools) {
+    return { tools: {}, instructions: [] as string[] };
+  }
+  return {
+    tools,
+    instructions: [WEB_TOOLS_INSTRUCTIONS],
   };
 }

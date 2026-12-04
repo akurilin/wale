@@ -4,6 +4,7 @@ import type {
 } from "@ai-sdk/provider";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
+import { HIGHLIGHTED_TEXT_HEADING } from "./prompt";
 
 /**
  * Builds the minimal token accounting payload the mock streaming responses need
@@ -317,7 +318,7 @@ export function createMockAssistantModel() {
         const systemText = getSystemText(prompt);
         const profileMatch = systemText.match(/https:\/\/github\.com\/[a-z0-9_-]+/i);
         const highlightedMatch = systemText.match(
-          /Currently highlighted text:\n"""\n([\s\S]*?)\n"""/,
+          new RegExp(`${HIGHLIGHTED_TEXT_HEADING}\\n"""\\n([\\s\\S]*?)\\n"""`),
         );
         const label = highlightedMatch?.[1]?.trim() || projectSlug;
         if (profileMatch) {

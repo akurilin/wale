@@ -9,17 +9,20 @@ import {
 
 export type CommentStatus = "open" | "resolved" | "deleted";
 
+/** Direct edit proposed by the assistant for a comment's highlighted span. */
+export type CommentEdit = {
+  previousText: string;
+  newText: string;
+  summary?: string;
+};
+
 export type CommentMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
   createdAt: string;
   /** Present when the assistant applied a direct edit to the highlighted span. */
-  edit?: {
-    previousText: string;
-    newText: string;
-    summary?: string;
-  };
+  edit?: CommentEdit;
 };
 
 export type DocumentComment = {

@@ -23,7 +23,7 @@ import {
   removeCommentMark,
   replaceCommentedRange,
 } from "@/lib/document/comment-editor-ops";
-import type { DocumentComment } from "@/lib/document/comments";
+import type { CommentEdit, DocumentComment } from "@/lib/document/comments";
 import { useDocumentSync } from "@/lib/document/use-document-sync";
 import { cn } from "@/lib/utils";
 import { Assistant } from "./assistant";
@@ -376,11 +376,7 @@ export function EditorPageClient({
         if (chatRes.ok) {
           const { comment, appliedEdit } = (await chatRes.json()) as {
             comment: DocumentComment;
-            appliedEdit: {
-              previousText: string;
-              newText: string;
-              summary?: string;
-            } | null;
+            appliedEdit: CommentEdit | null;
           };
 
           setComments((prev) =>

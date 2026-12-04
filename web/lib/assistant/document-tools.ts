@@ -169,6 +169,17 @@ const commentIdInputSchema = z.object({
     .describe("ID of the comment thread from read_comments or add_comment."),
 });
 
+const DOCUMENT_TOOLS_INSTRUCTIONS = [
+  "The current document is available through tools.",
+  "Use read_document to inspect the canonical document before making document-specific claims.",
+  "Use edit_document to modify the document.",
+  "Do not claim an edit was made unless edit_document returned ok: true.",
+  "Use read_comments to inspect existing inline margin comments on the document.",
+  "Use add_comment to leave an inline margin comment anchored to an exact quotedText substring inside a block from read_document (never invent a blockId or quotedText), reply_to_comment to respond inside an existing comment thread, resolve_comment to resolve a comment thread, and delete_comment to permanently remove a comment thread (including unanchored comments). Do not claim a comment was added, resolved, or deleted unless the tool returned ok: true. When both editing text and adding comments in the same task, finish text edits before adding comments so anchors stay attached to the final wording.",
+  "Prefer semantic operations such as set_block_type, apply_mark, set_link, remove_link, insert_block, delete_block, and split_block using each block's stable id from read_document. To add clickable hyperlinks to text in a block, use set_link with the exact substring and URL (you can insert or update text first and then call set_link in the same or next edit_document call). If multiple sections or stanzas live inside one block separated by blank lines, use split_block before turning section titles into headings.",
+  "When replacing text, copy the exact expectedText from read_document so conflicts are detected cleanly.",
+].join(" ");
+
 /**
  * Builds the per-document tool bundle exposed to the model.
  * The tools close over the current document handle so the assistant runtime
@@ -240,5 +251,16 @@ export function buildDocumentTools(document: AssistantDocumentHandle) {
           temporary: document.temporary,
         }),
     }),
+  };
+}
+
+/**
+ * Returns the per-document tool bundle paired with its co-located prompt
+ * instructions so sidebar tool availability and prompt guidance cannot drift.
+ */
+export function buildDocumentCapabilities(document: AssistantDocumentHandle) {
+  return {
+    tools: buildDocumentTools(document),
+    instructions: [DOCUMENT_TOOLS_INSTRUCTIONS],
   };
 }

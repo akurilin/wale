@@ -21,14 +21,39 @@ export const defaultModelId = useMockAssistantModel
   : DEFAULT_MODEL_ID;
 
 /**
+ * Resolves the effective model ID and runtime instance from an optional
+ * per-request override, an optional saved document model selection, and the
+ * global default. When the deterministic mock model is active, `modelId`
+ * always reports `MOCK_MODEL_ID` so prompts and usage records stay accurate.
+ */
+export function resolveAssistantModel({
+  requestedModel,
+  selectedModel,
+}: {
+  requestedModel?: string;
+  selectedModel?: string;
+} = {}) {
+  if (useMockAssistantModel) {
+    return {
+      modelId: MOCK_MODEL_ID,
+      model: createMockAssistantModel(),
+    };
+  }
+
+  const modelId =
+    requestedModel?.trim() || selectedModel?.trim() || DEFAULT_MODEL_ID;
+  return {
+    modelId,
+    model: openrouter(modelId, { usage: { include: true } }),
+  };
+}
+
+/**
  * Creates a model instance for the given OpenRouter model ID (for example
  * "anthropic/claude-haiku-5.5"). Usage accounting is switched on so each
  * response reports its actual dollar cost, which run-assistant records per
  * document. When the mock model is active the ID is ignored.
  */
 export function createModel(modelId?: string) {
-  if (useMockAssistantModel) {
-    return createMockAssistantModel();
-  }
-  return openrouter(modelId ?? DEFAULT_MODEL_ID, { usage: { include: true } });
+  return resolveAssistantModel({ requestedModel: modelId }).model;
 }

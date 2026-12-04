@@ -1,87 +1,64 @@
+import { convertToModelMessages, isStepCount, streamText } from "ai";
+import { readDocumentMeta } from "@/lib/document/storage";
+import { buildDocumentCapabilities } from "./document-tools";
+import { resolveAssistantModel } from "./model";
+import { buildChatSystemPrompt } from "./prompt";
 import {
-  convertToModelMessages,
-  isStepCount,
-  type ProviderMetadata,
-  streamText,
-} from "ai";
-import { updateDocumentMeta } from "@/lib/document/storage";
-import { buildDocumentTools } from "./document-tools";
-import { createModel, defaultModelId } from "./model";
-import { buildSystemPrompt } from "./prompt";
+  buildSharedCapabilities,
+  createUsageRecorder,
+  MAX_ASSISTANT_TOOL_STEPS,
+} from "./runtime";
 import type { AssistantRequest } from "./types";
-import { buildWebTools } from "./web-tools";
 
 /**
- * Reads the dollar cost OpenRouter attached to one model step via usage
- * accounting (`providerMetadata.openrouter.usage.cost`). Returns 0 when the
- * step carries no cost, such as with the mock model.
- */
-function getOpenRouterCost(metadata: ProviderMetadata | undefined): number {
-  const usage = metadata?.openrouter?.usage as { cost?: unknown } | undefined;
-  return typeof usage?.cost === "number" ? usage.cost : 0;
-}
-
-/**
- * Converts a validated assistant request into a streaming model call.
- * This is the single place where prompt construction, tool wiring, and the
- * model runtime come together before the API route returns a stream response.
+ * Converts a validated sidebar assistant request into a streaming model call.
+ * Composes per-document editing capabilities with the shared cross-surface
+ * assistant runtime (model resolution, web tools, prompt, and usage ledger).
  */
 export async function runAssistant(request: AssistantRequest) {
   const messages = await convertToModelMessages(request.messages);
-  const documentTools = request.document
-    ? buildDocumentTools(request.document)
+  const documentCapabilities = request.document
+    ? buildDocumentCapabilities(request.document)
     : undefined;
-  const webTools = buildWebTools();
-  const tools =
-    documentTools || webTools
-      ? {
-          ...documentTools,
-          ...webTools,
-        }
-      : undefined;
+  const sharedCapabilities = buildSharedCapabilities();
 
-  const modelId = request.model ?? defaultModelId;
-  const model = createModel(modelId);
+  const mergedTools = {
+    ...documentCapabilities?.tools,
+    ...sharedCapabilities.tools,
+  };
+  const tools = Object.keys(mergedTools).length > 0 ? mergedTools : undefined;
+  const capabilityInstructions = [
+    ...(documentCapabilities?.instructions ?? []),
+    ...sharedCapabilities.instructions,
+  ];
+
+  // Respect the document's saved model selection if a caller omits `model`.
+  let selectedModel: string | undefined;
+  if (!request.model && request.document) {
+    const meta = await readDocumentMeta(request.document.id, {
+      temporary: request.document.temporary,
+    }).catch(() => undefined);
+    selectedModel = meta?.selectedModel;
+  }
+
+  const { model, modelId } = resolveAssistantModel({
+    requestedModel: request.model,
+    selectedModel,
+  });
 
   return streamText({
     model,
     messages,
-    instructions: buildSystemPrompt({
-      ...request,
+    instructions: buildChatSystemPrompt({
       modelId,
-      hasDocumentTools: Boolean(documentTools),
-      hasWebTools: Boolean(webTools),
+      capabilityInstructions,
+      documentContext: request.documentContext,
     }),
     tools,
-    stopWhen: tools ? isStepCount(20) : undefined,
-    // `usage` is summed across every step of the tool loop.
-    onEnd: ({ usage, steps }) => {
-      if (!request.document) return;
-
-      const inputTokens = usage.inputTokens ?? 0;
-      const outputTokens = usage.outputTokens ?? 0;
-      if (inputTokens === 0 && outputTokens === 0) return;
-
-      // A tool-using reply spans several model steps, each billed separately.
-      const costUsd = steps.reduce(
-        (sum, step) => sum + getOpenRouterCost(step.providerMetadata),
-        0,
-      );
-
-      updateDocumentMeta(
-        request.document.id,
-        { temporary: request.document.temporary },
-        (meta) => {
-          const existing = meta.usage[modelId];
-          meta.usage[modelId] = {
-            inputTokens: (existing?.inputTokens ?? 0) + inputTokens,
-            outputTokens: (existing?.outputTokens ?? 0) + outputTokens,
-            costUsd: (existing?.costUsd ?? 0) + costUsd,
-          };
-        },
-      ).catch((err) => {
-        console.error("Failed to update document usage metadata:", err);
-      });
-    },
+    stopWhen: tools ? isStepCount(MAX_ASSISTANT_TOOL_STEPS) : undefined,
+    onEnd: createUsageRecorder({
+      document: request.document,
+      modelId,
+    }),
   });
 }

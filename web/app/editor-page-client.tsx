@@ -4,6 +4,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { useRouter } from "next/navigation";
 import type { TRange, Value } from "platejs";
 import { type PlateEditor, usePlateEditor } from "platejs/react";
+import { ArticleChecklist } from "@/components/article-checklist";
+import type { Checklist } from "@/lib/document/envelope";
+import { useChecklist } from "@/lib/document/use-checklist";
 import { AppTopBar } from "@/components/app-top-bar";
 import { DocumentHistoryModal } from "@/components/document-history-modal";
 import { CommentInteractionProvider } from "@/components/editor/comment-context";
@@ -141,6 +144,7 @@ export function EditorPageClient({
   initialTitle,
   initialValue,
   initialComments,
+  initialChecklist,
   initialChatSession,
   useTempStorage,
 }: {
@@ -148,6 +152,7 @@ export function EditorPageClient({
   initialTitle: string;
   initialValue: Value;
   initialComments: DocumentComment[];
+  initialChecklist?: Checklist;
   initialChatSession: PersistedChatSession;
   useTempStorage: boolean;
 }) {
@@ -306,6 +311,16 @@ export function EditorPageClient({
       useTempStorage,
       onExternalSync: handleExternalDocumentSync,
     });
+
+  const checklist = useChecklist(docId, useTempStorage, initialChecklist);
+  const saveChecklist = checklist.save;
+  const checklistFailed = checklist.status === "error" || checklist.status === "expired";
+  const articleStatus = checklistFailed || saveStatus === "saved"
+    ? checklist.status
+    : saveStatus;
+  const saveArticle = useCallback(async () => {
+    await Promise.all([save(), saveChecklist()]);
+  }, [save, saveChecklist]);
 
   const handleAssistantRunEnd = useCallback(() => {
     void syncFromServer().then(() => refreshComments());
@@ -648,7 +663,7 @@ export function EditorPageClient({
       setPanel(null);
       if (targetId === docId) return;
       try {
-        await save();
+        await saveArticle();
       } catch {
         // Keep the editor mounted whenever a flush fails so unsaved prose is
         // never silently discarded (top bar shows Retry / Sign in).
@@ -660,7 +675,7 @@ export function EditorPageClient({
       }
       navigateToDoc(targetId);
     },
-    [docId, save, navigateToDoc, navigateHome],
+    [docId, saveArticle, navigateToDoc, navigateHome],
   );
 
   const handleDeletedActiveDoc = useCallback(
@@ -680,8 +695,8 @@ export function EditorPageClient({
   }, [save]);
 
   const handleRetrySave = useCallback(() => {
-    void save().catch(() => {});
-  }, [save]);
+    void saveArticle().catch(() => {});
+  }, [saveArticle]);
 
   const commentInteraction = useMemo(
     () => ({
@@ -712,7 +727,8 @@ export function EditorPageClient({
     <div className="flex h-dvh flex-col">
       <AppTopBar
         title={title}
-        saveStatus={saveStatus}
+        taskCount={checklist.value.tasks.filter((task) => !task.done).length}
+        saveStatus={articleStatus}
         wordStats={wordStats}
         selectionWordStats={selectionWordStats}
         leftOpen={showDocuments}
@@ -724,6 +740,14 @@ export function EditorPageClient({
         onToggleRight={toggleRight}
         onRetrySave={handleRetrySave}
         onOpenHistory={handleOpenHistory}
+      />
+
+      <ArticleChecklist
+        compact={compact}
+        value={checklist.value}
+        onChange={checklist.update}
+        onClose={checklist.autosave}
+        onOpen={() => setPanel(null)}
       />
 
       <div className="relative flex min-h-0 flex-1">
@@ -739,7 +763,7 @@ export function EditorPageClient({
               useTempStorage={useTempStorage}
               onSelectDoc={handleSelectDoc}
               onRenameActive={setTitle}
-              onBeforeDeleteActive={save}
+              onBeforeDeleteActive={saveArticle}
               onDeletedActive={handleDeletedActiveDoc}
             />
           </div>

@@ -9,11 +9,23 @@ export type ModelUsage = {
   costUsd?: number;
 };
 
+export type ArticleTask = {
+  id: string;
+  text: string;
+  done: boolean;
+};
+
+export type Checklist = {
+  tasks: ArticleTask[];
+  notes: string;
+};
+
 /**
  * Metadata stored beside the Plate document in the `documents.meta` column:
- * token usage per model and the model the user picked for this document.
+ * assistant settings, usage and the article checklist.
  */
 export type DocumentMeta = {
   usage: Record<string, ModelUsage>;
   selectedModel?: string;
+  checklist?: Checklist;
 };

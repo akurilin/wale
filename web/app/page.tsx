@@ -63,6 +63,7 @@ export default async function Home({
       initialTitle={record.title}
       initialValue={record.value}
       initialComments={initialComments}
+      initialChecklist={record.meta.checklist}
       initialChatSession={record.chatSession}
       useTempStorage={useTempStorage}
     />

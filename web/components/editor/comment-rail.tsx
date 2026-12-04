@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { DocumentComment } from "@/lib/document/comments";
+import { useSheetKeyboard } from "@/components/use-sheet-keyboard";
 import { cn } from "@/lib/utils";
 
 const CARD_GAP = 12;
@@ -713,28 +714,7 @@ export function CommentRail({
     [],
   );
 
-  // iOS shrinks the visual viewport when the keyboard opens, while
-  // fixed elements still use the full layout viewport.
-  useLayoutEffect(() => {
-    const viewport = window.visualViewport;
-    const sheet = railRef.current;
-    if (!open || !viewport || !sheet) return;
-
-    const fitKeyboard = () => {
-      const bottom = window.innerHeight - viewport.height - viewport.offsetTop;
-      sheet.style.bottom = `${Math.max(0, bottom)}px`;
-      sheet.style.maxHeight = `min(60dvh, ${viewport.height}px)`;
-    };
-    fitKeyboard();
-    viewport.addEventListener("resize", fitKeyboard);
-    viewport.addEventListener("scroll", fitKeyboard);
-    return () => {
-      viewport.removeEventListener("resize", fitKeyboard);
-      viewport.removeEventListener("scroll", fitKeyboard);
-      sheet.style.bottom = "";
-      sheet.style.maxHeight = "";
-    };
-  }, [open]);
+  useSheetKeyboard(railRef, open);
 
   // A tapped highlight can be far down the list. Scroll just the sheet
   // so the reader keeps their place in the document.

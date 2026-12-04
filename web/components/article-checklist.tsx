@@ -1,0 +1,154 @@
+"use client";
+
+import { ChevronRight, Plus, X } from "lucide-react";
+import { useRef, useState } from "react";
+import type { ArticleTask, Checklist } from "@/lib/document/envelope";
+import { useSheetKeyboard } from "./use-sheet-keyboard";
+
+export function ArticleChecklist({
+  compact,
+  value,
+  onChange,
+  onOpen,
+  onClose,
+}: {
+  compact: boolean;
+  value: Checklist;
+  onChange: (value: Checklist) => void;
+  onOpen: () => void;
+  onClose: () => void;
+}) {
+  const sheet = useRef<HTMLDivElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  useSheetKeyboard(sheet, compact && open);
+
+  const pending = value.tasks.filter((task) => !task.done);
+  const completed = value.tasks.filter((task) => task.done);
+
+  function addTask() {
+    const text = draft.trim();
+    if (!text) return;
+    const task = { id: crypto.randomUUID(), text, done: false };
+    onChange({ ...value, tasks: [...value.tasks, task] });
+    setDraft("");
+    input.current?.focus();
+  }
+
+  function taskRow(task: ArticleTask) {
+    return (
+      <li key={task.id} className="group flex items-start gap-2">
+        <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3 py-2 max-lg:py-3">
+          <input
+            type="checkbox"
+            checked={task.done}
+            className="mt-0.5 size-4 shrink-0 cursor-pointer accent-[#129472] max-lg:size-5"
+            onChange={() => {
+              const tasks = value.tasks.map((item) =>
+                item.id === task.id ? { ...item, done: !item.done } : item,
+              );
+              onChange({ ...value, tasks });
+            }}
+          />
+          <span className={task.done ? "text-muted-foreground line-through" : ""}>
+            {task.text}
+          </span>
+        </label>
+        <button
+          type="button"
+          aria-label={`Remove ${task.text}`}
+          className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:text-destructive focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
+          onClick={() => onChange({
+            ...value,
+            tasks: value.tasks.filter((item) => item.id !== task.id),
+          })}
+        >
+          <X className="size-4" />
+        </button>
+      </li>
+    );
+  }
+
+  return (
+    <div
+      ref={sheet}
+      id="article-checklist"
+      popover="auto"
+      role="dialog"
+      aria-labelledby="checklist-title"
+      onToggle={(event) => {
+        const visible = event.newState === "open";
+        setOpen(visible);
+        if (visible) {
+          onOpen();
+          if (!compact) input.current?.focus();
+        } else {
+          onClose();
+        }
+      }}
+      className="fixed inset-auto top-12 right-24 m-0 max-h-[80dvh] w-88 overflow-y-auto overscroll-contain rounded-xl border bg-background px-4 pb-4 text-sm wrap-anywhere text-foreground shadow-xl max-lg:inset-x-0 max-lg:top-auto max-lg:bottom-0 max-lg:w-full max-lg:rounded-b-none max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] max-lg:text-base max-lg:backdrop:bg-black/15"
+    >
+      <div className="sticky top-0 z-10 flex items-center gap-2 border-b bg-background py-2">
+        <h2 id="checklist-title" className="font-semibold">Checklist</h2>
+        {pending.length > 0 && (
+          <span className="text-xs text-muted-foreground">{pending.length} left</span>
+        )}
+        <button
+          type="button"
+          popoverTarget="article-checklist"
+          popoverTargetAction="hide"
+          aria-label="Close checklist"
+          className="ml-auto grid size-8 cursor-pointer place-items-center rounded-md text-muted-foreground hover:bg-accent max-lg:size-10"
+        >
+          <X className="size-4" />
+        </button>
+      </div>
+      <ul className="mt-2">{pending.map(taskRow)}</ul>
+      <form
+        className="flex items-center gap-2 rounded-lg border px-2 focus-within:border-ring"
+        onSubmit={(event) => {
+          event.preventDefault();
+          addTask();
+        }}
+      >
+        <input
+          ref={input}
+          aria-label="New task"
+          placeholder="Add a task…"
+          className="min-w-0 flex-1 py-2 outline-none"
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <button
+          type="submit"
+          aria-label="Add task"
+          disabled={!draft.trim()}
+          className="grid size-8 cursor-pointer place-items-center rounded-md text-primary hover:bg-accent disabled:cursor-default disabled:text-muted-foreground max-lg:size-10"
+        >
+          <Plus className="size-4" />
+        </button>
+      </form>
+      {completed.length > 0 && (
+        <details className="group/completed mt-2">
+          <summary className="flex cursor-pointer items-center gap-1 py-2 text-xs text-muted-foreground">
+            <ChevronRight className="size-4 group-open/completed:rotate-90" />
+            Completed ({completed.length})
+          </summary>
+          <ul>{completed.map(taskRow)}</ul>
+        </details>
+      )}
+      <label className="mt-4 block border-t pt-3 text-sm font-medium">
+        Notes
+        <textarea
+          rows={4}
+          className="mt-2 block w-full resize-y rounded-lg border p-2 font-normal outline-none focus:border-ring max-lg:text-base"
+          placeholder="Ideas for later…"
+          value={value.notes}
+          onChange={(event) => onChange({ ...value, notes: event.target.value })}
+          onBlur={onClose}
+        />
+      </label>
+    </div>
+  );
+}

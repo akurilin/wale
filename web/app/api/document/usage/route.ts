@@ -12,7 +12,7 @@ const INVALID_ID = NextResponse.json(
   { status: 400 },
 );
 
-/** Returns the metadata envelope for a document, primarily token usage. */
+/** Keep the usage poll small even when an article has extensive notes. */
 export const GET = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
   const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
@@ -22,7 +22,7 @@ export const GET = withAuth(async (req: NextRequest) => {
 
   try {
     const meta = await readDocumentMeta(id, { temporary: useTempStorage });
-    return NextResponse.json(meta);
+    return NextResponse.json({ usage: meta.usage, selectedModel: meta.selectedModel });
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
       return NextResponse.json({ error: "Document not found." }, { status: 404 });

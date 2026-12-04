@@ -24,7 +24,7 @@ export function getDocumentApiUrl(
 }
 
 // Fetch spec cap on in-flight `keepalive` request bodies (64 KiB).
-const KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024;
+export const KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024;
 
 /** Persists the current Plate document through the API route. */
 export async function saveDocumentToApi(

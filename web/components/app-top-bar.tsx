@@ -1,6 +1,6 @@
 "use client";
 
-import { History, LogOut, MessageSquare } from "lucide-react";
+import { History, ListChecks, LogOut, MessageSquare } from "lucide-react";
 import { WaleLogo } from "@/components/wale-logo";
 import type { SaveStatus } from "@/lib/document/use-document-sync";
 import type { DocumentWordStats } from "@/lib/document/word-count";
@@ -112,6 +112,7 @@ export function AppTopBar({
   rightOpen,
   onToggleLeft,
   onToggleRight,
+  taskCount,
   commentCount = 0,
   commentsOpen,
   onToggleComments,
@@ -126,6 +127,7 @@ export function AppTopBar({
   rightOpen: boolean;
   onToggleLeft: () => void;
   onToggleRight: () => void;
+  taskCount?: number;
   commentCount?: number;
   commentsOpen?: boolean;
   onToggleComments?: () => void;
@@ -223,6 +225,23 @@ export function AppTopBar({
               className="max-lg:hidden mx-1 h-4 w-px bg-border"
             />
           </>
+        )}
+
+        {taskCount !== undefined && (
+          <button
+            type="button"
+            popoverTarget="article-checklist"
+            aria-label={`Checklist (${taskCount} open)`}
+            title="Article checklist"
+            className="relative flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground lg:gap-1 lg:px-1.5"
+          >
+            <ListChecks className="size-4" />
+            {taskCount > 0 && (
+              <span className="min-w-4 rounded-full bg-[#A83353] px-1 text-[10px] leading-4 text-white max-lg:absolute max-lg:top-0 max-lg:right-0">
+                {taskCount}
+              </span>
+            )}
+          </button>
         )}
 
         {onToggleComments && (

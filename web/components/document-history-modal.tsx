@@ -216,11 +216,11 @@ export function DocumentHistoryModal({
             </p>
           </div>
         ) : (
-          <div className="flex min-h-0 flex-1">
+          <div className="flex min-h-0 flex-1 max-sm:flex-col">
             {/* Revision list */}
             <div
               data-testid="history-revision-list"
-              className="w-64 shrink-0 overflow-y-auto border-r border-border py-1"
+              className="w-64 max-sm:w-full max-sm:max-h-40 shrink-0 overflow-y-auto border-r border-border py-1"
             >
               {revisions.map((rev) => {
                 const isSelected = rev.id === selectedId;
@@ -261,7 +261,7 @@ export function DocumentHistoryModal({
             </div>
 
             {/* Preview pane */}
-            <div className="flex min-w-0 flex-1 flex-col">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
               <div
                 data-testid="history-preview"
                 className="flex-1 overflow-y-auto p-5 text-sm leading-relaxed whitespace-pre-wrap text-foreground"

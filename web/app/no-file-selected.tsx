@@ -78,7 +78,7 @@ export function NoFileSelected({
   if (!resolved) return null;
 
   return (
-    <div className="flex h-screen flex-col">
+    <div className="flex h-dvh flex-col">
       <AppTopBar
         leftOpen={leftOpen}
         rightOpen={rightOpen}
@@ -87,7 +87,7 @@ export function NoFileSelected({
       />
       <div className="flex min-h-0 flex-1">
         {leftOpen && (
-          <div className="w-[220px] shrink-0 border-r border-border bg-sidebar">
+          <div className="w-[220px] max-lg:w-full shrink-0 border-r border-border bg-sidebar">
             <FileExplorer
               activeDocId={null}
               useTempStorage={useTempStorage}
@@ -97,7 +97,7 @@ export function NoFileSelected({
         )}
         <div className="wale-canvas flex-1" />
         {rightOpen && (
-          <div className="w-[360px] shrink-0 border-l border-border bg-background" />
+          <div className="max-lg:hidden w-[360px] shrink-0 border-l border-border bg-background" />
         )}
       </div>
     </div>

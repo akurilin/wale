@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import type { TRange, Value } from "platejs";
 import { type PlateEditor, usePlateEditor } from "platejs/react";
@@ -35,6 +35,16 @@ import { Assistant } from "./assistant";
 
 const LAST_DOC_KEY = "wale:lastOpenedDocId";
 const LAYOUT_STORAGE_KEY = "wale:layout";
+
+// Match Tailwind's max-lg breakpoint without persisting phone choices.
+const COMPACT_QUERY = "(width < 64rem)";
+type MobilePanel = "documents" | "assistant" | "comments";
+
+function subscribeToWidth(update: () => void) {
+  const media = window.matchMedia(COMPACT_QUERY);
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
+}
 
 type PageWidthMode = "narrow" | "medium" | "full";
 
@@ -148,6 +158,16 @@ export function EditorPageClient({
   const [wordStats, setWordStats] = useState<DocumentWordStats>(() =>
     getDocumentWordStats(initialValue),
   );
+  const compact = useSyncExternalStore(
+    subscribeToWidth,
+    () => window.matchMedia(COMPACT_QUERY).matches,
+    () => false,
+  );
+  const [panel, setPanel] = useState<MobilePanel | null>(null);
+  const togglePanel = useCallback((name: MobilePanel) => {
+    setPanel((current) => (current === name ? null : name));
+  }, []);
+
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -186,20 +206,22 @@ export function EditorPageClient({
   }, []);
 
   const toggleLeft = useCallback(() => {
+    if (compact) return togglePanel("documents");
     setLeftOpen((prev) => {
       const next = !prev;
       persistLayout({ leftOpen: next, rightOpen, pageWidth });
       return next;
     });
-  }, [pageWidth, persistLayout, rightOpen]);
+  }, [compact, pageWidth, persistLayout, rightOpen, togglePanel]);
 
   const toggleRight = useCallback(() => {
+    if (compact) return togglePanel("assistant");
     setRightOpen((prev) => {
       const next = !prev;
       persistLayout({ leftOpen, rightOpen: next, pageWidth });
       return next;
     });
-  }, [leftOpen, pageWidth, persistLayout]);
+  }, [compact, leftOpen, pageWidth, persistLayout, togglePanel]);
 
   const cyclePageWidth = useCallback(() => {
     setPageWidth((prev) => {
@@ -338,12 +360,14 @@ export function EditorPageClient({
     clearDraftCommentMark(editor);
     applyDraftCommentMark(editor, range);
     setDraftComment({ range, quotedText });
+    if (compact) setPanel("comments");
     setActiveCommentId(null);
     setLayoutVersion((v) => v + 1);
-  }, [editor]);
+  }, [compact, editor]);
 
   const cancelDraftComment = useCallback(() => {
     clearDraftCommentMark(editor);
+    setPanel(null);
     setDraftComment(null);
     setLayoutVersion((v) => v + 1);
   }, [editor]);
@@ -621,6 +645,7 @@ export function EditorPageClient({
 
   const handleSelectDoc = useCallback(
     async (targetId: string | null) => {
+      setPanel(null);
       if (targetId === docId) return;
       try {
         await save();
@@ -662,11 +687,14 @@ export function EditorPageClient({
     () => ({
       activeCommentId,
       hoveredCommentId,
-      selectComment: setActiveCommentId,
+      selectComment: (id: string | null) => {
+        setActiveCommentId(id);
+        if (compact && id) setPanel("comments");
+      },
       hoverComment: setHoveredCommentId,
       startDraftComment,
     }),
-    [activeCommentId, hoveredCommentId, startDraftComment],
+    [activeCommentId, compact, hoveredCommentId, startDraftComment],
   );
 
   const selectionWordStats = useMemo(
@@ -675,26 +703,37 @@ export function EditorPageClient({
   );
 
   const hasMarginRail = anchoredComments.length > 0 || draftComment !== null;
+  const showDocuments = compact ? panel === "documents" : leftOpen;
+  const showAssistant = compact ? panel === "assistant" : rightOpen;
+  const showComments = compact && panel === "comments";
   const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
   return (
-    <div className="flex h-screen flex-col">
+    <div className="flex h-dvh flex-col">
       <AppTopBar
         title={title}
         saveStatus={saveStatus}
         wordStats={wordStats}
         selectionWordStats={selectionWordStats}
-        leftOpen={leftOpen}
-        rightOpen={rightOpen}
+        leftOpen={showDocuments}
+        rightOpen={showAssistant}
+        commentCount={anchoredComments.length}
+        commentsOpen={showComments}
+        onToggleComments={() => togglePanel("comments")}
         onToggleLeft={toggleLeft}
         onToggleRight={toggleRight}
         onRetrySave={handleRetrySave}
         onOpenHistory={handleOpenHistory}
       />
 
-      <div className="flex min-h-0 flex-1">
-        {leftOpen && (
-          <div className="w-[220px] shrink-0 border-r border-border bg-sidebar">
+      <div className="relative flex min-h-0 flex-1">
+        {showDocuments && (
+          <div
+            className={cn(
+              "w-[220px] shrink-0 border-r border-border bg-sidebar",
+              compact ? "absolute inset-0 z-30 w-full" : "max-lg:hidden",
+            )}
+          >
             <FileExplorer
               activeDocId={docId}
               useTempStorage={useTempStorage}
@@ -706,9 +745,12 @@ export function EditorPageClient({
           </div>
         )}
 
-        <div className="relative flex min-w-0 flex-1 flex-col">
+        <div
+          className="relative flex min-w-0 flex-1 flex-col"
+          inert={compact && (showDocuments || showAssistant)}
+        >
           <div
-            className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10"
+            className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10 max-lg:p-0"
             onClick={() => setActiveCommentId(null)}
           >
             <CommentInteractionProvider value={commentInteraction}>
@@ -745,7 +787,7 @@ export function EditorPageClient({
                     }}
                     title={`Page width: ${widthConfig.label} — click for ${widthConfig.nextLabel}`}
                     aria-label={`Page width: ${widthConfig.label}`}
-                    className="absolute top-3 right-3 z-10 inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground select-none"
+                    className="max-lg:hidden absolute top-3 right-3 z-10 inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground select-none"
                   >
                     <PageWidthIcon mode={pageWidth} />
                   </button>
@@ -756,8 +798,11 @@ export function EditorPageClient({
                   />
                 </div>
 
-                {hasMarginRail && (
+                {(hasMarginRail || showComments) && (
                   <CommentRail
+                    compact={compact}
+                    open={showComments}
+                    onClose={() => setPanel(null)}
                     paperRef={paperRef}
                     comments={anchoredComments}
                     draftQuotedText={draftComment?.quotedText ?? null}
@@ -787,7 +832,8 @@ export function EditorPageClient({
         <div
           className={cn(
             "w-[360px] shrink-0 border-l border-border",
-            !rightOpen && "hidden",
+            compact ? "absolute inset-0 z-30 w-full bg-background" : "max-lg:hidden",
+            !showAssistant && "hidden",
           )}
         >
           <Assistant

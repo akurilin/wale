@@ -217,14 +217,14 @@ export function FileExplorer({
                   onChange={(e) => setRenameValue(e.target.value)}
                   onBlur={commitRename}
                   onKeyDown={handleRenameKeyDown}
-                  className="min-w-0 flex-1 rounded border border-ring bg-background px-1.5 py-0.5 text-sm text-foreground outline-none"
+                  className="min-w-0 flex-1 rounded border border-ring bg-background px-1.5 py-0.5 text-sm max-lg:text-base text-foreground outline-none"
                   aria-label="Rename document"
                 />
               ) : (
                 <>
                   <button
                     type="button"
-                    className="min-w-0 flex-1 cursor-pointer truncate text-left"
+                    className="min-w-0 flex-1 cursor-pointer truncate text-left max-lg:py-2"
                     onClick={() => onSelectDoc(doc.id)}
                     onDoubleClick={(e) => {
                       e.preventDefault();
@@ -234,7 +234,7 @@ export function FileExplorer({
                   >
                     {doc.title}
                   </button>
-                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 max-lg:opacity-100 max-lg:[&_button]:size-9 max-lg:[&_button]:grid max-lg:[&_button]:place-items-center transition-opacity group-hover:opacity-100 focus-within:opacity-100">
                     <button
                       type="button"
                       onClick={(e) => {

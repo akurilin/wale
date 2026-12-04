@@ -1,6 +1,6 @@
 "use client";
 
-import { History, LogOut } from "lucide-react";
+import { History, LogOut, MessageSquare } from "lucide-react";
 import { WaleLogo } from "@/components/wale-logo";
 import type { SaveStatus } from "@/lib/document/use-document-sync";
 import type { DocumentWordStats } from "@/lib/document/word-count";
@@ -112,6 +112,9 @@ export function AppTopBar({
   rightOpen,
   onToggleLeft,
   onToggleRight,
+  commentCount = 0,
+  commentsOpen,
+  onToggleComments,
   onRetrySave,
   onOpenHistory,
 }: {
@@ -123,6 +126,9 @@ export function AppTopBar({
   rightOpen: boolean;
   onToggleLeft: () => void;
   onToggleRight: () => void;
+  commentCount?: number;
+  commentsOpen?: boolean;
+  onToggleComments?: () => void;
   onRetrySave?: () => void;
   onOpenHistory?: () => void;
 }) {
@@ -132,17 +138,17 @@ export function AppTopBar({
   return (
     <header
       data-testid="app-top-bar"
-      className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-background px-3 select-none"
+      className="flex h-10 max-lg:h-12 max-lg:px-2 shrink-0 items-center justify-between border-b border-border bg-background px-3 select-none"
     >
       {/* Left: brand + active document title + quiet autosave indicator */}
       <div className="flex min-w-0 items-center gap-2 text-sm">
         <span className="inline-flex items-center gap-1.5 font-semibold tracking-tight text-foreground">
           <WaleLogo className="size-5 shadow-2xs" />
-          Wale
+          <span className="max-lg:hidden">Wale</span>
         </span>
         {title && (
           <>
-            <span className="text-muted-foreground/45">/</span>
+            <span className="max-lg:hidden text-muted-foreground/45">/</span>
             <span className="truncate text-muted-foreground" title={title}>
               {title}
             </span>
@@ -150,10 +156,10 @@ export function AppTopBar({
               <span
                 data-testid="save-status"
                 className={cn(
-                  "shrink-0 text-[11px] transition-opacity",
+                  "shrink-0 text-[11px] transition-opacity max-lg:mr-1",
                   saveStatus === "error" || saveStatus === "expired"
                     ? "text-[#D44466]"
-                    : "text-muted-foreground/65",
+                    : "text-muted-foreground/65 max-sm:hidden",
                 )}
               >
                 {saveStatus === "saving" ? (
@@ -200,7 +206,7 @@ export function AppTopBar({
       <div
         role="group"
         aria-label="Layout controls"
-        className="flex shrink-0 items-center gap-1"
+        className="flex shrink-0 items-center gap-1 max-lg:gap-0 max-lg:[&_button]:size-10 max-lg:[&_svg]:size-[18px]"
       >
         {wordDisplay && (
           <>
@@ -208,15 +214,32 @@ export function AppTopBar({
               data-testid="word-count"
               title={wordDisplay.tooltip}
               aria-label={wordDisplay.tooltip}
-              className="shrink-0 pr-1 text-[11px] tabular-nums text-muted-foreground/80"
+              className="max-lg:hidden shrink-0 pr-1 text-[11px] tabular-nums text-muted-foreground/80"
             >
               {wordDisplay.label}
             </span>
             <span
               aria-hidden="true"
-              className="mx-1 h-4 w-px bg-border"
+              className="max-lg:hidden mx-1 h-4 w-px bg-border"
             />
           </>
+        )}
+
+        {onToggleComments && (
+          <button
+            type="button"
+            aria-label={`Comments (${commentCount})`}
+            aria-pressed={commentsOpen}
+            onClick={onToggleComments}
+            className="relative flex items-center justify-center rounded-md text-muted-foreground aria-pressed:bg-accent lg:hidden"
+          >
+            <MessageSquare />
+            {commentCount > 0 && (
+              <span className="absolute top-0 right-0 rounded-full bg-[#A83353] px-1 text-[10px] text-white">
+                {commentCount}
+              </span>
+            )}
+          </button>
         )}
 
         {onOpenHistory && (
@@ -254,6 +277,7 @@ export function AppTopBar({
           title={`${rightOpen ? "Hide" : "Show"} assistant panel (⌘⌥B)`}
           className={cn(
             "flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground",
+            !title && "max-lg:hidden",
             rightOpen ? "text-foreground" : "text-muted-foreground",
           )}
         >
@@ -262,7 +286,7 @@ export function AppTopBar({
 
         <span
           aria-hidden="true"
-          className="mx-1 h-4 w-px bg-border"
+          className="max-lg:hidden mx-1 h-4 w-px bg-border"
         />
 
         <form method="post" action="/api/auth/logout">

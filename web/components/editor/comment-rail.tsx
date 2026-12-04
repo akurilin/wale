@@ -523,6 +523,9 @@ function CommentBubbleCard({
 }
 
 export function CommentRail({
+  compact,
+  open,
+  onClose,
   paperRef,
   comments,
   draftQuotedText,
@@ -541,6 +544,9 @@ export function CommentRail({
   onDelete,
   onUndoEdit,
 }: {
+  compact: boolean;
+  open: boolean;
+  onClose: () => void;
   paperRef: RefObject<HTMLDivElement | null>;
   comments: DocumentComment[];
   draftQuotedText: string | null;
@@ -576,6 +582,7 @@ export function CommentRail({
   }, [comments, draftQuotedText]);
 
   const recomputePositions = useCallback(() => {
+    if (compact) return;
     const paperEl = paperRef.current;
     const railEl = railRef.current;
     if (!paperEl || !railEl) return;
@@ -628,7 +635,7 @@ export function CommentRail({
       }
       return next;
     });
-  }, [paperRef, visibleIds, draftQuotedText, activeCommentId]);
+  }, [compact, paperRef, visibleIds, draftQuotedText, activeCommentId]);
 
   useLayoutEffect(() => {
     recomputePositions();
@@ -656,6 +663,7 @@ export function CommentRail({
   }, [positions, animatedIds]);
 
   useEffect(() => {
+    if (compact) return;
     const paperEl = paperRef.current;
     const railEl = railRef.current;
     if (!paperEl || !railEl) return;
@@ -692,7 +700,7 @@ export function CommentRail({
       mutationObserver.disconnect();
       window.removeEventListener("resize", recomputePositions);
     };
-  }, [paperRef, recomputePositions, visibleIds]);
+  }, [compact, paperRef, recomputePositions, visibleIds]);
 
   const setCardRef = useCallback(
     (id: string) => (el: HTMLDivElement | null) => {
@@ -705,15 +713,64 @@ export function CommentRail({
     [],
   );
 
-  if (visibleIds.length === 0) return null;
+  // iOS shrinks the visual viewport when the keyboard opens, while
+  // fixed elements still use the full layout viewport.
+  useLayoutEffect(() => {
+    const viewport = window.visualViewport;
+    const sheet = railRef.current;
+    if (!open || !viewport || !sheet) return;
+
+    const fitKeyboard = () => {
+      const bottom = window.innerHeight - viewport.height - viewport.offsetTop;
+      sheet.style.bottom = `${Math.max(0, bottom)}px`;
+      sheet.style.maxHeight = `min(60dvh, ${viewport.height}px)`;
+    };
+    fitKeyboard();
+    viewport.addEventListener("resize", fitKeyboard);
+    viewport.addEventListener("scroll", fitKeyboard);
+    return () => {
+      viewport.removeEventListener("resize", fitKeyboard);
+      viewport.removeEventListener("scroll", fitKeyboard);
+      sheet.style.bottom = "";
+      sheet.style.maxHeight = "";
+    };
+  }, [open]);
+
+  // A tapped highlight can be far down the list. Scroll just the sheet
+  // so the reader keeps their place in the document.
+  useLayoutEffect(() => {
+    if (!open || !railRef.current) return;
+    const target = draftQuotedText !== null ? "draft" : activeCommentId;
+    const card = target ? cardRefs.current.get(target) : null;
+    const headerHeight = railRef.current.firstElementChild?.clientHeight ?? 0;
+    railRef.current.scrollTop = card ? card.offsetTop - headerHeight : 0;
+  }, [open, activeCommentId, draftQuotedText]);
 
   return (
     <div
       ref={railRef}
       data-testid="comment-rail"
-      style={{ minHeight }}
-      className="relative w-[260px] shrink-0 self-stretch"
+      style={compact ? undefined : { minHeight }}
+      onClick={(event) => event.stopPropagation()}
+      className={cn(
+        "wale-comments relative w-[260px] shrink-0 self-stretch",
+        "max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[60dvh] max-lg:w-full max-lg:overflow-y-auto max-lg:overscroll-contain max-lg:rounded-t-2xl max-lg:border-t max-lg:bg-white max-lg:px-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] max-lg:shadow-[0_-4px_24px_#1b283820]",
+        !open && "max-lg:hidden",
+      )}
     >
+      {compact && (
+        <div className="sticky top-0 z-10 flex h-12 items-center justify-between bg-white text-sm font-semibold">
+          Comments
+          <button type="button" aria-label="Close comments" className="grid size-10 place-items-center" onClick={onClose}>
+            <X className="size-5" />
+          </button>
+        </div>
+      )}
+      {visibleIds.length === 0 && (
+        <p className="pb-4 text-sm text-muted-foreground">
+          Select text in the document and tap Comment to start a thread.
+        </p>
+      )}
       {comments.map((comment) => {
         const y = positions[comment.id];
         const canAnimate = animatedIds.has(comment.id);
@@ -721,15 +778,20 @@ export function CommentRail({
           <div
             key={comment.id}
             ref={setCardRef(comment.id)}
-            style={{
+            style={compact ? undefined : {
               transform: `translateY(${y ?? 0}px)`,
               visibility: y === undefined ? "hidden" : "visible",
             }}
             className={cn(
-              "absolute top-0 right-0 left-0",
+              compact ? "mb-3" : "absolute top-0 right-0 left-0",
               canAnimate && "transition-transform duration-150 ease-out",
             )}
           >
+            {compact && (
+              <p className="mb-2 line-clamp-2 border-l-2 border-amber-300 pl-2 text-sm text-muted-foreground">
+                {comment.quotedText}
+              </p>
+            )}
             <CommentBubbleCard
               comment={comment}
               isActive={activeCommentId === comment.id}
@@ -755,19 +817,19 @@ export function CommentRail({
       {draftQuotedText !== null && (
         <div
           ref={setCardRef("draft")}
-          style={{
+          style={compact ? undefined : {
             transform: `translateY(${positions["draft"] ?? 0}px)`,
             visibility: positions["draft"] === undefined ? "hidden" : "visible",
           }}
           className={cn(
-            "absolute top-0 right-0 left-0",
+            compact ? "mb-3" : "absolute top-0 right-0 left-0",
             animatedIds.has("draft") &&
               "transition-transform duration-150 ease-out",
           )}
         >
           <DraftCommentBubble
             quotedText={draftQuotedText}
-            isVisible={positions["draft"] !== undefined}
+            isVisible={compact ? open : positions["draft"] !== undefined}
             onSubmit={onSubmitDraft}
             onCancel={onCancelDraft}
           />

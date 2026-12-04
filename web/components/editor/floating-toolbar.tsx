@@ -87,7 +87,7 @@ export function FloatingToolbar() {
       data-testid="floating-toolbar"
       role="toolbar"
       aria-label="Text formatting"
-      className="z-50 flex items-center gap-0.5 rounded-lg border border-[#D8E6F2] bg-white/95 p-1 shadow-md backdrop-blur"
+      className="wale-toolbar z-50 flex items-center gap-0.5 rounded-lg border border-[#D8E6F2] bg-white/95 p-1 shadow-md backdrop-blur"
     >
       {MARK_BUTTONS.map(({ key, label, icon: Icon }) => {
         const isActive = Boolean(activeMarks[key]);
@@ -170,7 +170,7 @@ export function FloatingToolbar() {
               e.preventDefault();
               commentInteraction.startDraftComment();
             }}
-            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[#A83353] transition-colors hover:bg-[#FDEBF0]"
+            className="max-lg:order-first max-lg:shrink-0 flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[#A83353] transition-colors hover:bg-[#FDEBF0]"
           >
             <MessageSquarePlus className="size-3.5 text-[#E66A86]" />
             <span>Comment</span>

@@ -291,3 +291,62 @@ test.describe("Inline Comments", () => {
     );
   });
 });
+
+test.describe("Portrait editor", () => {
+  test.use({ viewport: { width: 440, height: 956 }, isMobile: true, hasTouch: true });
+
+  test.afterEach(async () => {
+    await resetTemporaryDocuments();
+  });
+
+  test("keeps prose full width while switching panels and commenting by touch", async ({ page }) => {
+    const doc = await seedDocument(
+      [{ id: "intro", type: "p", children: [{ text: "A very wordy introduction." }] }],
+      "A long document title that should leave room for the controls",
+    );
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const files = page.getByTestId("file-explorer");
+    const assistant = page.getByTestId("assistant-panel-header");
+    const paper = page.getByTestId("editor-paper");
+    await expect(files).toBeHidden();
+    await expect(assistant).toBeHidden();
+    await expect(paper).toHaveCSS("width", "440px");
+    await page.getByLabel("Toggle documents panel").tap();
+    await expect(files).toBeVisible();
+    await page.getByLabel("Toggle assistant panel").tap();
+    await expect(files).toBeHidden();
+    await expect(assistant).toBeVisible();
+    await page.getByLabel("Toggle assistant panel").tap();
+
+    await selectSubstring(page, "very wordy");
+    await expect(page.getByTestId("floating-toolbar")).toBeVisible();
+    await page.getByTestId("floating-toolbar").getByLabel("Comment").tap();
+    await page.getByLabel("New comment").fill("Can we shorten this?");
+    await expect(page.getByTestId("floating-toolbar")).toBeHidden();
+    await page.getByTestId("draft-comment-bubble")
+      .getByRole("button", { name: "Comment", exact: true }).tap();
+    const rail = page.getByTestId("comment-rail");
+    const thread = rail.locator('[data-testid^="comment-bubble-"]').first();
+    await expect(thread).toContainText("Can we shorten this?");
+    await page.getByLabel("Close comments").tap();
+    await expect(rail).toBeHidden();
+    await expect(paper).toHaveCSS("width", "440px");
+    await page.locator("[data-comment-id]").first().tap();
+    await expect(rail).toContainText("very wordy");
+    await page.getByLabel("Reply to comment").fill("Try a shorter opening.");
+    await page.getByLabel("Send reply").tap();
+    await expect(thread).toContainText("Try a shorter opening.");
+    await expect(rail).toBeVisible();
+    await page.getByLabel("Close comments").tap();
+    await page.getByLabel("Comments (1)").tap();
+    await expect(rail).toBeVisible();
+
+    // Returning to laptop width restores the two independent sidebars.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(files).toBeVisible();
+    await expect(assistant).toBeVisible();
+    await expect(rail).toHaveCSS("width", "260px");
+  });
+});

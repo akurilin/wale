@@ -181,13 +181,17 @@ export function CommentLeaf(props: PlateLeafProps) {
   const primaryId = isDraft ? "draft" : (commentIds.at(-1) ?? null);
   const overlapCount = getCommentCount(leaf);
 
+  const isInteractive = interaction?.commentsInteractive ?? true;
+
   const isActive =
     isDraft ||
-    (interaction?.activeCommentId !== null &&
+    (isInteractive &&
+      interaction?.activeCommentId !== null &&
       interaction?.activeCommentId !== undefined &&
       commentIds.includes(interaction.activeCommentId));
 
   const isHovered =
+    isInteractive &&
     interaction?.hoveredCommentId !== null &&
     interaction?.hoveredCommentId !== undefined &&
     commentIds.includes(interaction.hoveredCommentId);
@@ -204,31 +208,35 @@ export function CommentLeaf(props: PlateLeafProps) {
           : {}),
         ...(isDraft ? { "data-comment-draft": "true" } : {}),
         onClick: (e: React.MouseEvent<HTMLSpanElement>) => {
-          if (!isDraft && primaryId && interaction) {
+          if (!isDraft && isInteractive && primaryId && interaction) {
             e.stopPropagation();
             interaction.selectComment(primaryId);
           }
         },
         onMouseEnter: () => {
-          if (!isDraft && primaryId && interaction) {
+          if (!isDraft && isInteractive && primaryId && interaction) {
             interaction.hoverComment(primaryId);
           }
         },
         onMouseLeave: () => {
-          if (!isDraft && primaryId && interaction) {
+          if (!isDraft && isInteractive && primaryId && interaction) {
             interaction.hoverComment(null);
           }
         },
       }}
       className={cn(
-        "rounded-[2px] border-b-2 transition-colors cursor-pointer",
+        "rounded-[2px] border-b-2 transition-colors",
+        isInteractive && "cursor-pointer",
         isActive
           ? "bg-[#FDE68A]/80 border-[#E0A526]"
           : isHovered
             ? "bg-[#FEF0B3]/80 border-[#E8B84B]"
             : overlapCount > 1
               ? "bg-[#FDE68A]/55 border-[#E8B84B]/90"
-              : "bg-[#FEF3C7]/65 border-[#F3D06E]/80 hover:bg-[#FDE68A]/65",
+              : cn(
+                  "bg-[#FEF3C7]/65 border-[#F3D06E]/80",
+                  isInteractive && "hover:bg-[#FDE68A]/65",
+                ),
       )}
     >
       {props.children}

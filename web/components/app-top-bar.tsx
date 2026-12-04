@@ -1,6 +1,12 @@
 "use client";
 
-import { History, ListChecks, LogOut, MessageSquare } from "lucide-react";
+import {
+  History,
+  ListChecks,
+  LogOut,
+  MessageSquare,
+  MessageSquareOff,
+} from "lucide-react";
 import { WaleLogo } from "@/components/wale-logo";
 import type { SaveStatus } from "@/lib/document/use-document-sync";
 import type { DocumentWordStats } from "@/lib/document/word-count";
@@ -288,14 +294,39 @@ export function AppTopBar({
         {onToggleComments && (
           <button
             type="button"
+            data-testid="comments-toggle-button"
             aria-label={`Comments (${commentCount})`}
             aria-pressed={commentsOpen}
+            title={commentsOpen ? "Hide comments" : "Show comments"}
             onClick={onToggleComments}
-            className="relative flex items-center justify-center rounded-md text-muted-foreground aria-pressed:bg-accent lg:hidden"
+            className={cn(
+              "relative flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground max-lg:aria-pressed:bg-accent lg:gap-1 lg:px-1.5",
+              commentsOpen ? "text-foreground" : "text-muted-foreground",
+            )}
           >
-            <MessageSquare />
+            {commentsOpen ? (
+              <MessageSquare className="size-[15px]" aria-hidden="true" />
+            ) : (
+              <>
+                <MessageSquare
+                  className="size-[15px] lg:hidden"
+                  aria-hidden="true"
+                />
+                <MessageSquareOff
+                  className="size-[15px] max-lg:hidden"
+                  aria-hidden="true"
+                />
+              </>
+            )}
             {commentCount > 0 && (
-              <span className="absolute top-0 right-0 rounded-full bg-[#A83353] px-1 text-[10px] text-white">
+              <span
+                className={cn(
+                  "min-w-4 rounded-full px-1 text-[10px] leading-4 text-white max-lg:absolute max-lg:top-0 max-lg:right-0",
+                  commentsOpen
+                    ? "bg-[#A83353]"
+                    : "bg-[#A83353] lg:bg-muted-foreground/65",
+                )}
+              >
                 {commentCount}
               </span>
             )}

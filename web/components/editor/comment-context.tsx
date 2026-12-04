@@ -3,6 +3,7 @@
 import { createContext, useContext } from "react";
 
 export type CommentInteractionContextValue = {
+  commentsInteractive: boolean;
   activeCommentId: string | null;
   hoveredCommentId: string | null;
   selectComment: (id: string | null) => void;

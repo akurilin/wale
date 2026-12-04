@@ -290,6 +290,92 @@ test.describe("Inline Comments", () => {
       "a 3D space sim",
     );
   });
+
+  test("toggles the desktop comment rail to reclaim paper width, persists across reloads, and reopens for new comments", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+
+    const doc = await seedDocument(
+      [
+        {
+          id: "b1",
+          type: "p",
+          children: [
+            {
+              text: "First paragraph with a commented phrase and another phrase.",
+            },
+          ],
+        },
+      ],
+      "Toggle Rail Essay",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // Create a comment so the margin rail appears
+    await selectSubstring(page, "commented phrase");
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+    const draft = page.getByTestId("draft-comment-bubble");
+    await draft.getByLabel("New comment").fill("Trim this down");
+    await draft.getByRole("button", { name: "Comment", exact: true }).click();
+
+    const rail = page.getByTestId("comment-rail");
+    const paper = page.getByTestId("editor-paper");
+    const toggle = page.getByTestId("comments-toggle-button");
+
+    await expect(rail).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(toggle).toHaveAttribute("aria-label", "Comments (1)");
+    await expect(toggle).toContainText("1");
+
+    const widthWithRail = (await paper.boundingBox())!.width;
+
+    // Hide the comment rail -> rail disappears and the writing paper widens substantially
+    await toggle.click();
+    await expect(rail).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(toggle).toContainText("1");
+
+    const widthWithoutRail = (await paper.boundingBox())!.width;
+    expect(widthWithoutRail).toBeGreaterThan(widthWithRail + 150);
+
+    // Clicking a commented span while hidden keeps the rail hidden so editing stays calm
+    await page.locator("[data-comment-id]").first().click();
+    await expect(rail).toBeHidden();
+
+    // Hidden state persists across reload
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    await expect(rail).toBeHidden();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(toggle).toContainText("1");
+
+    // Showing comments brings the rail back cleanly
+    await toggle.click();
+    await expect(rail).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(
+      rail.locator('[data-testid^="comment-bubble-"]').first(),
+    ).toContainText("Trim this down");
+
+    // Hide again, then start a new draft comment -> automatically reopens the rail
+    await toggle.click();
+    await expect(rail).toBeHidden();
+
+    await selectSubstring(page, "another phrase");
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+    await expect(page.getByTestId("draft-comment-bubble")).toBeVisible();
+    await expect(rail).toBeVisible();
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+  });
 });
 
 test.describe("Portrait editor", () => {

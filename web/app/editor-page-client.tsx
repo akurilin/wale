@@ -177,6 +177,7 @@ export function EditorPageClient({
 
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
+  const [commentsOpen, setCommentsOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pageWidth, setPageWidth] = useState<PageWidthMode>("narrow");
   const didPersist = useRef(false);
@@ -185,6 +186,7 @@ export function EditorPageClient({
     (next: {
       leftOpen: boolean;
       rightOpen: boolean;
+      commentsOpen: boolean;
       pageWidth: PageWidthMode;
     }) => {
       try {
@@ -202,10 +204,14 @@ export function EditorPageClient({
       const parsed = JSON.parse(raw) as {
         leftOpen?: boolean;
         rightOpen?: boolean;
+        commentsOpen?: boolean;
         pageWidth?: unknown;
       };
       if (typeof parsed.leftOpen === "boolean") setLeftOpen(parsed.leftOpen);
       if (typeof parsed.rightOpen === "boolean") setRightOpen(parsed.rightOpen);
+      if (typeof parsed.commentsOpen === "boolean") {
+        setCommentsOpen(parsed.commentsOpen);
+      }
       if (isPageWidthMode(parsed.pageWidth)) setPageWidth(parsed.pageWidth);
     } catch {
       // Ignore malformed stored layout
@@ -216,30 +222,30 @@ export function EditorPageClient({
     if (compact) return togglePanel("documents");
     setLeftOpen((prev) => {
       const next = !prev;
-      persistLayout({ leftOpen: next, rightOpen, pageWidth });
+      persistLayout({ leftOpen: next, rightOpen, commentsOpen, pageWidth });
       return next;
     });
-  }, [compact, pageWidth, persistLayout, rightOpen, togglePanel]);
+  }, [commentsOpen, compact, pageWidth, persistLayout, rightOpen, togglePanel]);
 
   const toggleRight = useCallback(() => {
     if (compact) return togglePanel("assistant");
     setRightOpen((prev) => {
       const next = !prev;
-      persistLayout({ leftOpen, rightOpen: next, pageWidth });
+      persistLayout({ leftOpen, rightOpen: next, commentsOpen, pageWidth });
       return next;
     });
-  }, [compact, leftOpen, pageWidth, persistLayout, togglePanel]);
+  }, [commentsOpen, compact, leftOpen, pageWidth, persistLayout, togglePanel]);
 
   const cyclePageWidth = useCallback(() => {
     setPageWidth((prev) => {
       const nextIndex =
         (PAGE_WIDTH_ORDER.indexOf(prev) + 1) % PAGE_WIDTH_ORDER.length;
       const next = PAGE_WIDTH_ORDER[nextIndex];
-      persistLayout({ leftOpen, rightOpen, pageWidth: next });
+      persistLayout({ leftOpen, rightOpen, commentsOpen, pageWidth: next });
       return next;
     });
     setLayoutVersion((v) => v + 1);
-  }, [leftOpen, persistLayout, rightOpen]);
+  }, [commentsOpen, leftOpen, persistLayout, rightOpen]);
 
   // Inline comments state
   const [comments, setComments] = useState<DocumentComment[]>(initialComments);
@@ -407,10 +413,49 @@ export function EditorPageClient({
     clearDraftCommentMark(editor);
     applyDraftCommentMark(editor, range);
     setDraftComment({ range, quotedText });
-    if (compact) setPanel("comments");
+    if (compact) {
+      setPanel("comments");
+    } else if (!commentsOpen) {
+      setCommentsOpen(true);
+      persistLayout({ leftOpen, rightOpen, commentsOpen: true, pageWidth });
+    }
     setActiveCommentId(null);
     setLayoutVersion((v) => v + 1);
-  }, [compact, editor]);
+  }, [
+    commentsOpen,
+    compact,
+    editor,
+    leftOpen,
+    pageWidth,
+    persistLayout,
+    rightOpen,
+  ]);
+
+  const toggleComments = useCallback(() => {
+    if (compact) return togglePanel("comments");
+    const next = !commentsOpen;
+    setCommentsOpen(next);
+    persistLayout({ leftOpen, rightOpen, commentsOpen: next, pageWidth });
+    if (!next) {
+      if (draftComment) {
+        clearDraftCommentMark(editor);
+        setDraftComment(null);
+      }
+      setActiveCommentId(null);
+      setHoveredCommentId(null);
+    }
+    setLayoutVersion((v) => v + 1);
+  }, [
+    commentsOpen,
+    compact,
+    draftComment,
+    editor,
+    leftOpen,
+    pageWidth,
+    persistLayout,
+    rightOpen,
+    togglePanel,
+  ]);
 
   const cancelDraftComment = useCallback(() => {
     clearDraftCommentMark(editor);
@@ -748,16 +793,31 @@ export function EditorPageClient({
 
   const commentInteraction = useMemo(
     () => ({
+      commentsInteractive: compact || commentsOpen,
       activeCommentId,
       hoveredCommentId,
       selectComment: (id: string | null) => {
+        if (compact) {
+          setActiveCommentId(id);
+          if (id) setPanel("comments");
+          return;
+        }
+        if (!commentsOpen) return;
         setActiveCommentId(id);
-        if (compact && id) setPanel("comments");
       },
-      hoverComment: setHoveredCommentId,
+      hoverComment: (id: string | null) => {
+        if (!compact && !commentsOpen) return;
+        setHoveredCommentId(id);
+      },
       startDraftComment,
     }),
-    [activeCommentId, compact, hoveredCommentId, startDraftComment],
+    [
+      activeCommentId,
+      commentsOpen,
+      compact,
+      hoveredCommentId,
+      startDraftComment,
+    ],
   );
 
   const selectionWordStats = useMemo(
@@ -765,10 +825,12 @@ export function EditorPageClient({
     [selectionText],
   );
 
-  const hasMarginRail = anchoredComments.length > 0 || draftComment !== null;
+  const hasComments = anchoredComments.length > 0 || draftComment !== null;
   const showDocuments = compact ? panel === "documents" : leftOpen;
   const showAssistant = compact ? panel === "assistant" : rightOpen;
-  const showComments = compact && panel === "comments";
+  const showCommentsSheet = compact && panel === "comments";
+  const showMarginRail = !compact && commentsOpen && hasComments;
+  const showCommentsToggle = compact ? showCommentsSheet : commentsOpen;
   const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
   return (
@@ -782,8 +844,8 @@ export function EditorPageClient({
         leftOpen={showDocuments}
         rightOpen={showAssistant}
         commentCount={anchoredComments.length}
-        commentsOpen={showComments}
-        onToggleComments={() => togglePanel("comments")}
+        commentsOpen={showCommentsToggle}
+        onToggleComments={toggleComments}
         onToggleLeft={toggleLeft}
         onToggleRight={toggleRight}
         onRetrySave={handleRetrySave}
@@ -831,7 +893,7 @@ export function EditorPageClient({
               <div
                 className={cn(
                   "mx-auto w-full",
-                  hasMarginRail
+                  showMarginRail
                     ? cn(
                         "flex items-start justify-center gap-5",
                         widthConfig.containerWithRailMaxClass,
@@ -872,10 +934,10 @@ export function EditorPageClient({
                   />
                 </div>
 
-                {(hasMarginRail || showComments) && (
+                {(showMarginRail || showCommentsSheet) && (
                   <CommentRail
                     compact={compact}
-                    open={showComments}
+                    open={showCommentsSheet}
                     onClose={() => setPanel(null)}
                     paperRef={paperRef}
                     comments={anchoredComments}

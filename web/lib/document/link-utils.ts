@@ -1,10 +1,14 @@
 import {
   ElementApi,
   KEYS,
+  PathApi,
   RangeApi,
+  TextApi,
+  type Point,
   type SlateEditor,
   type TElement,
   type TRange,
+  type TText,
 } from "platejs";
 
 export type LinkNode = TElement & {
@@ -115,12 +119,53 @@ export function getLinkAbove(
 
 /** Moves the cursor cleanly right after the inline link at `linkPath`. */
 export function selectAfterLink(editor: SlateEditor, linkPath: number[]): void {
+  const nextPath = PathApi.next(linkPath);
+  if (editor.api.hasPath(nextPath)) {
+    const start = editor.api.start(nextPath);
+    if (start) {
+      editor.tf.select(start);
+      return;
+    }
+  }
   const after = editor.api.after(linkPath);
   if (after) {
     editor.tf.select(after);
   } else {
     editor.tf.select(editor.api.end(linkPath));
   }
+}
+
+/**
+ * Shrinks an expanded range to exclude leading and trailing whitespace so
+ * double-click selections (e.g. `"Photoshop "`) don't wrap stray spaces inside
+ * a link element.
+ */
+function trimRangeWhitespace(editor: SlateEditor, range: TRange): TRange {
+  if (RangeApi.isCollapsed(range)) return range;
+  const [start, end] = RangeApi.edges(range);
+  let firstNonWs: Point | null = null;
+  let lastNonWs: Point | null = null;
+
+  for (const [leaf, path] of editor.api.nodes<TText>({
+    at: range,
+    match: (n) => TextApi.isText(n),
+  })) {
+    const from = PathApi.equals(path, start.path) ? start.offset : 0;
+    const to = PathApi.equals(path, end.path) ? end.offset : leaf.text.length;
+    const slice = leaf.text.slice(from, to);
+
+    for (let i = 0; i < slice.length; i++) {
+      if (!/\s/.test(slice[i])) {
+        if (!firstNonWs) {
+          firstNonWs = { path, offset: from + i };
+        }
+        lastNonWs = { path, offset: from + i + 1 };
+      }
+    }
+  }
+
+  if (!firstNonWs || !lastNonWs) return range;
+  return { anchor: firstNonWs, focus: lastNonWs };
 }
 
 /** Removes the link wrapper while keeping its text and inline marks intact. */
@@ -187,13 +232,16 @@ export function upsertLink(
 
     const isExpanded = !RangeApi.isCollapsed(targetRange);
     if (isExpanded) {
-      const selectedText = editor.api.string(targetRange);
+      const wrapRange = trimRangeWhitespace(editor, targetRange);
+      const selectedText = editor.api.string(wrapRange);
       const textChanged =
         Boolean(desiredText) && desiredText !== selectedText.trim();
 
+      editor.tf.select(wrapRange);
+
       // Unwrap any partial/overlapping links inside the selection first
       editor.tf.unwrapNodes({
-        at: targetRange,
+        at: wrapRange,
         match: (n) => isLinkElement(n),
         split: true,
       });

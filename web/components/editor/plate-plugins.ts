@@ -39,8 +39,10 @@ import {
   ExitBreakPlugin,
   KEYS,
   NodeApi,
+  PathApi,
   TextApi,
   TrailingBlockPlugin,
+  type Point,
   type SlateEditor,
   type TElement,
   type TText,
@@ -183,118 +185,167 @@ const WaleLinkPlugin = createPlatePlugin({
   },
 })
   .withComponent(LinkElement)
-  .overrideEditor(({ editor, tf: { insertText, normalizeNode } }) => ({
-    transforms: {
-      normalizeNode([node, path]) {
-        if (isLinkElement(node)) {
-          if (editor.api.string(path).length === 0) {
-            editor.tf.removeNodes({ at: path });
-            return;
-          }
-          const parentLink = editor.api.above({
-            at: path,
-            match: (n, p) => p.length < path.length && isLinkElement(n),
-          });
-          if (parentLink) {
-            editor.tf.unwrapNodes({ at: path });
-            return;
-          }
-        }
-        normalizeNode([node, path]);
-      },
-      insertText(text, options) {
-        const selection = editor.selection;
-        if (
-          !options?.at &&
-          selection &&
-          editor.api.isCollapsed() &&
-          !getLinkAbove(editor)
-        ) {
-          const point = selection.anchor;
-          const entry = editor.api.node<TText>(point.path);
+  .overrideEditor(({ editor, tf: { insertText, normalizeNode } }) => {
+    const editorWithAffinity = editor as SlateEditor & {
+      inlineEdgeAffinity?: (
+        element: TElement,
+        edge: "start" | "end",
+      ) => "inside" | "outside";
+    };
+    const baseInlineEdgeAffinity = editorWithAffinity.inlineEdgeAffinity;
+    if (typeof baseInlineEdgeAffinity === "function") {
+      editorWithAffinity.inlineEdgeAffinity = (element, edge) =>
+        isLinkElement(element)
+          ? "outside"
+          : baseInlineEdgeAffinity.call(editor, element, edge);
+    }
 
-          if (entry && TextApi.isText(entry[0])) {
-            const [leaf, path] = entry;
-            const textBefore = leaf.text.slice(0, point.offset);
+    return {
+      transforms: {
+        normalizeNode([node, path]) {
+          if (isLinkElement(node)) {
+            if (editor.api.string(path).length === 0) {
+              editor.tf.removeNodes({ at: path });
+              return;
+            }
+            const parentLink = editor.api.above({
+              at: path,
+              match: (n, p) => p.length < path.length && isLinkElement(n),
+            });
+            if (parentLink) {
+              editor.tf.unwrapNodes({ at: path });
+              return;
+            }
+          }
+          normalizeNode([node, path]);
+        },
+        insertText(text, options) {
+          // Non-inclusive link boundaries (ProseMirror / Google Docs style):
+          // Typing at either outer edge of a link inserts into surrounding prose
+          // instead of extending the hyperlink, while typing strictly inside a
+          // link (including across internal bold/italic seams) still edits it.
+          if (!options?.at && editor.selection && editor.api.isCollapsed()) {
+            const linkEntry = getLinkAbove(editor);
+            if (linkEntry) {
+              const [, linkPath] = linkEntry;
+              const point = editor.selection.anchor;
+              let outsidePoint: Point | undefined;
 
-            // Typing `[label](url)` converts on closing `)`
-            if (text === ")") {
-              const match = MARKDOWN_LINK_TYPED_RE.exec(textBefore + ")");
-              if (match) {
-                const label = match[1];
-                const url = normalizeLinkUrl(match[2]);
-                if (url) {
-                  const startOffset = point.offset - (match[0].length - 1);
-                  const marks = extractLeafMarks(leaf);
-                  editor.tf.delete({
-                    at: {
-                      anchor: { path, offset: startOffset },
-                      focus: point,
-                    },
-                  });
-                  editor.tf.insertNodes({
-                    type: KEYS.link,
-                    url,
-                    children: [{ ...marks, text: label }],
-                  });
-                  const created = getLinkAbove(editor);
-                  if (created) {
-                    selectAfterLink(editor, created[1]);
-                  }
-                  return;
+              if (editor.api.isEnd(point, linkPath)) {
+                const nextPath = PathApi.next(linkPath);
+                if (editor.api.hasPath(nextPath)) {
+                  outsidePoint = editor.api.start(nextPath);
+                }
+              } else if (editor.api.isStart(point, linkPath)) {
+                const prevPath = PathApi.previous(linkPath);
+                if (prevPath && editor.api.hasPath(prevPath)) {
+                  outsidePoint = editor.api.end(prevPath);
+                }
+              }
+
+              if (outsidePoint) {
+                const pendingMarks = editor.marks;
+                editor.tf.select(outsidePoint);
+                if (pendingMarks) {
+                  editor.marks = pendingMarks;
                 }
               }
             }
+          }
 
-            // Typing `https://example.com ` auto-links on Space
-            if (text === " ") {
-              const match = TYPED_BARE_URL_RE.exec(textBefore);
-              if (match) {
-                const rawUrl = match[1];
-                const trailingPunct = /[.,!?;:]+$/.exec(rawUrl)?.[0] ?? "";
-                const cleanUrl = rawUrl.slice(
-                  0,
-                  rawUrl.length - trailingPunct.length,
-                );
-                const url = normalizeLinkUrl(cleanUrl);
-                if (url && cleanUrl.length > 0) {
-                  const urlEndOffset = point.offset - trailingPunct.length;
-                  const urlStartOffset = urlEndOffset - cleanUrl.length;
-                  const marks = extractLeafMarks(leaf);
-                  editor.tf.delete({
-                    at: {
-                      anchor: { path, offset: urlStartOffset },
-                      focus: { path, offset: urlEndOffset },
-                    },
-                  });
-                  editor.tf.insertNodes({
-                    type: KEYS.link,
-                    url,
-                    children: [{ ...marks, text: cleanUrl }],
-                  });
-                  const created = getLinkAbove(editor);
-                  if (created) {
-                    selectAfterLink(editor, created[1]);
-                  }
-                  if (trailingPunct.length > 0 && editor.selection) {
-                    editor.tf.select({
-                      path: editor.selection.anchor.path,
-                      offset:
-                        editor.selection.anchor.offset + trailingPunct.length,
+          const selection = editor.selection;
+          if (
+            !options?.at &&
+            selection &&
+            editor.api.isCollapsed() &&
+            !getLinkAbove(editor)
+          ) {
+            const point = selection.anchor;
+            const entry = editor.api.node<TText>(point.path);
+
+            if (entry && TextApi.isText(entry[0])) {
+              const [leaf, path] = entry;
+              const textBefore = leaf.text.slice(0, point.offset);
+
+              // Typing `[label](url)` converts on closing `)`
+              if (text === ")") {
+                const match = MARKDOWN_LINK_TYPED_RE.exec(textBefore + ")");
+                if (match) {
+                  const label = match[1];
+                  const url = normalizeLinkUrl(match[2]);
+                  if (url) {
+                    const startOffset = point.offset - (match[0].length - 1);
+                    const marks = extractLeafMarks(leaf);
+                    editor.tf.delete({
+                      at: {
+                        anchor: { path, offset: startOffset },
+                        focus: point,
+                      },
                     });
+                    editor.tf.insertNodes({
+                      type: KEYS.link,
+                      url,
+                      children: [{ ...marks, text: label }],
+                    });
+                    const created = getLinkAbove(editor);
+                    if (created) {
+                      selectAfterLink(editor, created[1]);
+                    }
+                    return;
                   }
-                  insertText(text, options);
-                  return;
+                }
+              }
+
+              // Typing `https://example.com ` auto-links on Space
+              if (text === " ") {
+                const match = TYPED_BARE_URL_RE.exec(textBefore);
+                if (match) {
+                  const rawUrl = match[1];
+                  const trailingPunct = /[.,!?;:]+$/.exec(rawUrl)?.[0] ?? "";
+                  const cleanUrl = rawUrl.slice(
+                    0,
+                    rawUrl.length - trailingPunct.length,
+                  );
+                  const url = normalizeLinkUrl(cleanUrl);
+                  if (url && cleanUrl.length > 0) {
+                    const urlEndOffset = point.offset - trailingPunct.length;
+                    const urlStartOffset = urlEndOffset - cleanUrl.length;
+                    const marks = extractLeafMarks(leaf);
+                    editor.tf.delete({
+                      at: {
+                        anchor: { path, offset: urlStartOffset },
+                        focus: { path, offset: urlEndOffset },
+                      },
+                    });
+                    editor.tf.insertNodes({
+                      type: KEYS.link,
+                      url,
+                      children: [{ ...marks, text: cleanUrl }],
+                    });
+                    const created = getLinkAbove(editor);
+                    if (created) {
+                      selectAfterLink(editor, created[1]);
+                    }
+                    if (trailingPunct.length > 0 && editor.selection) {
+                      editor.tf.select({
+                        path: editor.selection.anchor.path,
+                        offset:
+                          editor.selection.anchor.offset + trailingPunct.length,
+                      });
+                    }
+                    insertText(text, options);
+                    return;
+                  }
                 }
               }
             }
           }
-        }
 
-        insertText(text, options);
+          insertText(text, options);
+        },
       },
-    },
-  }));
+    };
+  });
 
 /**
  * Handles smart pasting in Wale:

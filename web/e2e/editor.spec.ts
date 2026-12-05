@@ -550,6 +550,199 @@ test.describe("Plate Editor", () => {
     expect(getNodeText((await getEditorValue(page))[0])).toBe(
       "Visit our site now",
     );
+
+    // 6. Non-inclusive link boundaries: typing at outer edges exits the link,
+    //    while typing inside a multi-leaf link stays inside it
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([
+        {
+          type: "p",
+          children: [
+            { text: "using " },
+            {
+              type: "a",
+              url: "https://adobe.com",
+              children: [{ text: "Photoshop" }],
+            },
+            { text: "thanks to" },
+          ],
+        },
+      ]);
+      // Place caret explicitly at the inside trailing edge of "Photoshop"
+      ed.tf.select({
+        anchor: { path: [0, 1, 0], offset: 9 },
+        focus: { path: [0, 1, 0], offset: 9 },
+      });
+    });
+    await page.keyboard.press("Space");
+    await expect(
+      editor.locator('a[data-link-url="https://adobe.com"]'),
+    ).toHaveText("Photoshop");
+    expect((await getEditorValue(page))[0]).toMatchObject({
+      type: "p",
+      children: [
+        { text: "using " },
+        {
+          type: "a",
+          url: "https://adobe.com",
+          children: [{ text: "Photoshop" }],
+        },
+        { text: " thanks to" },
+      ],
+    });
+
+    // Backspace deletes just the space, and ArrowRight into the edge still exits on Space
+    await page.keyboard.press("Backspace");
+    expect((await getEditorValue(page))[0]).toMatchObject({
+      type: "p",
+      children: [
+        { text: "using " },
+        {
+          type: "a",
+          url: "https://adobe.com",
+          children: [{ text: "Photoshop" }],
+        },
+        { text: "thanks to" },
+      ],
+    });
+
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.select({
+        anchor: { path: [0, 1, 0], offset: 8 },
+        focus: { path: [0, 1, 0], offset: 8 },
+      });
+    });
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("Space");
+    await expect(
+      editor.locator('a[data-link-url="https://adobe.com"]'),
+    ).toHaveText("Photoshop");
+    expect((await getEditorValue(page))[0]).toMatchObject({
+      type: "p",
+      children: [
+        { text: "using " },
+        {
+          type: "a",
+          url: "https://adobe.com",
+          children: [{ text: "Photoshop" }],
+        },
+        { text: " thanks to" },
+      ],
+    });
+
+    // Typing at the leading outer edge inserts before the link
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.select({
+        anchor: { path: [0, 1, 0], offset: 0 },
+        focus: { path: [0, 1, 0], offset: 0 },
+      });
+    });
+    await page.keyboard.type("Adobe ");
+    await expect(
+      editor.locator('a[data-link-url="https://adobe.com"]'),
+    ).toHaveText("Photoshop");
+    expect((await getEditorValue(page))[0]).toMatchObject({
+      type: "p",
+      children: [
+        { text: "using Adobe " },
+        {
+          type: "a",
+          url: "https://adobe.com",
+          children: [{ text: "Photoshop" }],
+        },
+        { text: " thanks to" },
+      ],
+    });
+
+    // Multi-leaf link: internal seam stays inside, outer trailing edge exits
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([
+        {
+          type: "p",
+          children: [
+            { text: "using " },
+            {
+              type: "a",
+              url: "https://adobe.com",
+              children: [
+                { text: "Photo", bold: true },
+                { text: "shop" },
+              ],
+            },
+            { text: "thanks to" },
+          ],
+        },
+      ]);
+      ed.tf.select({
+        anchor: { path: [0, 1, 0], offset: 5 },
+        focus: { path: [0, 1, 0], offset: 5 },
+      });
+    });
+    await page.keyboard.press("Space");
+    await expect(
+      editor.locator('a[data-link-url="https://adobe.com"]'),
+    ).toHaveText("Photo shop");
+
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.select({
+        anchor: { path: [0, 1, 1], offset: 4 },
+        focus: { path: [0, 1, 1], offset: 4 },
+      });
+    });
+    await page.keyboard.press("Space");
+    await expect(
+      editor.locator('a[data-link-url="https://adobe.com"]'),
+    ).toHaveText("Photo shop");
+    expect((await getEditorValue(page))[0]).toMatchObject({
+      type: "p",
+      children: [
+        { text: "using " },
+        {
+          type: "a",
+          url: "https://adobe.com",
+          children: [
+            { text: "Photo ", bold: true },
+            { text: "shop" },
+          ],
+        },
+        { text: " thanks to" },
+      ],
+    });
+
+    // Wrapping a selection that includes a trailing space trims the space out of the link
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "using Photoshop thanks" }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 6 },
+        focus: { path: [0, 0], offset: 16 }, // "Photoshop "
+      });
+    });
+    await page.keyboard.press(`${mod}+k`);
+    await expect(popover).toBeVisible();
+    await page.getByTestId("link-url-input").fill("https://adobe.com");
+    await page.keyboard.press("Enter");
+    await expect(popover).toBeHidden();
+    await expect(
+      editor.locator('a[data-link-url="https://adobe.com"]'),
+    ).toHaveText("Photoshop");
+    expect((await getEditorValue(page))[0]).toMatchObject({
+      type: "p",
+      children: [
+        { text: "using " },
+        {
+          type: "a",
+          url: "https://adobe.com",
+          children: [{ text: "Photoshop" }],
+        },
+        { text: " thanks" },
+      ],
+    });
   });
 
   test("supports Notion-style Cmd/Ctrl + Option/Shift + 0..6 block shortcuts", async ({

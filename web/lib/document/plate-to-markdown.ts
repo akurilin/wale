@@ -41,7 +41,14 @@ function renderInline(nodes: PlateNode[] | undefined): string {
         const rawUrl = (node as Record<string, unknown>).url;
         if (typeof rawUrl === "string") {
           const label = renderInline(node.children as PlateNode[]);
-          return `[${label}](${rawUrl})`;
+          const leading = label.match(/^\s+/)?.[0] ?? "";
+          const trailing = label.match(/\s+$/)?.[0] ?? "";
+          const trimmed = label.slice(
+            leading.length,
+            label.length - trailing.length,
+          );
+          if (!trimmed) return label;
+          return `${leading}[${trimmed}](${rawUrl})${trailing}`;
         }
       }
       if ("children" in node && Array.isArray(node.children)) {

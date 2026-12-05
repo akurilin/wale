@@ -1,4 +1,4 @@
-import type { UIMessage } from "ai";
+import type { ModelMessage, UIMessage } from "ai";
 import type { AssistantDocumentContext } from "./types";
 
 const MAX_SIDEBAR_MESSAGES = 20;
@@ -11,10 +11,17 @@ const MAX_SIDEBAR_CONTEXT_CHARS = 6_000;
 export const HIGHLIGHTED_TEXT_HEADING = "Currently highlighted text:";
 
 /**
+ * Delimiter for per-request dynamic context (current time, editor selection,
+ * excerpt) appended to the latest user message so the system prompt and prior
+ * conversation history stay byte-identical for provider prompt caching.
+ */
+export const REQUEST_CONTEXT_HEADER = "[Request context]";
+
+/**
  * Stable base identity and universal guardrails shared by every Wale surface
- * (sidebar chat and inline margin comments). Kept free of per-request dynamic
- * timestamps at the prefix so provider prompt caching can hit on the static
- * instructions block.
+ * (sidebar chat and inline margin comments). Kept completely free of dynamic
+ * per-request values so provider prompt caching can hit across the system
+ * prompt and conversation history.
  */
 function buildBasePrompt(modelId: string): string {
   return [
@@ -26,12 +33,78 @@ function buildBasePrompt(modelId: string): string {
   ].join(" ");
 }
 
-function buildCurrentTimeNote(): string {
-  // Rounded to the minute and placed after static tool guidance so prompt
-  // prefixes stay cacheable across turns.
-  const now = new Date();
-  now.setSeconds(0, 0);
-  return `Current time: ${now.toISOString()}`;
+function buildCurrentTimeNote(now: Date = new Date()): string {
+  // Rounded to the minute so rapid multi-step turns share the exact same value.
+  const rounded = new Date(now.getTime());
+  rounded.setSeconds(0, 0);
+  return `Current time: ${rounded.toISOString()}`;
+}
+
+/**
+ * Builds the request-only metadata block (timestamp + optional selection and
+ * excerpt) appended to the latest user message instead of the system prompt.
+ */
+export function buildRequestContextSuffix({
+  documentContext,
+  now,
+}: {
+  documentContext?: AssistantDocumentContext;
+  now?: Date;
+} = {}): string {
+  const sections = [REQUEST_CONTEXT_HEADER, buildCurrentTimeNote(now)];
+
+  if (documentContext?.selectionText) {
+    sections.push(`Current selection:\n${documentContext.selectionText}`);
+  }
+  if (documentContext?.excerpt) {
+    sections.push(`Document excerpt:\n${documentContext.excerpt}`);
+  }
+
+  return sections.join("\n\n");
+}
+
+/**
+ * Appends a labeled request-only context block onto the final user message in
+ * the model-facing message array without mutating the input array or persisted
+ * chat history.
+ */
+export function appendRequestContextToLastUserMessage(
+  messages: ReadonlyArray<ModelMessage>,
+  requestContext: string,
+): ModelMessage[] {
+  if (!requestContext) return [...messages];
+
+  let lastUserIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") {
+      lastUserIndex = i;
+      break;
+    }
+  }
+  if (lastUserIndex === -1) return [...messages];
+
+  const target = messages[lastUserIndex];
+  if (target.role !== "user") return [...messages];
+
+  const suffixPart = {
+    type: "text" as const,
+    text: `\n\n${requestContext}`,
+  };
+
+  const updatedUserMessage: ModelMessage =
+    typeof target.content === "string"
+      ? {
+          ...target,
+          content: [{ type: "text", text: target.content }, suffixPart],
+        }
+      : {
+          ...target,
+          content: [...target.content, suffixPart],
+        };
+
+  return messages.map((message, index) =>
+    index === lastUserIndex ? updatedUserMessage : message,
+  );
 }
 
 function extractUIMessageText(message: UIMessage): string {
@@ -74,53 +147,43 @@ export function formatSidebarChatContext(messages: UIMessage[]): string | null {
 }
 
 /**
- * Builds the system prompt for the sidebar chat surface.
+ * Builds the static system prompt for the sidebar chat surface.
  * Capability instructions come directly from the mounted tool bundles so tool
- * availability and prompt guidance cannot drift apart.
+ * availability and prompt guidance cannot drift apart. Per-request values
+ * (timestamp, editor selection, excerpt) are appended to the latest user
+ * message via `buildRequestContextSuffix` so provider prompt caches can reuse
+ * both instructions and conversation history across turns.
  */
 export function buildChatSystemPrompt({
   modelId,
   capabilityInstructions,
-  documentContext,
 }: {
   modelId: string;
   capabilityInstructions: ReadonlyArray<string>;
-  documentContext?: AssistantDocumentContext;
 }): string {
-  const sections = [buildBasePrompt(modelId), ...capabilityInstructions];
-
-  sections.push(buildCurrentTimeNote());
-
-  if (documentContext) {
-    sections.push("Document context:");
-    if (documentContext.selectionText) {
-      sections.push(`Current selection:\n${documentContext.selectionText}`);
-    }
-    if (documentContext.excerpt) {
-      sections.push(`Document excerpt:\n${documentContext.excerpt}`);
-    }
-  }
-
-  return sections.join("\n\n");
+  return [buildBasePrompt(modelId), ...capabilityInstructions].join("\n\n");
 }
 
 /**
  * Builds the system prompt for an inline margin comment ("Ask Wale") thread.
  * Shares Wale's base identity, URL safety rule, and cross-surface capability
  * instructions with the sidebar chat, while adding comment-scoped editing
- * guidance, the highlighted span, recent sidebar context, and the full essay.
+ * guidance, the highlighted span, recent sidebar context, and the budgeted
+ * essay context.
  */
 export function buildCommentSystemPrompt({
   modelId,
   capabilityInstructions,
   highlightedText,
   essayMarkdown,
+  essayTruncated = false,
   sidebarContext,
 }: {
   modelId: string;
   capabilityInstructions: ReadonlyArray<string>;
   highlightedText: string;
   essayMarkdown: string;
+  essayTruncated?: boolean;
   sidebarContext: string | null;
 }): string {
   const sections = [
@@ -132,7 +195,6 @@ export function buildCommentSystemPrompt({
       "When they are only asking a question or seeking feedback, answer concisely without calling the tool.",
     ].join(" "),
     ...capabilityInstructions,
-    buildCurrentTimeNote(),
     `${HIGHLIGHTED_TEXT_HEADING}\n"""\n${highlightedText}\n"""`,
   ];
 
@@ -142,7 +204,10 @@ export function buildCommentSystemPrompt({
     );
   }
 
-  sections.push(`Full essay for context:\n"""\n${essayMarkdown}\n"""`);
+  const essayHeading = essayTruncated
+    ? "Essay context (excerpted around the highlighted passage to fit the model context window):"
+    : "Full essay for context:";
+  sections.push(`${essayHeading}\n"""\n${essayMarkdown}\n"""`);
 
   return sections.join("\n\n");
 }

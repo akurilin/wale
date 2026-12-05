@@ -1,4 +1,5 @@
 import type { PersistedChatSession } from "../../lib/assistant/chat-session";
+import type { DocumentMeta } from "../../lib/document/envelope";
 import {
   createEmptyDocument,
   getNodeText,
@@ -9,6 +10,7 @@ import {
   createDocument,
   type DocumentSummary,
   readDocumentChatSession,
+  readDocumentMeta,
   readDocumentValue,
   writeDocument,
 } from "../../lib/document/storage";
@@ -48,6 +50,11 @@ export async function readStoredChatSession(
   id: string,
 ): Promise<PersistedChatSession> {
   return readDocumentChatSession(id, TEMP);
+}
+
+/** Returns the persisted metadata envelope (including usage) for a scratch document. */
+export async function readStoredDocumentMeta(id: string): Promise<DocumentMeta> {
+  return readDocumentMeta(id, TEMP);
 }
 
 /** Removes every scratch document after a test finishes. */

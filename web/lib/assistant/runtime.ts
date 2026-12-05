@@ -41,13 +41,22 @@ export type AssistantUsageSummary = {
   outputTokens?: number;
 };
 
+export type AssistantStepUsage = {
+  inputTokens?: number;
+  inputTokenDetails?: {
+    cacheReadTokens?: number;
+  };
+};
+
 export type AssistantStepWithMetadata = {
   providerMetadata?: ProviderMetadata;
+  usage?: AssistantStepUsage;
 };
 
 /**
- * Persists aggregate token counts and per-step OpenRouter spend into the
- * document's metadata envelope. Logs write failures without failing the reply.
+ * Persists aggregate token counts, per-step context footprints, cache reads,
+ * and per-step OpenRouter spend into the document's metadata envelope. Logs
+ * write failures without failing the reply.
  */
 export async function recordDocumentUsage({
   document,
@@ -70,16 +79,47 @@ export async function recordDocumentUsage({
     0,
   );
 
+  let lastStepInputTokens: number | undefined;
+  let peakStepInputTokens = 0;
+  let cacheReadTokens = 0;
+
+  for (const step of steps) {
+    const stepIn = step.usage?.inputTokens;
+    if (typeof stepIn === "number" && stepIn > 0) {
+      lastStepInputTokens = stepIn;
+      if (stepIn > peakStepInputTokens) {
+        peakStepInputTokens = stepIn;
+      }
+    }
+    const stepCacheRead = step.usage?.inputTokenDetails?.cacheReadTokens;
+    if (typeof stepCacheRead === "number" && stepCacheRead > 0) {
+      cacheReadTokens += stepCacheRead;
+    }
+  }
+
   try {
     await updateDocumentMeta(
       document.id,
       { temporary: document.temporary },
       (meta) => {
         const existing = meta.usage[modelId];
+        const nextPeak = Math.max(
+          existing?.peakInputTokens ?? 0,
+          peakStepInputTokens,
+        );
+        const nextCacheRead = (existing?.cacheReadTokens ?? 0) + cacheReadTokens;
+
         meta.usage[modelId] = {
           inputTokens: (existing?.inputTokens ?? 0) + inputTokens,
           outputTokens: (existing?.outputTokens ?? 0) + outputTokens,
           costUsd: (existing?.costUsd ?? 0) + costUsd,
+          ...(lastStepInputTokens !== undefined
+            ? { lastInputTokens: lastStepInputTokens }
+            : existing?.lastInputTokens !== undefined
+              ? { lastInputTokens: existing.lastInputTokens }
+              : {}),
+          ...(nextPeak > 0 ? { peakInputTokens: nextPeak } : {}),
+          ...(nextCacheRead > 0 ? { cacheReadTokens: nextCacheRead } : {}),
         };
       },
     );

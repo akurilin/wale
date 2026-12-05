@@ -3,6 +3,8 @@ import type { PlateValue } from "../lib/document/plate-doc";
 import {
   createParagraphDocument,
   getNodeText,
+  readStoredChatSession,
+  readStoredDocumentMeta,
   resetTemporaryDocuments,
   seedDocument,
 } from "./helpers/storage";
@@ -208,5 +210,112 @@ test.describe("Assistant Document Tools", () => {
     await expect(page.getByTestId("plate-editor")).toContainText(
       "Check out my GitHub profile for recent open-source projects.",
     );
+  });
+
+  test("prunes superseded document snapshots non-destructively, preserves prompt caching, records step usage, and budgets long margin essays", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument("First draft sentence for pruning check."),
+      "Context Hygiene Essay",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // Two sequential document-editing turns produce two read_document results in history.
+    await page
+      .getByLabel("Message input")
+      .fill("Update the paragraph so it says exactly: Second draft sentence.");
+    await page.getByLabel("Send message").click();
+    await expect(
+      page.getByText("Updated the document using the available tools.").first(),
+    ).toBeVisible({ timeout: 15_000 });
+
+    await page
+      .getByLabel("Message input")
+      .fill("Update the paragraph so it says exactly: Third draft sentence.");
+    await page.getByLabel("Send message").click();
+    await expect(
+      page.getByText("Updated the document using the available tools."),
+    ).toHaveCount(2, { timeout: 15_000 });
+
+    // Third turn inspects what the model actually received after Tier-1 pruning.
+    await page.getByLabel("Message input").fill("Report prompt diagnostics");
+    await page.getByLabel("Send message").click();
+
+    await expect(
+      page.getByText(
+        "DIAGNOSTICS: systemClock=false userRequestContext=true readDocTotal=2 readDocPruned=1",
+      ),
+    ).toBeVisible({ timeout: 15_000 });
+
+    // Persisted Postgres session keeps the full unpruned transcript and records step usage.
+    await expect(async () => {
+      const session = await readStoredChatSession(doc.id);
+      const serialized = JSON.stringify(session);
+      expect(serialized).toContain("First draft sentence for pruning check.");
+      expect(serialized).not.toContain('"reason":"superseded"');
+
+      const meta = await readStoredDocumentMeta(doc.id);
+      const mockUsage = meta.usage["mock-document-edit"];
+      expect(mockUsage).toBeDefined();
+      expect(mockUsage.lastInputTokens).toBeGreaterThan(0);
+      expect(mockUsage.peakInputTokens).toBeGreaterThan(0);
+    }).toPass({ timeout: 5_000 });
+
+    // Long manuscript (~500k chars, larger than the 128k-token default window)
+    // should be excerpted around the highlighted passage inside margin comments.
+    const filler = "Long manuscript filler paragraph for context budgeting. ".repeat(
+      200,
+    );
+    const longBlocks: PlateValue = [
+      { id: "intro", type: "p", children: [{ text: "Opening thesis line." }] },
+      ...Array.from({ length: 24 }, (_, idx) => ({
+        id: `before-${idx}`,
+        type: "p",
+        children: [{ text: filler }],
+      })),
+      {
+        id: "mid",
+        type: "p",
+        children: [{ text: "Target sentence with a pivotal phrase to review." }],
+      },
+      ...Array.from({ length: 24 }, (_, idx) => ({
+        id: `after-${idx}`,
+        type: "p",
+        children: [{ text: filler }],
+      })),
+    ];
+    const longDoc = await seedDocument(longBlocks, "Long Manuscript");
+
+    const origin = new URL(page.url()).origin;
+    const createRes = await page.request.post(`/api/comments?tmp=true`, {
+      headers: { origin },
+      data: {
+        docId: longDoc.id,
+        quotedText: "pivotal phrase",
+        initialMessage: "Report comment essay diagnostics",
+      },
+    });
+    expect(createRes.ok(), `status=${createRes.status()}`).toBeTruthy();
+    const created = (await createRes.json()) as { comment: { id: string } };
+
+    const chatRes = await page.request.post(
+      `/api/comments/${created.comment.id}/chat?tmp=true`,
+      {
+        headers: { origin },
+        data: { highlightedText: "pivotal phrase" },
+      },
+    );
+    expect(chatRes.ok(), `status=${chatRes.status()}`).toBeTruthy();
+    const chatBody = (await chatRes.json()) as {
+      comment: { messages: Array<{ role: string; content: string }> };
+    };
+    const reply = chatBody.comment.messages.at(-1)?.content ?? "";
+    expect(reply).toContain("COMMENT_DIAGNOSTICS:");
+    expect(reply).toContain("systemClock=false");
+    expect(reply).toContain("userRequestContext=true");
+    expect(reply).toContain("truncated=true");
   });
 });

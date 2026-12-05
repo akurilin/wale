@@ -1,8 +1,17 @@
 import { convertToModelMessages, isStepCount, streamText } from "ai";
 import { readDocumentMeta } from "@/lib/document/storage";
+import {
+  createPrepareStepPruner,
+  pruneModelMessagesForContext,
+} from "./context-window";
 import { buildDocumentCapabilities } from "./document-tools";
 import { resolveAssistantModel } from "./model";
-import { buildChatSystemPrompt } from "./prompt";
+import { getModelContextLimits } from "./model-catalog";
+import {
+  appendRequestContextToLastUserMessage,
+  buildChatSystemPrompt,
+  buildRequestContextSuffix,
+} from "./prompt";
 import {
   buildSharedCapabilities,
   createUsageRecorder,
@@ -13,10 +22,11 @@ import type { AssistantRequest } from "./types";
 /**
  * Converts a validated sidebar assistant request into a streaming model call.
  * Composes per-document editing capabilities with the shared cross-surface
- * assistant runtime (model resolution, web tools, prompt, and usage ledger).
+ * assistant runtime (model resolution, web tools, prompt, context pruning, and
+ * usage ledger).
  */
 export async function runAssistant(request: AssistantRequest) {
-  const messages = await convertToModelMessages(request.messages);
+  const rawMessages = await convertToModelMessages(request.messages);
   const documentCapabilities = request.document
     ? buildDocumentCapabilities(request.document)
     : undefined;
@@ -46,16 +56,41 @@ export async function runAssistant(request: AssistantRequest) {
     selectedModel,
   });
 
+  const limits = await getModelContextLimits(modelId);
+  const instructions = buildChatSystemPrompt({
+    modelId,
+    capabilityInstructions,
+  });
+
+  // Append per-request dynamic metadata (timestamp, selection, excerpt) to the
+  // latest user message rather than the system prompt so prompt caching stays warm.
+  const messagesWithRequestContext = appendRequestContextToLastUserMessage(
+    rawMessages,
+    buildRequestContextSuffix({ documentContext: request.documentContext }),
+  );
+
+  // Deterministically prune superseded/aged tool outputs in the model-facing
+  // projection while leaving persisted chat history untouched.
+  const pruned = pruneModelMessagesForContext({
+    messages: messagesWithRequestContext,
+    instructions,
+    tools,
+    limits,
+  });
+
   return streamText({
     model,
-    messages,
-    instructions: buildChatSystemPrompt({
-      modelId,
-      capabilityInstructions,
-      documentContext: request.documentContext,
-    }),
+    messages: pruned.messages,
+    instructions,
     tools,
     stopWhen: tools ? isStepCount(MAX_ASSISTANT_TOOL_STEPS) : undefined,
+    prepareStep: tools
+      ? createPrepareStepPruner({
+          limits,
+          tools,
+          initialInstructions: instructions,
+        })
+      : undefined,
     onEnd: createUsageRecorder({
       document: request.document,
       modelId,

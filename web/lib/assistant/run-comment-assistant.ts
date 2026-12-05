@@ -1,4 +1,4 @@
-import { generateText, isStepCount, tool } from "ai";
+import { generateText, isStepCount, type ModelMessage, tool } from "ai";
 import { z } from "zod";
 import {
   appendCommentMessage,
@@ -9,8 +9,19 @@ import {
 import { plateDocToMarkdown } from "@/lib/document/plate-to-markdown";
 import { readDocumentRecord } from "@/lib/document/storage";
 import { getActiveSessionMessages } from "./chat-session";
+import {
+  createPrepareStepPruner,
+  estimatePromptTokens,
+  fitEssayMarkdownToBudget,
+} from "./context-window";
 import { resolveAssistantModel } from "./model";
-import { buildCommentSystemPrompt, formatSidebarChatContext } from "./prompt";
+import { getModelContextLimits } from "./model-catalog";
+import {
+  appendRequestContextToLastUserMessage,
+  buildCommentSystemPrompt,
+  buildRequestContextSuffix,
+  formatSidebarChatContext,
+} from "./prompt";
 import {
   buildSharedCapabilities,
   createUsageRecorder,
@@ -78,69 +89,109 @@ export async function runCommentAssistant({
     requestedModel,
     selectedModel: record.meta.selectedModel,
   });
+  const limits = await getModelContextLimits(modelId);
   const sharedCapabilities = buildSharedCapabilities();
 
   let appliedEdit: CommentEdit | undefined;
 
-  const promptMessages: Array<{ role: "user" | "assistant"; content: string }> =
-    comment.messages.map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-  if (promptMessages.length === 0 || promptMessages[0].role !== "user") {
-    promptMessages.unshift({
+  const baseMessages: ModelMessage[] = comment.messages.map((m) => ({
+    role: m.role,
+    content: m.content,
+  }));
+  if (baseMessages.length === 0 || baseMessages[0].role !== "user") {
+    baseMessages.unshift({
       role: "user",
       content: "Review the highlighted passage.",
     });
   }
-  if (promptMessages[promptMessages.length - 1].role !== "user") {
-    promptMessages.push({
+  if (baseMessages[baseMessages.length - 1].role !== "user") {
+    baseMessages.push({
       role: "user",
       content: "Please follow up on your comment above.",
     });
   }
 
+  const promptMessages = appendRequestContextToLastUserMessage(
+    baseMessages,
+    buildRequestContextSuffix(),
+  );
+
+  const commentTools = {
+    ...sharedCapabilities.tools,
+    replace_highlighted_text: tool({
+      description:
+        "Propose a replacement for the exact text highlighted by this inline comment using prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Applied to the editor when the reply returns.",
+      inputSchema: z.object({
+        newText: z
+          .string()
+          .describe(
+            "Exact replacement for the highlighted span. Supports inline Markdown like [label](https://...) for real clickable hyperlinks.",
+          ),
+        summary: z
+          .string()
+          .optional()
+          .describe("Brief 3-8 word summary of the edit."),
+      }),
+      execute: async ({ newText, summary }) => {
+        appliedEdit = {
+          previousText: highlightedText,
+          newText,
+          summary,
+        };
+        return {
+          ok: true,
+          previousText: highlightedText,
+          newText,
+        };
+      },
+    }),
+  };
+
+  // Budget the essay against the active model's usable input window while
+  // keeping headroom for multi-step Firecrawl web research tool outputs.
+  const fixedOverheadInstructions = buildCommentSystemPrompt({
+    modelId,
+    capabilityInstructions: sharedCapabilities.instructions,
+    highlightedText,
+    essayMarkdown: "",
+    sidebarContext,
+  });
+  const fixedOverheadTokens = estimatePromptTokens({
+    instructions: fixedOverheadInstructions,
+    messages: promptMessages,
+    tools: commentTools,
+  });
+  const toolLoopHeadroomTokens = Math.floor(limits.usableInputTokens * 0.25);
+  const essayBudgetTokens = Math.max(
+    400,
+    limits.usableInputTokens - fixedOverheadTokens - toolLoopHeadroomTokens,
+  );
+  const fittedEssay = fitEssayMarkdownToBudget({
+    essayMarkdown,
+    highlightedText,
+    maxTokens: essayBudgetTokens,
+  });
+
+  const instructions = buildCommentSystemPrompt({
+    modelId,
+    capabilityInstructions: sharedCapabilities.instructions,
+    highlightedText,
+    essayMarkdown: fittedEssay.markdown,
+    essayTruncated: fittedEssay.truncated,
+    sidebarContext,
+  });
+
   const result = await generateText({
     model,
-    instructions: buildCommentSystemPrompt({
-      modelId,
-      capabilityInstructions: sharedCapabilities.instructions,
-      highlightedText,
-      essayMarkdown,
-      sidebarContext,
-    }),
+    instructions,
     messages: promptMessages,
-    tools: {
-      ...sharedCapabilities.tools,
-      replace_highlighted_text: tool({
-        description:
-          "Propose a replacement for the exact text highlighted by this inline comment using prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Applied to the editor when the reply returns.",
-        inputSchema: z.object({
-          newText: z
-            .string()
-            .describe(
-              "Exact replacement for the highlighted span. Supports inline Markdown like [label](https://...) for real clickable hyperlinks.",
-            ),
-          summary: z
-            .string()
-            .optional()
-            .describe("Brief 3-8 word summary of the edit."),
-        }),
-        execute: async ({ newText, summary }) => {
-          appliedEdit = {
-            previousText: highlightedText,
-            newText,
-            summary,
-          };
-          return {
-            ok: true,
-            previousText: highlightedText,
-            newText,
-          };
-        },
-      }),
-    },
+    tools: commentTools,
     stopWhen: isStepCount(MAX_ASSISTANT_TOOL_STEPS),
+    prepareStep: createPrepareStepPruner({
+      limits,
+      tools: commentTools,
+      initialInstructions: instructions,
+    }),
     onEnd: createUsageRecorder({
       document: { id: comment.documentId, temporary },
       modelId,

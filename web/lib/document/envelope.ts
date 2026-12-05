@@ -1,12 +1,17 @@
 /**
  * Per-model usage accumulator stored with each document. `costUsd` is the
  * actual spend OpenRouter reported for those requests, so the editor can show
- * exact cost for any model without keeping a price table.
+ * exact cost for any model without keeping a price table. `lastInputTokens`
+ * and `peakInputTokens` track single-step context footprints separately from
+ * cumulative `inputTokens` across turns.
  */
 export type ModelUsage = {
   inputTokens: number;
   outputTokens: number;
   costUsd?: number;
+  lastInputTokens?: number;
+  peakInputTokens?: number;
+  cacheReadTokens?: number;
 };
 
 export type ArticleTask = {

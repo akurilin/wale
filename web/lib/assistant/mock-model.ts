@@ -4,7 +4,7 @@ import type {
 } from "@ai-sdk/provider";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import { HIGHLIGHTED_TEXT_HEADING } from "./prompt";
+import { HIGHLIGHTED_TEXT_HEADING, REQUEST_CONTEXT_HEADER } from "./prompt";
 
 /**
  * Builds the minimal token accounting payload the mock streaming responses need
@@ -26,12 +26,21 @@ function createUsage() {
   };
 }
 
+let mockToolCallSequence = 0;
+
+function nextMockToolCallId(prefix: string): string {
+  mockToolCallSequence += 1;
+  return `${prefix}-${mockToolCallSequence}`;
+}
+
 /**
  * Simulates a model step that decides to call a tool and then stops so the
  * outer assistant loop can execute that tool result.
  */
 function createToolStep(toolCallId: string, toolName: string, input: unknown) {
-  return createMultiToolStep([{ toolCallId, toolName, input }]);
+  return createMultiToolStep([
+    { toolCallId: nextMockToolCallId(toolCallId), toolName, input },
+  ]);
 }
 
 /**
@@ -106,9 +115,56 @@ function getLastUserText(prompt: LanguageModelV4Prompt): string {
   }
 
   return lastUserMessage.content
+    .filter(
+      (
+        part,
+      ): part is Extract<
+        (typeof lastUserMessage.content)[number],
+        { type: "text" }
+      > =>
+        part.type === "text" &&
+        !part.text.trimStart().startsWith(REQUEST_CONTEXT_HEADER),
+    )
+    .map((part) => part.text)
+    .join("\n");
+}
+
+function getLastUserRawText(prompt: LanguageModelV4Prompt): string {
+  const userMessages = prompt.filter(
+    (message): message is Extract<(typeof prompt)[number], { role: "user" }> =>
+      message.role === "user",
+  );
+  const lastUserMessage = userMessages.at(-1);
+  if (!lastUserMessage) return "";
+  return lastUserMessage.content
     .filter((part) => part.type === "text")
     .map((part) => part.text)
     .join("\n");
+}
+
+function countPrunedToolResults(
+  prompt: LanguageModelV4Prompt,
+  toolName: string,
+): { total: number; pruned: number } {
+  let total = 0;
+  let pruned = 0;
+  for (const message of prompt) {
+    if (!Array.isArray(message.content)) continue;
+    for (const part of message.content) {
+      if (part.type !== "tool-result" || part.toolName !== toolName) continue;
+      total++;
+      if (
+        part.output.type === "json" &&
+        typeof part.output.value === "object" &&
+        part.output.value !== null &&
+        !Array.isArray(part.output.value) &&
+        (part.output.value as Record<string, unknown>).pruned === true
+      ) {
+        pruned++;
+      }
+    }
+  }
+  return { total, pruned };
 }
 
 /**
@@ -312,6 +368,29 @@ export function createMockAssistantModel() {
       }
 
       const userText = getLastUserText(prompt);
+      if (/^report comment essay diagnostics\b/i.test(userText)) {
+        const systemText = getSystemText(prompt);
+        const lastUserRaw = getLastUserRawText(prompt);
+        const hasClockInSystem = systemText.includes("Current time:");
+        const hasRequestContextInUser = lastUserRaw.includes(
+          REQUEST_CONTEXT_HEADER,
+        );
+        const truncated = systemText.includes(
+          "omitted to fit context window",
+        );
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: `COMMENT_DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} truncated=${truncated} systemChars=${systemText.length}`,
+            },
+          ],
+          finishReason: { unified: "stop" as const, raw: "stop" },
+          usage: createUsage(),
+          warnings: [],
+        };
+      }
+
       const githubLinkMatch = userText.match(/link.*github.*project\s+([a-z0-9_-]+)/i);
       if (githubLinkMatch) {
         const projectSlug = githubLinkMatch[1].toLowerCase();
@@ -379,6 +458,20 @@ export function createMockAssistantModel() {
     },
     doStream: async ({ prompt }) => {
       const userText = getLastUserText(prompt);
+
+      if (/^report prompt diagnostics\b/i.test(userText)) {
+        const systemText = getSystemText(prompt);
+        const lastUserRaw = getLastUserRawText(prompt);
+        const readDocStats = countPrunedToolResults(prompt, "read_document");
+        const editDocStats = countPrunedToolResults(prompt, "edit_document");
+        const hasClockInSystem = systemText.includes("Current time:");
+        const hasRequestContextInUser = lastUserRaw.includes(
+          REQUEST_CONTEXT_HEADER,
+        );
+        return createTextStep(
+          `DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} readDocTotal=${readDocStats.total} readDocPruned=${readDocStats.pruned} editDocTotal=${editDocStats.total} editDocPruned=${editDocStats.pruned}`,
+        );
+      }
 
       if (/^note that\b/i.test(userText)) {
         return createTextStep("Noted.");

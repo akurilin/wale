@@ -95,9 +95,9 @@ export function NoFileSelected({
             />
           </div>
         )}
-        <div className="wale-canvas flex-1" />
+        <div className="wale-canvas min-w-0 grow shrink basis-0 lg:basis-[800px]" />
         {rightOpen && (
-          <div className="max-lg:hidden w-[360px] shrink-0 border-l border-border bg-background" />
+          <div className="max-lg:hidden lg:min-w-[360px] lg:max-w-[640px] lg:basis-[360px] lg:grow-[6] lg:shrink-0 border-l border-border bg-background" />
         )}
       </div>
     </div>

@@ -829,6 +829,63 @@ test.describe("Plate Editor", () => {
     expect(resetWidth).toBeLessThan(mediumWidth);
   });
 
+  test("expands the assistant sidebar on wide screens and shrinks to its 360px minimum on narrower screens", async ({
+    page,
+  }) => {
+    const assistant = page.getByTestId("assistant-panel");
+    const paper = page.getByTestId("editor-paper");
+
+    // On a tighter desktop viewport, the assistant stays at its 360px minimum.
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await expect(assistant).toBeVisible();
+    expect(Math.round((await assistant.boundingBox())!.width)).toBe(360);
+
+    // On a wide viewport, the assistant expands into surplus canvas space
+    // without squeezing the essay paper.
+    await page.setViewportSize({ width: 1920, height: 900 });
+    const wideAssistantWidth = (await assistant.boundingBox())!.width;
+    const widePaperWidth = (await paper.boundingBox())!.width;
+    expect(wideAssistantWidth).toBeGreaterThan(500);
+    expect(wideAssistantWidth).toBeLessThanOrEqual(640);
+    expect(Math.round(widePaperWidth)).toBe(720);
+
+    // Add a comment so the margin comment rail appears alongside the paper.
+    const editor = page.getByTestId("plate-editor");
+    await editor.click();
+    await page.keyboard.type("Check the pacing of this opening paragraph.");
+    await page.keyboard.press(`${mod}+a`);
+    const toolbar = page.getByTestId("floating-toolbar");
+    await expect(toolbar).toBeVisible();
+    await toolbar.getByRole("button", { name: "Comment" }).click();
+    const draft = page.getByTestId("draft-comment-bubble");
+    await expect(draft).toBeVisible();
+    await draft.getByLabel("New comment").fill("Tighten this opening");
+    await draft.getByRole("button", { name: "Comment", exact: true }).click();
+    const commentRail = page.getByTestId("comment-rail");
+    await expect(commentRail).toBeVisible();
+
+    // At 1920px with comments open, the assistant still expands well past 360px
+    // and sits closer to the comment rail while keeping the paper full-width.
+    const wideWithCommentsAssistant = (await assistant.boundingBox())!;
+    const railBox = (await commentRail.boundingBox())!;
+    const paperWithCommentsBox = (await paper.boundingBox())!;
+    expect(wideWithCommentsAssistant.width).toBeGreaterThan(500);
+    expect(Math.round(paperWithCommentsBox.width)).toBe(720);
+    expect(wideWithCommentsAssistant.x - (railBox.x + railBox.width)).toBeLessThan(90);
+    expect(wideWithCommentsAssistant.x - (railBox.x + railBox.width)).toBeGreaterThanOrEqual(24);
+
+    // On a smaller desktop screen with comments open, the assistant shrinks back
+    // to its 360px minimum so it doesn't crowd the editor and comments.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    expect(Math.round((await assistant.boundingBox())!.width)).toBe(360);
+
+    // On compact viewports, opening the assistant still fills the full screen.
+    await page.setViewportSize({ width: 768, height: 900 });
+    await page.getByRole("button", { name: /assistant panel/i }).click();
+    await expect(assistant).toBeVisible();
+    expect(Math.round((await assistant.boundingBox())!.width)).toBe(768);
+  });
+
   test("shows an always-visible live and selection-aware word count in the top bar", async ({
     page,
   }) => {

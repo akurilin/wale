@@ -78,6 +78,8 @@ const PAGE_WIDTH_CONFIG: Record<
     paperMaxClass: string;
     containerMaxClass: string;
     containerWithRailMaxClass: string;
+    canvasBasisClass: string;
+    canvasWithRailBasisClass: string;
   }
 > = {
   narrow: {
@@ -86,6 +88,10 @@ const PAGE_WIDTH_CONFIG: Record<
     paperMaxClass: "max-w-[720px]",
     containerMaxClass: "max-w-[720px]",
     containerWithRailMaxClass: "max-w-[1020px]",
+    // Paper (720px) + horizontal canvas breathing room (80px).
+    canvasBasisClass: "lg:basis-[800px]",
+    // Paper (720px) + gap (20px) + comment rail (260px) + breathing room (80px).
+    canvasWithRailBasisClass: "lg:basis-[1080px]",
   },
   medium: {
     label: "Medium",
@@ -93,6 +99,10 @@ const PAGE_WIDTH_CONFIG: Record<
     paperMaxClass: "max-w-[960px]",
     containerMaxClass: "max-w-[960px]",
     containerWithRailMaxClass: "max-w-[1260px]",
+    // Paper (960px) + horizontal canvas breathing room (80px).
+    canvasBasisClass: "lg:basis-[1040px]",
+    // Paper (960px) + gap (20px) + comment rail (260px) + breathing room (80px).
+    canvasWithRailBasisClass: "lg:basis-[1320px]",
   },
   full: {
     label: "Full",
@@ -100,6 +110,10 @@ const PAGE_WIDTH_CONFIG: Record<
     paperMaxClass: "max-w-none",
     containerMaxClass: "max-w-none",
     containerWithRailMaxClass: "max-w-none",
+    // Reserve enough room to keep Full visibly wider than Medium before the
+    // assistant sidebar claims surplus width.
+    canvasBasisClass: "lg:basis-[1200px]",
+    canvasWithRailBasisClass: "lg:basis-[1480px]",
   },
 };
 
@@ -939,7 +953,12 @@ export function EditorPageClient({
         )}
 
         <div
-          className="relative flex min-w-0 flex-1 flex-col"
+          className={cn(
+            "relative flex min-w-0 grow shrink basis-0 flex-col",
+            showMarginRail
+              ? widthConfig.canvasWithRailBasisClass
+              : widthConfig.canvasBasisClass,
+          )}
           inert={compact && (showDocuments || showAssistant)}
         >
           <div
@@ -1027,9 +1046,12 @@ export function EditorPageClient({
         <TokenUsage docId={docId} useTempStorage={useTempStorage} />
 
         <div
+          data-testid="assistant-panel"
           className={cn(
-            "w-[360px] shrink-0 border-l border-border",
-            compact ? "absolute inset-0 z-30 w-full bg-background" : "max-lg:hidden",
+            "border-l border-border",
+            compact
+              ? "absolute inset-0 z-30 w-full bg-background"
+              : "max-lg:hidden lg:min-w-[360px] lg:max-w-[640px] lg:basis-[360px] lg:grow-[6] lg:shrink-0",
             !showAssistant && "hidden",
           )}
         >

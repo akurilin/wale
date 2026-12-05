@@ -26,6 +26,10 @@ import {
   type RemovedGhost,
 } from "@/components/editor/agent-edit-flash";
 import {
+  refreshBlurredSelection,
+  setBlurredSelectionSuppressed,
+} from "@/components/editor/blurred-selection";
+import {
   CommentInteractionProvider,
   getCommentOrigin,
 } from "@/components/editor/comment-context";
@@ -336,11 +340,16 @@ export function EditorPageClient({
   const handleSelectionChange = useCallback(() => {
     if (!editor.selection || editor.api.isCollapsed()) {
       setSelectionText(undefined);
-      return;
+    } else {
+      const text = editor.api.string(editor.selection).trim();
+      setSelectionText(text.length > 0 ? text : undefined);
     }
-    const text = editor.api.string(editor.selection).trim();
-    setSelectionText(text.length > 0 ? text : undefined);
+    refreshBlurredSelection(editor);
   }, [editor]);
+
+  useEffect(() => {
+    setBlurredSelectionSuppressed(editor, draftComment !== null);
+  }, [draftComment, editor]);
 
   const refreshComments = useCallback(async () => {
     const params = new URLSearchParams({ docId });
@@ -1077,6 +1086,21 @@ export function EditorPageClient({
             data-testid="editor-canvas"
             tabIndex={-1}
             className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10 outline-none max-lg:p-0"
+            onMouseDown={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (
+                target?.closest(
+                  '[data-testid="plate-editor"], [data-testid^="comment-bubble-"], [data-testid="draft-comment-bubble"], [data-testid="floating-toolbar"], [data-testid="link-popover"], [data-testid="link-preview-bar"], [data-testid="page-width-toggle"]',
+                )
+              ) {
+                return;
+              }
+              if (editor.selection && !editor.api.isCollapsed()) {
+                editor.tf.deselect();
+                setSelectionText(undefined);
+                refreshBlurredSelection(editor);
+              }
+            }}
             onClick={() => setActiveCommentId(null)}
           >
             <CommentInteractionProvider value={commentInteraction}>

@@ -989,6 +989,66 @@ test.describe("Plate Editor", () => {
     await expect(wordCount).toHaveText("5 words");
   });
 
+  test("preserves visible editor selection when focusing the assistant pane and clears it on clicking inside the content pane", async ({
+    page,
+  }) => {
+    const editor = page.getByTestId("plate-editor");
+    await editor.click();
+    await page.keyboard.type("First paragraph with a vivid opening.");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("Second paragraph continuing the thought.");
+
+    // Select a span crossing both paragraphs
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.focus({
+        at: {
+          anchor: { path: [0, 0], offset: 21 }, // "a vivid opening."
+          focus: { path: [1, 0], offset: 16 }, // "Second paragraph"
+        },
+      });
+    });
+
+    // While editor is focused, native ::selection handles painting (no blurred decoration)
+    const blurredSpans = editor.locator('[data-blurred-selection="true"]');
+    await expect(blurredSpans).toHaveCount(0);
+
+    // Moving focus to the assistant pane preserves the visual selection highlight
+    const assistantInput = page.getByLabel("Message input");
+    await assistantInput.click();
+    await assistantInput.fill("Tighten this transition.");
+
+    await expect(blurredSpans).toHaveCount(2);
+    await expect(blurredSpans.nth(0)).toHaveText("a vivid opening.");
+    await expect(blurredSpans.nth(1)).toHaveText("Second paragraph");
+    await expect(page.getByTestId("word-count")).toContainText("/ 11 words");
+
+    // Clicking empty canvas inside the content pane clears the selection
+    const canvas = page.getByTestId("editor-canvas");
+    const canvasBox = (await canvas.boundingBox())!;
+    await page.mouse.click(canvasBox.x + 8, canvasBox.y + 8);
+    await expect(blurredSpans).toHaveCount(0);
+    await expect(page.getByTestId("word-count")).toHaveText("11 words");
+
+    // Re-select, move to assistant again, then click back inside the prose -> clears selection
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.focus({
+        at: {
+          anchor: { path: [0, 0], offset: 0 },
+          focus: { path: [0, 0], offset: 15 },
+        },
+      });
+    });
+    await assistantInput.click();
+    await expect(blurredSpans).toHaveCount(1);
+    await expect(blurredSpans.first()).toHaveText("First paragraph");
+
+    await editor.locator("p").nth(1).click();
+    await expect(blurredSpans).toHaveCount(0);
+    await expect(page.getByTestId("word-count")).toHaveText("11 words");
+  });
+
   test("remembers scroll position across reloads, layout changes, and document switches", async ({
     page,
   }) => {

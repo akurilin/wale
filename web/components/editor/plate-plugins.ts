@@ -62,6 +62,7 @@ import {
 } from "@/lib/document/markdown-to-plate";
 import { splitElementOnBlankLines } from "@/lib/document/split-blocks";
 import { AgentEditFlashPlugin } from "./agent-edit-flash";
+import { BlurredSelectionPlugin } from "./blurred-selection";
 import {
   BlockList,
   BlockquoteElement,
@@ -570,9 +571,10 @@ export const waleEditorPlugins = [
     inputRules: [HighlightRules.markdown()],
   }),
 
-  // Google Docs-style inline comments, transient agent edit cues, hyperlinks, smart paste, and Notion block shortcuts
+  // Google Docs-style inline comments, transient agent edit cues, blurred selection, hyperlinks, smart paste, and Notion block shortcuts
   WaleCommentPlugin,
   AgentEditFlashPlugin,
+  BlurredSelectionPlugin,
   WaleLinkPlugin,
   WalePastePlugin,
   WaleShortcutsPlugin,

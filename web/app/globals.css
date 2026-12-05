@@ -127,6 +127,10 @@ body {
   background: rgba(242, 135, 160, 0.24);
 }
 
+.wale-editor:not(:focus-within) [data-blurred-selection="true"] {
+  background: rgba(242, 135, 160, 0.24);
+}
+
 /* Sub-second transient visual cues when the assistant edits prose on the page */
 .wale-agent-added-flash {
   border-radius: 3px;

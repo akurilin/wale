@@ -719,4 +719,62 @@ test.describe("Assistant Document Tools", () => {
       ),
     ).toBe(true);
   });
+
+  test("applies surgical replace_substring edits while preserving bold marks and links", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "b1",
+          type: "p",
+          children: [
+            { text: "In " },
+            { text: "Paris", bold: true },
+            { text: ", " },
+            {
+              type: "a",
+              url: "https://example.com/guide",
+              children: [{ text: "local writers" }],
+            },
+            { text: " say their going to publish tomorrow." },
+          ],
+        },
+      ],
+      "Surgical Copyedit Draft",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    await page
+      .getByLabel("Message input")
+      .fill('Please replace "their going" with "they\'re going".');
+    await page.getByLabel("Send message").click();
+
+    await expect(
+      page.getByText("Updated the document using the available tools."),
+    ).toBeVisible({ timeout: 15_000 });
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      expect(getNodeText(value)).toBe(
+        "In Paris, local writers say they're going to publish tomorrow.",
+      );
+      expect(value[0]).toMatchObject({
+        type: "p",
+        children: [
+          { text: "In " },
+          { text: "Paris", bold: true },
+          { text: ", " },
+          {
+            type: "a",
+            url: "https://example.com/guide",
+            children: [{ text: "local writers" }],
+          },
+          { text: " say they're going to publish tomorrow." },
+        ],
+      });
+    }).toPass({ timeout: 10_000 });
+  });
 });

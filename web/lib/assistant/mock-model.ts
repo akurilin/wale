@@ -282,6 +282,25 @@ function buildRequestedOperations(
     readResult.blocks.find((block) => block.type === "p") ??
     readResult.blocks[0];
 
+  const replaceSubstringMatch = userText.match(
+    /replace "([^"]+)" with "([^"]*)"/i,
+  );
+  if (replaceSubstringMatch) {
+    const target = replaceSubstringMatch[1];
+    const replacement = replaceSubstringMatch[2];
+    const blockWithText =
+      readResult.blocks.find((block) => block.text.includes(target)) ??
+      targetBlock;
+    return [
+      {
+        type: "replace_substring" as const,
+        blockId: blockWithText?.id ?? "0",
+        target,
+        replacement,
+      },
+    ];
+  }
+
   const linkMatch = userText.match(/link "([^"]+)" to (\S+)/i);
   if (linkMatch) {
     const linkText = linkMatch[1];

@@ -29,6 +29,33 @@ const editDocumentInputSchema = z.object({
     .array(
       z.discriminatedUnion("type", [
         z.object({
+          type: z.literal("replace_substring"),
+          blockId: z
+            .string()
+            .trim()
+            .min(1)
+            .describe("Stable block ID from read_document."),
+          target: z
+            .string()
+            .min(1)
+            .describe(
+              "Exact substring within the block to replace. Include enough surrounding words to match uniquely in the block (or pass occurrence).",
+            ),
+          replacement: z
+            .string()
+            .describe(
+              "Exact replacement text for target (use an empty string to delete target).",
+            ),
+          occurrence: z
+            .number()
+            .int()
+            .min(1)
+            .optional()
+            .describe(
+              "Optional 1-based occurrence when target appears multiple times in the block. Required if target is not unique.",
+            ),
+        }),
+        z.object({
           type: z.literal("replace_text"),
           blockId: z.string().trim().min(1),
           expectedText: z.string(),
@@ -176,8 +203,8 @@ const DOCUMENT_TOOLS_INSTRUCTIONS = [
   "Do not claim an edit was made unless edit_document returned ok: true.",
   "Use read_comments to inspect existing inline margin comments on the document.",
   "Use add_comment to leave an inline margin comment anchored to an exact quotedText substring inside a block from read_document (never invent a blockId or quotedText), reply_to_comment to respond inside an existing comment thread, resolve_comment to resolve a comment thread, and delete_comment to permanently remove a comment thread (including unanchored comments). Do not claim a comment was added, resolved, or deleted unless the tool returned ok: true. When both editing text and adding comments in the same task, finish text edits before adding comments so anchors stay attached to the final wording.",
+  "Strongly prefer surgical `replace_substring` operations over full-block `replace_text` rewrites whenever fixing grammar, typos, punctuation, word choice, or individual sentences. Never rewrite an entire paragraph or article when only a specific span needs to change—keep untouched prose, inline formatting, and the writer's voice intact. When fixing multiple spots across a document, batch targeted `replace_substring` operations in `edit_document` rather than regenerating whole blocks. Include enough surrounding words in `target` so it matches uniquely within the block (or specify a 1-based `occurrence`). Reserve `replace_text` only for genuine full-paragraph rewrites, copying the exact `expectedText` from `read_document`.",
   "Prefer semantic operations such as set_block_type, apply_mark, set_link, remove_link, insert_block, delete_block, and split_block using each block's stable id from read_document. To add clickable hyperlinks to text in a block, use set_link with the exact substring and URL (you can insert or update text first and then call set_link in the same or next edit_document call). If multiple sections or stanzas live inside one block separated by blank lines, use split_block before turning section titles into headings.",
-  "When replacing text, copy the exact expectedText from read_document so conflicts are detected cleanly.",
 ].join(" ");
 
 /**
@@ -198,7 +225,7 @@ export function buildDocumentTools(document: AssistantDocumentHandle) {
     }),
     edit_document: tool({
       description:
-        "Apply atomic semantic document operations: replace_text, set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), set_link, remove_link, insert_block, delete_block, or split_block (split a block on blank lines or at an offset).",
+        "Apply atomic semantic document operations. Prefer replace_substring for surgical edits (grammar, typos, phrasing, or single-sentence fixes) over replace_text (reserved for full-block rewrites). Also supports set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), set_link, remove_link, insert_block, delete_block, and split_block (split a block on blank lines or at an offset).",
       inputSchema: editDocumentInputSchema,
       execute: async (input) =>
         editDocument(document.id, input, {

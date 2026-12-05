@@ -76,6 +76,13 @@ export type ReadDocumentForAssistantResult = {
 
 export type DocumentOperation =
   | {
+      type: "replace_substring";
+      blockId: string;
+      target: string;
+      replacement: string;
+      occurrence?: number;
+    }
+  | {
       type: "replace_text";
       blockId: string;
       expectedText: string;
@@ -375,41 +382,16 @@ function rebuildInlineChildren(
 }
 
 /**
- * Replaces only the changed span between `oldText` and `newText` so inline
- * marks and hyperlinks on untouched spans stay intact and replacement text
- * inherits the surrounding span's formatting.
+ * Replaces `[editStart, editEndOld)` inside `children` with `replacement`,
+ * preserving inline marks and hyperlinks on untouched spans while letting
+ * replacement text inherit the formatting of the span it replaces.
  */
-function replaceTextPreservingMarks(
+function replaceRangePreservingMarks(
   children: PlateBlock["children"],
-  oldText: string,
-  newText: string,
+  editStart: number,
+  editEndOld: number,
+  replacement: string,
 ): PlateBlock["children"] {
-  if (newText.length === 0) return [{ text: "" }];
-  if (oldText.length === 0) return [{ text: newText }];
-
-  let prefixLen = 0;
-  const minLen = Math.min(oldText.length, newText.length);
-  while (prefixLen < minLen && oldText[prefixLen] === newText[prefixLen]) {
-    prefixLen++;
-  }
-
-  let suffixLen = 0;
-  const maxSuffix = Math.min(
-    oldText.length - prefixLen,
-    newText.length - prefixLen,
-  );
-  while (
-    suffixLen < maxSuffix &&
-    oldText[oldText.length - 1 - suffixLen] ===
-      newText[newText.length - 1 - suffixLen]
-  ) {
-    suffixLen++;
-  }
-
-  const editStart = prefixLen;
-  const editEndOld = oldText.length - suffixLen;
-  const replacement = newText.slice(prefixLen, newText.length - suffixLen);
-
   const flattened = flattenInlineSegments(children);
   if (flattened) {
     const nextSegments: InlineSegment[] = [];
@@ -514,6 +496,46 @@ function replaceTextPreservingMarks(
   }
 
   return normalizeLeaves(result);
+}
+
+/**
+ * Replaces only the changed span between `oldText` and `newText` so inline
+ * marks and hyperlinks on untouched spans stay intact and replacement text
+ * inherits the surrounding span's formatting.
+ */
+function replaceTextPreservingMarks(
+  children: PlateBlock["children"],
+  oldText: string,
+  newText: string,
+): PlateBlock["children"] {
+  if (newText.length === 0) return [{ text: "" }];
+  if (oldText.length === 0) return [{ text: newText }];
+
+  let prefixLen = 0;
+  const minLen = Math.min(oldText.length, newText.length);
+  while (prefixLen < minLen && oldText[prefixLen] === newText[prefixLen]) {
+    prefixLen++;
+  }
+
+  let suffixLen = 0;
+  const maxSuffix = Math.min(
+    oldText.length - prefixLen,
+    newText.length - prefixLen,
+  );
+  while (
+    suffixLen < maxSuffix &&
+    oldText[oldText.length - 1 - suffixLen] ===
+      newText[newText.length - 1 - suffixLen]
+  ) {
+    suffixLen++;
+  }
+
+  return replaceRangePreservingMarks(
+    children,
+    prefixLen,
+    oldText.length - suffixLen,
+    newText.slice(prefixLen, newText.length - suffixLen),
+  );
 }
 
 /** Applies one or more boolean marks to `[from, to)` within a block's leaves. */
@@ -689,6 +711,84 @@ function applyOperation(
   op: DocumentOperation,
 ): OperationOutcome {
   switch (op.type) {
+    case "replace_substring": {
+      const block = findBlock(doc, op.blockId);
+      if (!block || !EDITABLE_TEXT_BLOCK_TYPES.has(block.type)) {
+        return {
+          ok: false,
+          conflict: `Block "${op.blockId}" is not an editable text block.`,
+        };
+      }
+
+      if (!op.target) {
+        return {
+          ok: false,
+          conflict: `replace_substring requires a non-empty target string for block "${op.blockId}".`,
+        };
+      }
+
+      const currentText = getNodeText(block);
+      const occurrence = op.occurrence ?? 1;
+      const match = findSubstringOccurrence(currentText, op.target, occurrence);
+      if (!match) {
+        return {
+          ok: false,
+          conflict: `Could not find occurrence #${occurrence} of "${op.target}" in block "${op.blockId}". Block text is: "${currentText}"`,
+        };
+      }
+
+      if (op.occurrence === undefined && match.totalMatches > 1) {
+        return {
+          ok: false,
+          conflict: `Found ${match.totalMatches} occurrences of "${op.target}" in block "${op.blockId}". Include more surrounding words in target to make it unique, or pass a 1-based occurrence.`,
+        };
+      }
+
+      if (op.target === op.replacement) {
+        return { ok: true, touchedIds: [block.id] };
+      }
+
+      // Narrow the splice strictly to the changed characters inside `target`
+      // so marks, links, and comment anchors on context words stay untouched.
+      let prefixLen = 0;
+      const minLen = Math.min(op.target.length, op.replacement.length);
+      while (
+        prefixLen < minLen &&
+        op.target[prefixLen] === op.replacement[prefixLen]
+      ) {
+        prefixLen++;
+      }
+
+      let suffixLen = 0;
+      const maxSuffix = Math.min(
+        op.target.length - prefixLen,
+        op.replacement.length - prefixLen,
+      );
+      while (
+        suffixLen < maxSuffix &&
+        op.target[op.target.length - 1 - suffixLen] ===
+          op.replacement[op.replacement.length - 1 - suffixLen]
+      ) {
+        suffixLen++;
+      }
+
+      const editStart = match.from + prefixLen;
+      const editEnd = match.to - suffixLen;
+      const innerReplacement = op.replacement.slice(
+        prefixLen,
+        op.replacement.length - suffixLen,
+      );
+
+      const container = getEditableContainer(block);
+      container.children = replaceRangePreservingMarks(
+        container.children,
+        editStart,
+        editEnd,
+        innerReplacement,
+      );
+      return { ok: true, touchedIds: [block.id] };
+    }
+
     case "replace_text": {
       const block = findBlock(doc, op.blockId);
       if (!block || !EDITABLE_TEXT_BLOCK_TYPES.has(block.type)) {

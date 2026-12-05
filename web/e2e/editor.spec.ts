@@ -989,46 +989,77 @@ test.describe("Plate Editor", () => {
     await expect(wordCount).toHaveText("5 words");
   });
 
-  test("preserves visible editor selection when focusing the assistant pane and clears it on clicking inside the content pane", async ({
+  test("preserves visible editor selection at full line-box height when focusing the assistant pane and clears it on clicking inside the content pane", async ({
     page,
   }) => {
     const editor = page.getByTestId("plate-editor");
+    const paper = page.getByTestId("editor-paper");
     await editor.click();
-    await page.keyboard.type("First paragraph with a vivid opening.");
+    await page.keyboard.type(
+      "Not only that, but commercial software also has a built-in incentive for product, design and engineering people to keep changing the product. Do more stuff, do more impressive stuff, do very complex stuff, and you might have earned yourself a promotion, or a gig at a competing firm impressed by your accomplishments.",
+    );
     await page.keyboard.press("Enter");
-    await page.keyboard.type("Second paragraph continuing the thought.");
+    await page.keyboard.type(
+      "Often, when interviewing, companies will straight up ask about the most complex solution you have ever had to implement. Talk about perverse incentives. Trimming, maintaining, keeping things intentionally boring leads to career stagnation, while resume-driving development is the way to level up.",
+    );
 
-    // Select a span crossing both paragraphs
+    // Select a multi-line span crossing both paragraphs
     await page.evaluate(() => {
       const ed = window.waleEditor!;
+      const p0Text = ed.api.string([0]);
+      const p1Text = ed.api.string([1]);
       ed.tf.focus({
         at: {
-          anchor: { path: [0, 0], offset: 21 }, // "a vivid opening."
-          focus: { path: [1, 0], offset: 16 }, // "Second paragraph"
+          anchor: { path: [0, 0], offset: p0Text.indexOf("stuff, and") },
+          focus: { path: [1, 0], offset: p1Text.indexOf("level up") },
         },
       });
     });
 
-    // While editor is focused, native ::selection handles painting (no blurred decoration)
-    const blurredSpans = editor.locator('[data-blurred-selection="true"]');
-    await expect(blurredSpans).toHaveCount(0);
+    // While editor is focused, native ::selection handles painting (no blurred overlay)
+    const blurredRects = paper.locator('[data-blurred-selection-rect="true"]');
+    await expect(blurredRects).toHaveCount(0);
 
     // Moving focus to the assistant pane preserves the visual selection highlight
     const assistantInput = page.getByLabel("Message input");
     await assistantInput.click();
     await assistantInput.fill("Tighten this transition.");
 
-    await expect(blurredSpans).toHaveCount(2);
-    await expect(blurredSpans.nth(0)).toHaveText("a vivid opening.");
-    await expect(blurredSpans.nth(1)).toHaveText("Second paragraph");
-    await expect(page.getByTestId("word-count")).toContainText("/ 11 words");
+    // Every wrapped line in both paragraphs renders at full line-height with
+    // seamless line-to-line joins (no shrunk inline-span gaps).
+    await expect(async () => {
+      expect(await blurredRects.count()).toBeGreaterThanOrEqual(4);
+    }).toPass();
+
+    const geometry = await page.evaluate(() => {
+      const p0 = document.querySelector('[data-testid="plate-editor"] p')!;
+      const lineHeight = parseFloat(getComputedStyle(p0).lineHeight);
+      const rects = Array.from(
+        document.querySelectorAll('[data-blurred-selection-rect="true"]'),
+      ).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, height: r.height, width: r.width };
+      });
+      return { lineHeight, rects };
+    });
+
+    for (const rect of geometry.rects) {
+      expect(rect.height).toBeGreaterThanOrEqual(geometry.lineHeight - 1.5);
+    }
+
+    // Consecutive lines inside the same paragraph must touch with zero gap
+    let seamlessJoins = 0;
+    for (let i = 0; i < geometry.rects.length - 1; i++) {
+      const gap = geometry.rects[i + 1].top - geometry.rects[i].bottom;
+      if (gap <= 0.5) seamlessJoins++;
+    }
+    expect(seamlessJoins).toBeGreaterThanOrEqual(2);
 
     // Clicking empty canvas inside the content pane clears the selection
     const canvas = page.getByTestId("editor-canvas");
     const canvasBox = (await canvas.boundingBox())!;
     await page.mouse.click(canvasBox.x + 8, canvasBox.y + 8);
-    await expect(blurredSpans).toHaveCount(0);
-    await expect(page.getByTestId("word-count")).toHaveText("11 words");
+    await expect(blurredRects).toHaveCount(0);
 
     // Re-select, move to assistant again, then click back inside the prose -> clears selection
     await page.evaluate(() => {
@@ -1041,12 +1072,10 @@ test.describe("Plate Editor", () => {
       });
     });
     await assistantInput.click();
-    await expect(blurredSpans).toHaveCount(1);
-    await expect(blurredSpans.first()).toHaveText("First paragraph");
+    await expect(blurredRects).toHaveCount(1);
 
     await editor.locator("p").nth(1).click();
-    await expect(blurredSpans).toHaveCount(0);
-    await expect(page.getByTestId("word-count")).toHaveText("11 words");
+    await expect(blurredRects).toHaveCount(0);
   });
 
   test("remembers scroll position across reloads, layout changes, and document switches", async ({

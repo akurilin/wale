@@ -127,8 +127,10 @@ body {
   background: rgba(242, 135, 160, 0.24);
 }
 
-.wale-editor:not(:focus-within) [data-blurred-selection="true"] {
-  background: rgba(242, 135, 160, 0.24);
+/* Hide the blurred-selection overlay synchronously when focus returns to the
+   editor so native ::selection and the overlay never overlap for a frame. */
+.paper:has(.wale-editor:focus-within) [data-blurred-selection-overlay="true"] {
+  display: none;
 }
 
 /* Sub-second transient visual cues when the assistant edits prose on the page */

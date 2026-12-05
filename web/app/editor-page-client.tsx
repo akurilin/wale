@@ -26,6 +26,7 @@ import {
   type RemovedGhost,
 } from "@/components/editor/agent-edit-flash";
 import {
+  BlurredSelectionOverlay,
   refreshBlurredSelection,
   setBlurredSelectionSuppressed,
 } from "@/components/editor/blurred-selection";
@@ -1146,6 +1147,11 @@ export function EditorPageClient({
                     readOnly={!!conflict}
                     onChange={handleEditorChange}
                     onSelectionChange={handleSelectionChange}
+                  />
+                  <BlurredSelectionOverlay
+                    editor={editor}
+                    paperRef={paperRef}
+                    layoutVersion={layoutVersion}
                   />
                   <AgentEditOverlay editor={editor} />
                 </div>

@@ -57,7 +57,7 @@ test.describe("Assistant Document Tools", () => {
   }) => {
     const doc = await seedDocument(
       createParagraphDocument(
-        "This opening sentence contains an overly verbose phrase to review.",
+        "This opening sentence contains an overly verbose phrase to review carefully.",
       ),
       "Comment Tool Essay",
     );
@@ -77,19 +77,98 @@ test.describe("Assistant Document Tools", () => {
       page.getByText("Added an inline comment on the document."),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Both the yellow inline highlight and the margin bubble appear live without reload
-    const highlightedSpan = page.locator("[data-comment-id]").first();
-    await expect(highlightedSpan).toHaveText("overly verbose phrase", {
+    // Both the AI inline highlight and margin bubble appear live with assistant origin styling
+    const aiHighlight = page.locator(
+      '[data-comment-id][data-comment-origin="assistant"]',
+    );
+    await expect(aiHighlight).toHaveText("overly verbose phrase", {
       timeout: 10_000,
     });
 
-    const bubble = page
+    const aiBubble = page
       .getByTestId("comment-rail")
-      .locator('[data-testid^="comment-bubble-"]')
-      .first();
-    await expect(bubble).toBeVisible({ timeout: 10_000 });
-    await expect(bubble).toContainText("Wale");
-    await expect(bubble).toContainText("Consider tightening this wording.");
+      .locator('[data-testid^="comment-bubble-"][data-comment-origin="assistant"]');
+    await expect(aiBubble).toBeVisible({ timeout: 10_000 });
+    await expect(aiBubble).toContainText("Wale");
+    await expect(aiBubble).toContainText("Consider tightening this wording.");
+
+    // Create a user-initiated comment on another phrase to verify distinct colors
+    await page.evaluate(() => {
+      const editor = window.waleEditor;
+      if (!editor) throw new Error("Editor not mounted");
+      const block = editor.children[0] as {
+        children: Array<{ text?: string }>;
+      };
+      for (let i = 0; i < block.children.length; i++) {
+        const text = block.children[i]?.text ?? "";
+        const start = text.indexOf("review carefully");
+        if (start !== -1) {
+          editor.tf.focus({
+            at: {
+              anchor: { path: [0, i], offset: start },
+              focus: {
+                path: [0, i],
+                offset: start + "review carefully".length,
+              },
+            },
+          });
+          return;
+        }
+      }
+      throw new Error("Target phrase not found");
+    });
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+    const draft = page.getByTestId("draft-comment-bubble");
+    await draft.getByLabel("New comment").fill("Double-check this ending");
+    await draft.getByRole("button", { name: "Comment", exact: true }).click();
+
+    const userHighlight = page.locator(
+      '[data-comment-id][data-comment-origin="user"]',
+    );
+    const userBubble = page
+      .getByTestId("comment-rail")
+      .locator('[data-testid^="comment-bubble-"][data-comment-origin="user"]');
+    await expect(userHighlight).toHaveText("review carefully");
+    await expect(userBubble).toContainText("Double-check this ending");
+
+    // Deselect active comment so both cards and highlights are compared in resting state
+    await page.getByTestId("editor-canvas").click({ position: { x: 10, y: 10 } });
+
+    const [aiHighlightColors, userHighlightColors, aiBubbleColors, userBubbleColors] =
+      await Promise.all([
+        aiHighlight.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return { bg: s.backgroundColor, border: s.borderBottomColor };
+        }),
+        userHighlight.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return { bg: s.backgroundColor, border: s.borderBottomColor };
+        }),
+        aiBubble.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return { bg: s.backgroundColor, border: s.borderColor };
+        }),
+        userBubble.evaluate((el) => {
+          const s = getComputedStyle(el);
+          return { bg: s.backgroundColor, border: s.borderColor };
+        }),
+      ]);
+
+    expect(aiHighlightColors.bg).not.toBe(userHighlightColors.bg);
+    expect(aiHighlightColors.border).not.toBe(userHighlightColors.border);
+    expect(aiBubbleColors.bg).not.toBe(userBubbleColors.bg);
+    expect(aiBubbleColors.border).not.toBe(userBubbleColors.border);
+
+    // Replying as the user inside the AI-initiated thread preserves its AI origin color
+    await aiBubble.click();
+    await aiBubble.getByLabel("Reply to comment").fill("Good catch, thanks!");
+    await aiBubble.getByLabel("Send reply").click();
+    await expect(aiBubble).toContainText("Good catch, thanks!");
+    await expect(aiBubble).toHaveAttribute("data-comment-origin", "assistant");
+    await expect(aiHighlight).toHaveAttribute("data-comment-origin", "assistant");
 
     // 2. Ask the chatbot to read comments on the document
     await page.getByLabel("Message input").fill("Read the comments on this document.");
@@ -97,21 +176,25 @@ test.describe("Assistant Document Tools", () => {
 
     await expect(
       page.getByText(
-        'Found 1 comment(s): "overly verbose phrase": Consider tightening this wording.',
+        'Found 2 comment(s): "overly verbose phrase": Consider tightening this wording.',
       ),
     ).toBeVisible({ timeout: 15_000 });
 
-    // 3. Reloading preserves the agent-created comment highlight and bubble
+    // 3. Reloading preserves the agent-created and user-created comment origins
     await page.reload();
     await page.waitForFunction(() => !!window.waleEditor);
-    await expect(page.locator("[data-comment-id]").first()).toHaveText(
-      "overly verbose phrase",
-    );
+    await expect(
+      page.locator('[data-comment-id][data-comment-origin="assistant"]'),
+    ).toHaveText("overly verbose phrase");
+    await expect(
+      page.locator('[data-comment-id][data-comment-origin="user"]'),
+    ).toHaveText("review carefully");
     await expect(
       page
         .getByTestId("comment-rail")
-        .locator('[data-testid^="comment-bubble-"]')
-        .first(),
+        .locator(
+          '[data-testid^="comment-bubble-"][data-comment-origin="assistant"]',
+        ),
     ).toContainText("Consider tightening this wording.");
   });
 

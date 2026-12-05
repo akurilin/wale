@@ -106,11 +106,16 @@ test.describe("Inline Comments", () => {
       32,
     );
 
-    // Explicitly click "Ask Wale" -> applies replacement immediately
+    // Explicitly click "Ask Wale" -> applies replacement immediately and keeps user origin
     await bubble.getByRole("button", { name: "Ask Wale" }).click();
     await expect(bubble).toContainText("Edited highlighted text", {
       timeout: 10_000,
     });
+    await expect(bubble).toHaveAttribute("data-comment-origin", "user");
+    await expect(page.locator("[data-comment-id]").first()).toHaveAttribute(
+      "data-comment-origin",
+      "user",
+    );
 
     await expect(async () => {
       const value = await getEditorValue(page);

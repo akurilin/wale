@@ -163,10 +163,11 @@ export function LinkElement(props: PlateElementProps) {
 }
 
 /**
- * Renders inline Google Docs-style yellow highlights for commented spans.
- * Supports overlapping comments (deeper amber tint), active/hover states, and
- * attaches `data-comment-id` / `data-comment-ids` so the right margin rail can
- * measure each comment's exact vertical anchor position.
+ * Renders inline highlights for commented spans: warm amber for user-initiated
+ * threads and cool mint/emerald for AI-initiated threads. Supports overlapping
+ * comments (deeper tint), active/hover states, and attaches `data-comment-id`,
+ * `data-comment-ids`, and `data-comment-origin` so the margin rail can anchor
+ * bubbles and distinguish origin at a glance.
  */
 export function CommentLeaf(props: PlateLeafProps) {
   const interaction = useCommentInteraction();
@@ -183,18 +184,30 @@ export function CommentLeaf(props: PlateLeafProps) {
 
   const isInteractive = interaction?.commentsInteractive ?? true;
 
-  const isActive =
-    isDraft ||
-    (isInteractive &&
-      interaction?.activeCommentId !== null &&
-      interaction?.activeCommentId !== undefined &&
-      commentIds.includes(interaction.activeCommentId));
-
-  const isHovered =
+  const activeMatchId =
+    !isDraft &&
     isInteractive &&
-    interaction?.hoveredCommentId !== null &&
-    interaction?.hoveredCommentId !== undefined &&
-    commentIds.includes(interaction.hoveredCommentId);
+    interaction?.activeCommentId &&
+    commentIds.includes(interaction.activeCommentId)
+      ? interaction.activeCommentId
+      : null;
+
+  const hoveredMatchId =
+    !isDraft &&
+    isInteractive &&
+    interaction?.hoveredCommentId &&
+    commentIds.includes(interaction.hoveredCommentId)
+      ? interaction.hoveredCommentId
+      : null;
+
+  const isActive = isDraft || activeMatchId !== null;
+  const isHovered = hoveredMatchId !== null;
+
+  const displayCommentId = activeMatchId ?? hoveredMatchId ?? primaryId;
+  const isAiOrigin =
+    !isDraft &&
+    displayCommentId !== null &&
+    Boolean(interaction?.aiCommentIds.has(displayCommentId));
 
   return (
     <PlateLeaf
@@ -207,6 +220,7 @@ export function CommentLeaf(props: PlateLeafProps) {
           ? { "data-comment-ids": commentIds.join(" ") }
           : {}),
         ...(isDraft ? { "data-comment-draft": "true" } : {}),
+        "data-comment-origin": isAiOrigin ? "assistant" : "user",
         onClick: (e: React.MouseEvent<HTMLSpanElement>) => {
           if (!isDraft && isInteractive && primaryId && interaction) {
             e.stopPropagation();
@@ -227,16 +241,27 @@ export function CommentLeaf(props: PlateLeafProps) {
       className={cn(
         "rounded-[2px] border-b-2 transition-colors",
         isInteractive && "cursor-pointer",
-        isActive
-          ? "bg-[#FDE68A]/80 border-[#E0A526]"
-          : isHovered
-            ? "bg-[#FEF0B3]/80 border-[#E8B84B]"
-            : overlapCount > 1
-              ? "bg-[#FDE68A]/55 border-[#E8B84B]/90"
-              : cn(
-                  "bg-[#FEF3C7]/65 border-[#F3D06E]/80",
-                  isInteractive && "hover:bg-[#FDE68A]/65",
-                ),
+        isAiOrigin
+          ? isActive
+            ? "bg-[#A7EAD4]/80 border-[#129472]"
+            : isHovered
+              ? "bg-[#C2F2E2]/80 border-[#28A882]"
+              : overlapCount > 1
+                ? "bg-[#B7EEDC]/60 border-[#28A882]/90"
+                : cn(
+                    "bg-[#D6F5EA]/70 border-[#5BC4A3]/80",
+                    isInteractive && "hover:bg-[#B7EEDC]/70",
+                  )
+          : isActive
+            ? "bg-[#FDE68A]/80 border-[#E0A526]"
+            : isHovered
+              ? "bg-[#FEF0B3]/80 border-[#E8B84B]"
+              : overlapCount > 1
+                ? "bg-[#FDE68A]/55 border-[#E8B84B]/90"
+                : cn(
+                    "bg-[#FEF3C7]/65 border-[#F3D06E]/80",
+                    isInteractive && "hover:bg-[#FDE68A]/65",
+                  ),
       )}
     >
       {props.children}

@@ -22,6 +22,7 @@ import {
 import type { DocumentComment } from "@/lib/document/comments";
 import { useSheetKeyboard } from "@/components/use-sheet-keyboard";
 import { cn } from "@/lib/utils";
+import { getCommentOrigin } from "./comment-context";
 
 const CARD_GAP = 12;
 const DEFAULT_CARD_HEIGHT = 120;
@@ -307,10 +308,13 @@ function CommentBubbleCard({
     }
   };
 
+  const isAi = getCommentOrigin(comment) === "assistant";
+
   return (
     <div
       data-testid={`comment-bubble-${comment.id}`}
       data-active={isActive}
+      data-comment-origin={isAi ? "assistant" : "user"}
       onClick={(e) => {
         e.stopPropagation();
         onSelect();
@@ -319,18 +323,31 @@ function CommentBubbleCard({
       onMouseLeave={() => onHover(false)}
       className={cn(
         "cursor-pointer rounded-xl border p-3 transition-shadow",
-        isActive
-          ? "border-[#F3C85E] bg-[#FFFBEB] shadow-md ring-1 ring-[#FDE68A]/70"
-          : isHovered
-            ? "border-[#F5D67B] bg-[#FFFDF4] shadow-sm"
-            : "border-[#F4E3B2] bg-[#FFFDF5]/95 shadow-xs hover:border-[#F3C85E]",
+        isAi
+          ? isActive
+            ? "border-[#38B28E] bg-[#EAF9F3] shadow-md ring-1 ring-[#9CE0C9]/70"
+            : isHovered
+              ? "border-[#6CC9AC] bg-[#F1FBF7] shadow-sm"
+              : "border-[#B5E3D3] bg-[#F3FCF9]/95 shadow-xs hover:border-[#38B28E]"
+          : isActive
+            ? "border-[#F3C85E] bg-[#FFFBEB] shadow-md ring-1 ring-[#FDE68A]/70"
+            : isHovered
+              ? "border-[#F5D67B] bg-[#FFFDF4] shadow-sm"
+              : "border-[#F4E3B2] bg-[#FFFDF5]/95 shadow-xs hover:border-[#F3C85E]",
       )}
     >
       {/* Header */}
       <div className="mb-2 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold tracking-wide text-[#9A6F1B]/75 uppercase">
-          Comment
-        </span>
+        {isAi ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold tracking-wide text-[#0E7A5E] uppercase">
+            <Sparkles className="size-3 text-[#129472]" aria-hidden="true" />
+            Wale
+          </span>
+        ) : (
+          <span className="text-[11px] font-semibold tracking-wide text-[#9A6F1B]/75 uppercase">
+            Comment
+          </span>
+        )}
         <div className="flex items-center gap-0.5">
           <button
             type="button"
@@ -340,7 +357,12 @@ function CommentBubbleCard({
             }}
             title="Resolve comment"
             aria-label="Resolve comment"
-            className="cursor-pointer rounded p-1 text-[#8B6214]/60 transition-colors hover:bg-[#E3F7F0] hover:text-[#129472]"
+            className={cn(
+              "cursor-pointer rounded p-1 transition-colors",
+              isAi
+                ? "text-[#0E7A5E]/60 hover:bg-[#D0F1E6] hover:text-[#0E6E54]"
+                : "text-[#8B6214]/60 hover:bg-[#E3F7F0] hover:text-[#129472]",
+            )}
           >
             <Check className="size-3.5" />
           </button>
@@ -352,7 +374,10 @@ function CommentBubbleCard({
             }}
             title="Delete comment"
             aria-label="Delete comment"
-            className="cursor-pointer rounded p-1 text-[#8B6214]/60 transition-colors hover:bg-[#FDEBF0] hover:text-[#D44466]"
+            className={cn(
+              "cursor-pointer rounded p-1 transition-colors hover:bg-[#FDEBF0] hover:text-[#D44466]",
+              isAi ? "text-[#0E7A5E]/60" : "text-[#8B6214]/60",
+            )}
           >
             <Trash2 className="size-3.5" />
           </button>
@@ -382,20 +407,28 @@ function CommentBubbleCard({
                   : undefined
               }
               className={cn(
-                "rounded-lg px-2.5 py-1.5 text-xs leading-relaxed",
+                "rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-[#1B2838]",
                 msg.role === "assistant"
-                  ? "border border-[#129472]/20 bg-white text-[#1B2838]"
-                  : "bg-[#FEF3C7]/75 text-[#1B2838]",
+                  ? isAi
+                    ? "bg-[#D6F3E8]/70"
+                    : "border border-[#129472]/20 bg-white"
+                  : isAi
+                    ? "border border-[#EBC96E]/60 bg-white"
+                    : "bg-[#FEF3C7]/75",
                 isEditableUserMsg &&
                   !isEditingThis &&
-                  "cursor-text transition-colors hover:bg-[#FDE68A]/70",
+                  (isAi
+                    ? "cursor-text transition-colors hover:bg-[#FFFDF4]"
+                    : "cursor-text transition-colors hover:bg-[#FDE68A]/70"),
               )}
             >
               <div className="mb-0.5 flex items-center justify-between text-[10px] font-medium">
                 <span
                   className={
                     msg.role === "assistant"
-                      ? "text-[#129472]"
+                      ? isAi
+                        ? "text-[#0E7A5E]"
+                        : "text-[#129472]"
                       : "text-[#9A6F1B]/80"
                   }
                 >
@@ -426,7 +459,14 @@ function CommentBubbleCard({
                 <p className="whitespace-pre-wrap break-words">{msg.content}</p>
               )}
               {msg.edit && (
-                <div className="mt-1.5 flex items-center justify-between gap-2 rounded border border-[#129472]/20 bg-[#E3F7F0]/80 px-2 py-1 text-[11px] text-[#0E6E54]">
+                <div
+                  className={cn(
+                    "mt-1.5 flex items-center justify-between gap-2 rounded border px-2 py-1 text-[11px] text-[#0E6E54]",
+                    isAi
+                      ? "border-[#129472]/25 bg-white/85"
+                      : "border-[#129472]/20 bg-[#E3F7F0]/80",
+                  )}
+                >
                   <span className="truncate font-medium">
                     Edited highlighted text
                   </span>
@@ -458,7 +498,10 @@ function CommentBubbleCard({
       {/* Reply + Ask Wale controls */}
       {isActive ? (
         <div
-          className="mt-2.5 space-y-1.5 border-t border-[#F4E3B2] pt-2"
+          className={cn(
+            "mt-2.5 space-y-1.5 border-t pt-2",
+            isAi ? "border-[#C2E9DC]" : "border-[#F4E3B2]",
+          )}
           onClick={(e) => e.stopPropagation()}
         >
           <div className="flex items-center gap-1">
@@ -469,7 +512,10 @@ function CommentBubbleCard({
               onKeyDown={handleKeyDown}
               placeholder="Reply or ask Wale…"
               aria-label="Reply to comment"
-              className="min-w-0 flex-1 rounded-md border border-[#F3DC9B] bg-white px-2 py-1 text-xs text-[#1B2838] placeholder:text-[#98ABC0] focus:border-[#129472] focus:outline-none"
+              className={cn(
+                "min-w-0 flex-1 rounded-md border bg-white px-2 py-1 text-xs text-[#1B2838] placeholder:text-[#98ABC0] focus:border-[#129472] focus:outline-none",
+                isAi ? "border-[#B5E3D3]" : "border-[#F3DC9B]",
+              )}
             />
             <button
               type="button"
@@ -488,7 +534,12 @@ function CommentBubbleCard({
               disabled={sending || isAsking}
               onClick={() => void handleAsk()}
               title="Ask Wale (⌘↵)"
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#129472]/30 bg-[#E3F7F0] px-2 py-1 text-[11px] font-medium text-[#0E6E54] transition-colors hover:bg-[#D0F1E6] disabled:cursor-not-allowed disabled:opacity-50"
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#129472]/30 px-2 py-1 text-[11px] font-medium text-[#0E6E54] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                isAi
+                  ? "bg-white hover:bg-[#D6F3E8]"
+                  : "bg-[#E3F7F0] hover:bg-[#D0F1E6]",
+              )}
             >
               <Sparkles className="size-3 text-[#129472]" />
               <span>Ask Wale</span>
@@ -502,7 +553,14 @@ function CommentBubbleCard({
           </div>
         </div>
       ) : (
-        <div className="mt-2 flex items-center justify-between border-t border-[#F4E3B2]/70 pt-1.5 text-[11px] text-[#9A6F1B]/75">
+        <div
+          className={cn(
+            "mt-2 flex items-center justify-between border-t pt-1.5 text-[11px]",
+            isAi
+              ? "border-[#C2E9DC]/70 text-[#0E7A5E]/75"
+              : "border-[#F4E3B2]/70 text-[#9A6F1B]/75",
+          )}
+        >
           <span>Click to reply</span>
           <button
             type="button"
@@ -512,7 +570,12 @@ function CommentBubbleCard({
               onSelect();
               void onAskWale();
             }}
-            className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium text-[#129472] hover:bg-[#E3F7F0]"
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium",
+              isAi
+                ? "text-[#0E7A5E] hover:bg-[#D6F3E8]"
+                : "text-[#129472] hover:bg-[#E3F7F0]",
+            )}
           >
             <Sparkles className="size-3" />
             Ask Wale
@@ -768,7 +831,14 @@ export function CommentRail({
             )}
           >
             {compact && (
-              <p className="mb-2 line-clamp-2 border-l-2 border-amber-300 pl-2 text-sm text-muted-foreground">
+              <p
+                className={cn(
+                  "mb-2 line-clamp-2 border-l-2 pl-2 text-sm text-muted-foreground",
+                  getCommentOrigin(comment) === "assistant"
+                    ? "border-[#47BA96]"
+                    : "border-amber-300",
+                )}
+              >
                 {comment.quotedText}
               </p>
             )}

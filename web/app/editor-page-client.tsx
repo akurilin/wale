@@ -17,7 +17,10 @@ import type { Checklist } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
 import { AppTopBar } from "@/components/app-top-bar";
 import { DocumentHistoryModal } from "@/components/document-history-modal";
-import { CommentInteractionProvider } from "@/components/editor/comment-context";
+import {
+  CommentInteractionProvider,
+  getCommentOrigin,
+} from "@/components/editor/comment-context";
 import { CommentRail } from "@/components/editor/comment-rail";
 import { waleEditorPlugins } from "@/components/editor/plate-plugins";
 import { WaleEditor } from "@/components/editor/wale-editor";
@@ -828,11 +831,22 @@ export function EditorPageClient({
     [applyServerDoc],
   );
 
+  const aiCommentIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const comment of comments) {
+      if (getCommentOrigin(comment) === "assistant") {
+        ids.add(comment.id);
+      }
+    }
+    return ids;
+  }, [comments]);
+
   const commentInteraction = useMemo(
     () => ({
       commentsInteractive: compact || commentsOpen,
       activeCommentId,
       hoveredCommentId,
+      aiCommentIds,
       selectComment: (id: string | null) => {
         if (compact) {
           setActiveCommentId(id);
@@ -850,6 +864,7 @@ export function EditorPageClient({
     }),
     [
       activeCommentId,
+      aiCommentIds,
       commentsOpen,
       compact,
       hoveredCommentId,

@@ -8,6 +8,12 @@ import {
 } from "@/lib/document/comments";
 import { plateDocToMarkdown } from "@/lib/document/plate-to-markdown";
 import { readDocumentRecord } from "@/lib/document/storage";
+import { readAppSettings } from "@/lib/settings/storage";
+import {
+  DEFAULT_APP_SETTINGS,
+  getModelIdForTier,
+  resolveDocumentModelTier,
+} from "@/lib/settings/types";
 import { getActiveSessionMessages } from "./chat-session";
 import {
   createPrepareStepPruner,
@@ -85,9 +91,13 @@ export async function runCommentAssistant({
       ? requestedHighlight
       : comment.quotedText;
 
+  const settings = await readAppSettings({ temporary }).catch(
+    () => DEFAULT_APP_SETTINGS,
+  );
+  const resolvedTier = resolveDocumentModelTier(record.meta, settings);
   const { model, modelId } = resolveAssistantModel({
     requestedModel,
-    selectedModel: record.meta.selectedModel,
+    selectedModel: getModelIdForTier(resolvedTier, settings),
   });
   const limits = await getModelContextLimits(modelId);
   const sharedCapabilities = buildSharedCapabilities();

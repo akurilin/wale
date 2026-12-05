@@ -5,6 +5,7 @@ import {
   getNodeText,
   type PlateValue,
 } from "../../lib/document/plate-doc";
+import { clearTemporaryAppSettings } from "../../lib/settings/storage";
 import {
   clearTemporaryDocuments,
   createDocument,
@@ -57,7 +58,7 @@ export async function readStoredDocumentMeta(id: string): Promise<DocumentMeta> 
   return readDocumentMeta(id, TEMP);
 }
 
-/** Removes every scratch document after a test finishes. */
+/** Removes every scratch document and temporary settings after a test finishes. */
 export async function resetTemporaryDocuments(): Promise<void> {
-  await clearTemporaryDocuments();
+  await Promise.all([clearTemporaryDocuments(), clearTemporaryAppSettings()]);
 }

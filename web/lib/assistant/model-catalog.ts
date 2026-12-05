@@ -30,6 +30,10 @@ type RawOpenRouterModel = {
   name: string;
   context_length?: number | null;
   supported_parameters?: string[];
+  pricing?: {
+    prompt?: string | number | null;
+    completion?: string | number | null;
+  } | null;
   top_provider?: {
     context_length?: number | null;
     max_completion_tokens?: number | null;
@@ -45,6 +49,8 @@ export type CatalogModel = {
   displayName: string;
   contextLength: number;
   maxOutputTokens: number;
+  inputPricePerMillion?: number;
+  outputPricePerMillion?: number;
 };
 
 export type ModelContextLimits = {
@@ -87,6 +93,15 @@ function normalizePositiveLimit(
     : fallback;
 }
 
+function parsePricePerMillion(
+  raw: string | number | null | undefined,
+): number | undefined {
+  if (raw === null || raw === undefined || raw === "") return undefined;
+  const parsed = typeof raw === "number" ? raw : Number.parseFloat(raw);
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+  return parsed * 1_000_000;
+}
+
 function buildCacheEntry(rawModels: RawOpenRouterModel[]): CatalogCacheEntry {
   const models: CatalogModel[] = [];
   const byId = new Map<string, CatalogModel>();
@@ -108,12 +123,16 @@ function buildCacheEntry(rawModels: RawOpenRouterModel[]): CatalogCacheEntry {
       raw.top_provider?.max_completion_tokens,
       DEFAULT_MODEL_MAX_OUTPUT_TOKENS,
     );
+    const inputPricePerMillion = parsePricePerMillion(raw.pricing?.prompt);
+    const outputPricePerMillion = parsePricePerMillion(raw.pricing?.completion);
 
     const entry: CatalogModel = {
       id: raw.id,
       displayName: raw.name || raw.id,
       contextLength,
       maxOutputTokens,
+      ...(inputPricePerMillion !== undefined ? { inputPricePerMillion } : {}),
+      ...(outputPricePerMillion !== undefined ? { outputPricePerMillion } : {}),
     };
 
     models.push(entry);

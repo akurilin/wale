@@ -1,4 +1,8 @@
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
+import {
+  type AssistantModelTier,
+  formatShortModelName,
+} from "@/lib/assistant/model-ids";
 import { cn } from "@/lib/utils";
 import {
   ActionBarPrimitive,
@@ -31,49 +35,110 @@ import {
   RefreshCwIcon,
   RotateCcwIcon,
   SearchIcon,
+  SettingsIcon,
   SparklesIcon,
   SquareIcon,
   TextSelectIcon,
   Trash2Icon,
+  ZapIcon,
 } from "lucide-react";
 import { type FC, type PropsWithChildren, useEffect, useState } from "react";
 
-type ModelOption = { id: string; displayName: string };
-
 /**
- * Fetches the tool-capable OpenRouter models and renders a dropdown for
- * switching the model used on this document.
+ * Two-button tier toggle for switching between the configured Fast workhorse
+ * model and Deep strategic model without sifting through a huge model list.
  */
-const ModelSelector: FC<{
-  modelId: string;
-  onModelChange: (id: string) => void;
-}> = ({ modelId, onModelChange }) => {
-  const [models, setModels] = useState<ModelOption[]>([]);
-
-  useEffect(() => {
-    fetch("/api/models")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (data?.models) setModels(data.models);
-      })
-      .catch(() => {});
-  }, []);
-
-  if (models.length === 0) return null;
+const ModelTierToggle: FC<{
+  tier: AssistantModelTier;
+  fastModelId: string;
+  deepModelId: string;
+  onTierChange: (tier: AssistantModelTier) => void;
+  onOpenSettings?: () => void;
+}> = ({ tier, fastModelId, deepModelId, onTierChange, onOpenSettings }) => {
+  const fastName = formatShortModelName(fastModelId);
+  const deepName = formatShortModelName(deepModelId);
 
   return (
-    <select
-      value={modelId}
-      onChange={(e) => onModelChange(e.target.value)}
-      className="w-full rounded-md border bg-background px-2 py-1.5 text-xs text-muted-foreground outline-none hover:border-ring/50 focus:border-ring/75"
-      aria-label="Select model"
-    >
-      {models.map((m) => (
-        <option key={m.id} value={m.id}>
-          {m.displayName}
-        </option>
-      ))}
-    </select>
+    <div className="flex items-center gap-1.5">
+      <div
+        role="radiogroup"
+        aria-label="Assistant model tier"
+        className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-border bg-muted/60 p-1"
+      >
+        <button
+          type="button"
+          role="radio"
+          aria-checked={tier === "fast"}
+          data-testid="model-tier-fast"
+          data-model-id={fastModelId}
+          onClick={() => onTierChange("fast")}
+          title={`Fast model: ${fastModelId} — Everyday edits, grammar, tightening, and margin comments`}
+          className={cn(
+            "flex min-w-0 cursor-pointer flex-col items-start rounded-lg px-2.5 py-1.5 text-left transition-all",
+            tier === "fast"
+              ? "bg-background text-foreground shadow-2xs ring-1 ring-border"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <span className="flex items-center gap-1 text-xs font-medium leading-tight">
+            <ZapIcon
+              className={cn(
+                "size-3 shrink-0",
+                tier === "fast" ? "text-[#129472]" : "text-muted-foreground/80",
+              )}
+              aria-hidden="true"
+            />
+            <span>Fast</span>
+          </span>
+          <span className="mt-0.5 block w-full truncate text-[10px] leading-tight text-muted-foreground">
+            {fastName}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          role="radio"
+          aria-checked={tier === "deep"}
+          data-testid="model-tier-deep"
+          data-model-id={deepModelId}
+          onClick={() => onTierChange("deep")}
+          title={`Deep model: ${deepModelId} — Structural critique, sequencing, and voice passes`}
+          className={cn(
+            "flex min-w-0 cursor-pointer flex-col items-start rounded-lg px-2.5 py-1.5 text-left transition-all",
+            tier === "deep"
+              ? "bg-background text-foreground shadow-2xs ring-1 ring-[#E66A86]/45"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          <span className="flex items-center gap-1 text-xs font-medium leading-tight">
+            <SparklesIcon
+              className={cn(
+                "size-3 shrink-0",
+                tier === "deep" ? "text-[#A83353]" : "text-muted-foreground/80",
+              )}
+              aria-hidden="true"
+            />
+            <span>Deep</span>
+          </span>
+          <span className="mt-0.5 block w-full truncate text-[10px] leading-tight text-muted-foreground">
+            {deepName}
+          </span>
+        </button>
+      </div>
+
+      {onOpenSettings && (
+        <button
+          type="button"
+          data-testid="assistant-model-settings-button"
+          onClick={onOpenSettings}
+          title="Configure Fast and Deep models in Settings"
+          aria-label="Configure models"
+          className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl border border-border bg-background text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+        >
+          <SettingsIcon className="size-3.5" aria-hidden="true" />
+        </button>
+      )}
+    </div>
   );
 };
 
@@ -157,14 +222,20 @@ const ThreadHeader: FC<{
  */
 export const Thread: FC<{
   selectionText?: string;
-  modelId: string;
-  onModelChange: (id: string) => void;
+  modelTier: AssistantModelTier;
+  fastModelId: string;
+  deepModelId: string;
+  onModelTierChange: (tier: AssistantModelTier) => void;
+  onOpenSettings?: () => void;
   onResetSession: () => Promise<void>;
   isResetting?: boolean;
 }> = ({
   selectionText,
-  modelId,
-  onModelChange,
+  modelTier,
+  fastModelId,
+  deepModelId,
+  onModelTierChange,
+  onOpenSettings,
   onResetSession,
   isResetting = false,
 }) => {
@@ -201,8 +272,14 @@ export const Thread: FC<{
         <ThreadPrimitive.ViewportFooter className="aui-thread-viewport-footer sticky bottom-0 mx-auto mt-auto flex w-full max-w-(--thread-max-width) flex-col gap-4 overflow-visible rounded-t-(--composer-radius) bg-background pb-4 md:pb-6">
           <ThreadScrollToBottom />
           <Composer selectionText={selectionText} />
-          <div className="px-1">
-            <ModelSelector modelId={modelId} onModelChange={onModelChange} />
+          <div className="px-0.5">
+            <ModelTierToggle
+              tier={modelTier}
+              fastModelId={fastModelId}
+              deepModelId={deepModelId}
+              onTierChange={onModelTierChange}
+              onOpenSettings={onOpenSettings}
+            />
           </div>
         </ThreadPrimitive.ViewportFooter>
       </ThreadPrimitive.Viewport>

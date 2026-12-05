@@ -34,6 +34,7 @@ test.describe("Authentication Gate", () => {
         `/api/document/revisions?id=${doc.id}&tmp=true`,
         "/api/export?tmp=true",
         "/api/models",
+        "/api/settings?tmp=true",
       ]) {
         const res = await request.get(path);
         expect(res.status(), `GET ${path} should be 401`).toBe(401);

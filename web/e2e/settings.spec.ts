@@ -1,0 +1,135 @@
+import { expect, test } from "@playwright/test";
+import {
+  DEFAULT_DEEP_MODEL_ID,
+  DEFAULT_FAST_MODEL_ID,
+} from "../lib/assistant/model-ids";
+import {
+  createParagraphDocument,
+  resetTemporaryDocuments,
+  seedDocument,
+} from "./helpers/storage";
+
+test.describe("Assistant Model Tiers & Settings", () => {
+  test.afterEach(async () => {
+    await resetTemporaryDocuments();
+  });
+
+  test("switches between Fast and Deep tiers and customizes both models in Settings", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument("A draft paragraph ready for editing."),
+      "Tiered Model Draft",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const fastBtn = page.getByTestId("model-tier-fast");
+    const deepBtn = page.getByTestId("model-tier-deep");
+
+    // Defaults to Fast with sane built-in models
+    await expect(fastBtn).toHaveAttribute("aria-checked", "true");
+    await expect(fastBtn).toHaveAttribute("data-model-id", DEFAULT_FAST_MODEL_ID);
+    await expect(deepBtn).toHaveAttribute("aria-checked", "false");
+    await expect(deepBtn).toHaveAttribute("data-model-id", DEFAULT_DEEP_MODEL_ID);
+
+    // Switching to Deep persists across reloads
+    await deepBtn.click();
+    await expect(deepBtn).toHaveAttribute("aria-checked", "true");
+    await expect(fastBtn).toHaveAttribute("aria-checked", "false");
+
+    // Wait briefly for PUT /api/document/usage to settle before reloading
+    await page.waitForTimeout(250);
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    await expect(page.getByTestId("model-tier-deep")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+
+    // Open Settings directly from the assistant footer button
+    await page.getByTestId("assistant-model-settings-button").click();
+    await page.waitForURL(new RegExp(`/settings\\?from=${doc.id}&tmp=true`));
+
+    const deepPicker = page.getByTestId("deep-model-picker");
+    const fastPicker = page.getByTestId("fast-model-picker");
+    await expect(deepPicker).toBeVisible();
+    await expect(fastPicker).toBeVisible();
+
+    // Customize Deep Model via search
+    await deepPicker.click();
+    const deepSearch = page.getByTestId("deep-model-picker-search");
+    await deepSearch.fill("sonnet 5.5");
+    const deepOption = page.locator(
+      '[role="option"][data-model-id="anthropic/claude-sonnet-5.5"]',
+    );
+    await expect(deepOption).toBeVisible();
+    await deepOption.click();
+    await expect(page.getByTestId("settings-save-status")).toHaveText("Saved");
+
+    // Customize Fast Model via search
+    await fastPicker.click();
+    const fastSearch = page.getByTestId("fast-model-picker-search");
+    await fastSearch.fill("deepseek v4.1 flash");
+    const fastOption = page.locator(
+      '[role="option"][data-model-id="deepseek/deepseek-v4.1-flash"]',
+    );
+    await expect(fastOption).toBeVisible();
+    await fastOption.click();
+    await expect(page.getByTestId("settings-save-status")).toHaveText("Saved");
+
+    // Reload /settings to verify Postgres persistence
+    await page.reload();
+    await expect(page.getByTestId("deep-model-picker")).toContainText(
+      "Claude Sonnet 5.5",
+    );
+    await expect(page.getByTestId("fast-model-picker")).toContainText(
+      "DeepSeek V4.1 Flash",
+    );
+
+    // Return to the exact document and confirm the toggle reflects both updated models
+    await page.getByTestId("settings-back-link").click();
+    await page.waitForURL(`**/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    await expect(page.getByTestId("model-tier-deep")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(page.getByTestId("model-tier-deep")).toHaveAttribute(
+      "data-model-id",
+      "anthropic/claude-sonnet-5.5",
+    );
+    await expect(page.getByTestId("model-tier-fast")).toHaveAttribute(
+      "data-model-id",
+      "deepseek/deepseek-v4.1-flash",
+    );
+
+    // Verify outgoing /api/chat payload uses the active tier's model ID and
+    // updates immediately when toggled mid-conversation
+    const sentModels: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/api/chat") && req.method() === "POST") {
+        try {
+          const payload = req.postDataJSON() as { model?: string };
+          if (payload?.model) sentModels.push(payload.model);
+        } catch {}
+      }
+    });
+
+    const input = page.getByLabel("Message input");
+    await input.fill("Give me a quick strategic check.");
+    await input.press("Enter");
+    await expect.poll(() => sentModels.length).toBe(1);
+    expect(sentModels[0]).toBe("anthropic/claude-sonnet-5.5");
+
+    // Wait for first response to settle, then toggle to Fast and send again
+    await expect(page.getByLabel("Send message")).toBeVisible();
+    await page.getByTestId("model-tier-fast").click();
+    await input.fill("Fix grammar.");
+    await input.press("Enter");
+    await expect.poll(() => sentModels.length).toBe(2);
+    expect(sentModels[1]).toBe("deepseek/deepseek-v4.1-flash");
+  });
+});

@@ -4,6 +4,8 @@ import {
   isValidDocumentId,
   readDocumentRecord,
 } from "@/lib/document/storage";
+import { readAppSettings } from "@/lib/settings/storage";
+import { resolveDocumentModelTier } from "@/lib/settings/types";
 import { EditorPageClient } from "./editor-page-client";
 import { NoFileSelected } from "./no-file-selected";
 
@@ -52,9 +54,17 @@ export default async function Home({
     );
   }
 
-  const initialComments = await listComments(docId, {
-    temporary: useTempStorage,
-  });
+  const [initialComments, initialSettings] = await Promise.all([
+    listComments(docId, {
+      temporary: useTempStorage,
+    }),
+    readAppSettings({ temporary: useTempStorage }),
+  ]);
+
+  const initialModelTier = resolveDocumentModelTier(
+    record.meta,
+    initialSettings,
+  );
 
   return (
     <EditorPageClient
@@ -66,6 +76,8 @@ export default async function Home({
       initialComments={initialComments}
       initialChecklist={record.meta.checklist}
       initialChatSession={record.chatSession}
+      initialSettings={initialSettings}
+      initialModelTier={initialModelTier}
       useTempStorage={useTempStorage}
     />
   );

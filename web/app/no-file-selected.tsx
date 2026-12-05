@@ -84,6 +84,9 @@ export function NoFileSelected({
         rightOpen={rightOpen}
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onToggleRight={() => setRightOpen((v) => !v)}
+        onOpenSettings={() =>
+          router.push(useTempStorage ? "/settings?tmp=true" : "/settings")
+        }
       />
       <div className="flex min-h-0 flex-1">
         {leftOpen && (

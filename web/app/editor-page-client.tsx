@@ -35,6 +35,8 @@ import { WaleEditor } from "@/components/editor/wale-editor";
 import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
 import type { PersistedChatSession } from "@/lib/assistant/chat-session";
+import type { AssistantModelTier } from "@/lib/assistant/model-ids";
+import type { AppSettings } from "@/lib/settings/types";
 import { canonicalJsonString } from "@/lib/document/canonical-json";
 import {
   computeDocumentEditDiff,
@@ -193,6 +195,8 @@ export function EditorPageClient({
   initialComments,
   initialChecklist,
   initialChatSession,
+  initialSettings,
+  initialModelTier,
   useTempStorage,
 }: {
   docId: string;
@@ -202,6 +206,8 @@ export function EditorPageClient({
   initialComments: DocumentComment[];
   initialChecklist?: Checklist;
   initialChatSession: PersistedChatSession;
+  initialSettings: AppSettings;
+  initialModelTier: AssistantModelTier;
   useTempStorage: boolean;
 }) {
   const router = useRouter();
@@ -925,6 +931,19 @@ export function EditorPageClient({
     setHistoryOpen(true);
   }, [save]);
 
+  const handleOpenSettings = useCallback(async () => {
+    setPanel(null);
+    try {
+      await saveArticle();
+    } catch {
+      return;
+    }
+    flushScrollMemory();
+    const params = new URLSearchParams({ from: docId });
+    if (useTempStorage) params.set("tmp", "true");
+    router.push(`/settings?${params.toString()}`);
+  }, [docId, flushScrollMemory, router, saveArticle, useTempStorage]);
+
   const handleRetrySave = useCallback(() => {
     void saveArticle().catch(() => {});
   }, [saveArticle]);
@@ -1009,6 +1028,7 @@ export function EditorPageClient({
         onConflictLoadLatest={() => void loadLatestFromConflict()}
         onConflictKeepMine={() => void keepLocalDraft()}
         onOpenHistory={handleOpenHistory}
+        onOpenSettings={() => void handleOpenSettings()}
       />
 
       {conflictError && (
@@ -1152,11 +1172,14 @@ export function EditorPageClient({
             docId={docId}
             useTempStorage={useTempStorage}
             initialChatSession={initialChatSession}
+            initialSettings={initialSettings}
+            initialModelTier={initialModelTier}
             selectionText={selectionText}
             onFlushDocument={save}
             onAssistantRunEnd={handleAssistantRunEnd}
             onAssistantRunningChange={handleAssistantRunningChange}
             onDocumentToolComplete={handleAssistantDocumentToolComplete}
+            onOpenSettings={() => void handleOpenSettings()}
           />
         </div>
       </div>

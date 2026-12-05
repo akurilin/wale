@@ -1,3 +1,7 @@
+import {
+  type AssistantModelTier,
+  isAssistantModelTier,
+} from "@/lib/assistant/model-ids";
 import { withAuth } from "@/lib/auth/server";
 import {
   isValidDocumentId,
@@ -22,7 +26,11 @@ export const GET = withAuth(async (req: NextRequest) => {
 
   try {
     const meta = await readDocumentMeta(id, { temporary: useTempStorage });
-    return NextResponse.json({ usage: meta.usage, selectedModel: meta.selectedModel });
+    return NextResponse.json({
+      usage: meta.usage,
+      selectedModel: meta.selectedModel,
+      selectedModelTier: meta.selectedModelTier,
+    });
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
       return NextResponse.json({ error: "Document not found." }, { status: 404 });
@@ -42,7 +50,7 @@ export const PUT = withAuth(async (req: NextRequest) => {
     return INVALID_ID;
   }
 
-  let body: { selectedModel?: string };
+  let body: { selectedModel?: string; selectedModelTier?: AssistantModelTier };
   try {
     body = await req.json();
   } catch {
@@ -53,6 +61,9 @@ export const PUT = withAuth(async (req: NextRequest) => {
     await updateDocumentMeta(id, { temporary: useTempStorage }, (meta) => {
       if (body.selectedModel !== undefined) {
         meta.selectedModel = body.selectedModel || undefined;
+      }
+      if (isAssistantModelTier(body.selectedModelTier)) {
+        meta.selectedModelTier = body.selectedModelTier;
       }
     });
     return NextResponse.json({ ok: true });

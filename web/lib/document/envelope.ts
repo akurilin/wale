@@ -1,3 +1,5 @@
+import type { AssistantModelTier } from "@/lib/assistant/model-ids";
+
 /**
  * Per-model usage accumulator stored with each document. `costUsd` is the
  * actual spend OpenRouter reported for those requests, so the editor can show
@@ -32,5 +34,6 @@ export type Checklist = {
 export type DocumentMeta = {
   usage: Record<string, ModelUsage>;
   selectedModel?: string;
+  selectedModelTier?: AssistantModelTier;
   checklist?: Checklist;
 };

@@ -1,5 +1,11 @@
 import { convertToModelMessages, isStepCount, streamText } from "ai";
 import { readDocumentMeta } from "@/lib/document/storage";
+import { readAppSettings } from "@/lib/settings/storage";
+import {
+  DEFAULT_APP_SETTINGS,
+  getModelIdForTier,
+  resolveDocumentModelTier,
+} from "@/lib/settings/types";
 import {
   createPrepareStepPruner,
   pruneModelMessagesForContext,
@@ -42,13 +48,23 @@ export async function runAssistant(request: AssistantRequest) {
     ...sharedCapabilities.instructions,
   ];
 
-  // Respect the document's saved model selection if a caller omits `model`.
+  // Respect the document's saved tier (resolved against workspace settings) if
+  // a caller omits `model`.
   let selectedModel: string | undefined;
-  if (!request.model && request.document) {
-    const meta = await readDocumentMeta(request.document.id, {
-      temporary: request.document.temporary,
-    }).catch(() => undefined);
-    selectedModel = meta?.selectedModel;
+  if (!request.model) {
+    const temporary = request.document?.temporary ?? false;
+    const settings = await readAppSettings({ temporary }).catch(
+      () => DEFAULT_APP_SETTINGS,
+    );
+    const meta = request.document
+      ? await readDocumentMeta(request.document.id, { temporary }).catch(
+          () => undefined,
+        )
+      : undefined;
+    const tier = meta
+      ? resolveDocumentModelTier(meta, settings)
+      : "fast";
+    selectedModel = getModelIdForTier(tier, settings);
   }
 
   const { model, modelId } = resolveAssistantModel({

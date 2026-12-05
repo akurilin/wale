@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AssistantRuntimeProvider } from "@assistant-ui/react";
 import {
   AssistantChatTransport,
@@ -13,9 +13,12 @@ import {
   getActiveSessionMessages,
   type PersistedChatSession,
 } from "@/lib/assistant/chat-session";
-import { DEFAULT_MODEL_ID } from "@/lib/assistant/model-ids";
+import type { AssistantModelTier } from "@/lib/assistant/model-ids";
 import { useChatPersistence } from "@/lib/assistant/use-chat-persistence";
-import type { DocumentMeta } from "@/lib/document/envelope";
+import {
+  type AppSettings,
+  getModelIdForTier,
+} from "@/lib/settings/types";
 
 function getSelectionText(editor: PlateEditor): string | undefined {
   if (!editor.selection || editor.api.isCollapsed()) {
@@ -39,7 +42,11 @@ const AssistantSession = ({
   skipInitialFetch,
   selectionText,
   modelId,
-  onModelChange,
+  modelTier,
+  fastModelId,
+  deepModelId,
+  onModelTierChange,
+  onOpenSettings,
   onFlushDocument,
   onAssistantRunEnd,
   onAssistantRunningChange,
@@ -53,7 +60,11 @@ const AssistantSession = ({
   skipInitialFetch: boolean;
   selectionText?: string;
   modelId: string;
-  onModelChange: (id: string) => void;
+  modelTier: AssistantModelTier;
+  fastModelId: string;
+  deepModelId: string;
+  onModelTierChange: (tier: AssistantModelTier) => void;
+  onOpenSettings?: () => void;
   onFlushDocument: () => Promise<void>;
   onAssistantRunEnd?: () => void;
   onAssistantRunningChange?: (running: boolean) => void;
@@ -64,6 +75,10 @@ const AssistantSession = ({
     () => getActiveSessionMessages(initialSession),
     [initialSession],
   );
+  // Keep a live ref so switching between Fast and Deep mid-conversation always
+  // sends the newly selected model even if the chat transport is cached.
+  const modelIdRef = useRef(modelId);
+  modelIdRef.current = modelId;
 
   const runtime = useChatRuntime({
     messages: initialMessages,
@@ -76,7 +91,7 @@ const AssistantSession = ({
           body: {
             mode: "chat",
             messages,
-            model: modelId,
+            model: modelIdRef.current,
             document: {
               id: docId,
               temporary: useTempStorage,
@@ -116,8 +131,11 @@ const AssistantSession = ({
     <AssistantRuntimeProvider runtime={runtime}>
       <Thread
         selectionText={selectionText}
-        modelId={modelId}
-        onModelChange={onModelChange}
+        modelTier={modelTier}
+        fastModelId={fastModelId}
+        deepModelId={deepModelId}
+        onModelTierChange={onModelTierChange}
+        onOpenSettings={onOpenSettings}
         onResetSession={handleResetSession}
         isResetting={isResetting}
       />
@@ -127,31 +145,39 @@ const AssistantSession = ({
 
 /**
  * Hosts the assistant-ui runtime for the current document.
- * Preserves the selected model across session resets while remounting the
- * underlying chat runtime whenever the user starts a fresh session.
+ * Preserves the active Fast/Deep tier across session resets while remounting
+ * the underlying chat runtime whenever the user starts a fresh session.
  */
 export const Assistant = ({
   editor,
   docId,
   useTempStorage,
   initialChatSession,
+  initialSettings,
+  initialModelTier,
   selectionText,
   onFlushDocument,
   onAssistantRunEnd,
   onAssistantRunningChange,
   onDocumentToolComplete,
+  onOpenSettings,
 }: {
   editor: PlateEditor;
   docId: string;
   useTempStorage: boolean;
   initialChatSession: PersistedChatSession;
+  initialSettings: AppSettings;
+  initialModelTier: AssistantModelTier;
   selectionText?: string;
   onFlushDocument: () => Promise<void>;
   onAssistantRunEnd?: () => void;
   onAssistantRunningChange?: (running: boolean) => void;
   onDocumentToolComplete?: (toolName: string) => void;
+  onOpenSettings?: () => void;
 }) => {
-  const [modelId, setModelId] = useState(DEFAULT_MODEL_ID);
+  const [settings, setSettings] = useState<AppSettings>(initialSettings);
+  const [modelTier, setModelTier] =
+    useState<AssistantModelTier>(initialModelTier);
   const [sessionState, setSessionState] = useState<{
     key: number;
     session: PersistedChatSession;
@@ -163,20 +189,36 @@ export const Assistant = ({
   }));
 
   useEffect(() => {
-    const params = new URLSearchParams({ id: docId });
-    if (useTempStorage) params.set("tmp", "true");
+    setSettings(initialSettings);
+  }, [initialSettings]);
 
-    fetch(`/api/document/usage?${params.toString()}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((meta: DocumentMeta | null) => {
-        if (meta?.selectedModel) setModelId(meta.selectedModel);
-      })
-      .catch(() => {});
-  }, [docId, useTempStorage]);
+  // Re-sync workspace model settings if the user edited them in another tab.
+  useEffect(() => {
+    const refreshSettings = () => {
+      if (document.visibilityState !== "visible") return;
+      const url = useTempStorage ? "/api/settings?tmp=true" : "/api/settings";
+      fetch(url, { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: { settings?: AppSettings } | null) => {
+          if (data?.settings) setSettings(data.settings);
+        })
+        .catch(() => {});
+    };
 
-  const handleModelChange = useCallback(
-    (id: string) => {
-      setModelId(id);
+    document.addEventListener("visibilitychange", refreshSettings);
+    window.addEventListener("focus", refreshSettings);
+    return () => {
+      document.removeEventListener("visibilitychange", refreshSettings);
+      window.removeEventListener("focus", refreshSettings);
+    };
+  }, [useTempStorage]);
+
+  const activeModelId = getModelIdForTier(modelTier, settings);
+
+  const handleModelTierChange = useCallback(
+    (tier: AssistantModelTier) => {
+      setModelTier(tier);
+      const nextModelId = getModelIdForTier(tier, settings);
 
       const params = new URLSearchParams({ id: docId });
       if (useTempStorage) params.set("tmp", "true");
@@ -184,10 +226,13 @@ export const Assistant = ({
       fetch(`/api/document/usage?${params.toString()}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ selectedModel: id }),
+        body: JSON.stringify({
+          selectedModelTier: tier,
+          selectedModel: nextModelId,
+        }),
       }).catch(() => {});
     },
-    [docId, useTempStorage],
+    [docId, settings, useTempStorage],
   );
 
   const handleSessionReset = useCallback(() => {
@@ -207,8 +252,12 @@ export const Assistant = ({
       initialSession={sessionState.session}
       skipInitialFetch={sessionState.skipInitialFetch}
       selectionText={selectionText}
-      modelId={modelId}
-      onModelChange={handleModelChange}
+      modelId={activeModelId}
+      modelTier={modelTier}
+      fastModelId={settings.assistantModels.fastModelId}
+      deepModelId={settings.assistantModels.deepModelId}
+      onModelTierChange={handleModelTierChange}
+      onOpenSettings={onOpenSettings}
       onFlushDocument={onFlushDocument}
       onAssistantRunEnd={onAssistantRunEnd}
       onAssistantRunningChange={onAssistantRunningChange}

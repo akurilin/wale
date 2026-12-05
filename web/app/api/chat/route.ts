@@ -1,4 +1,3 @@
-import { createUIMessageStreamResponse, toUIMessageStream } from "ai";
 import { withAuth } from "@/lib/auth/server";
 import { runAssistant } from "@/lib/assistant/run-assistant";
 import {
@@ -7,6 +6,13 @@ import {
 } from "@/lib/assistant/types";
 
 export const maxDuration = 120;
+
+// Prevent Next.js compression middleware and reverse proxies (Render/Cloudflare)
+// from gzip-buffering SSE chunks so output tokens reach the browser immediately.
+const SSE_STREAM_HEADERS = {
+  "cache-control": "private, no-cache, no-store, no-transform",
+  "x-accel-buffering": "no",
+};
 
 /**
  * Validates a chat request and forwards it into the assistant streaming
@@ -19,8 +25,8 @@ export const POST = withAuth(async (req: Request) => {
     const result = await runAssistant(request);
 
     // Re-encode the model stream as the UI message protocol assistant-ui reads.
-    return createUIMessageStreamResponse({
-      stream: toUIMessageStream({ stream: result.stream }),
+    return result.toUIMessageStreamResponse({
+      headers: SSE_STREAM_HEADERS,
     });
   } catch (error) {
     if (

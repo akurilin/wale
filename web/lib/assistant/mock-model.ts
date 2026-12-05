@@ -473,6 +473,53 @@ export function createMockAssistantModel() {
         );
       }
 
+      if (/^stream reasoning and text progressively\b/i.test(userText)) {
+        const chunks = [
+          { type: "reasoning-start" as const, id: "reason-1" },
+          {
+            type: "reasoning-delta" as const,
+            id: "reason-1",
+            delta: "Inspecting the draft structure ",
+          },
+          {
+            type: "reasoning-delta" as const,
+            id: "reason-1",
+            delta: "before composing a reply.",
+          },
+          { type: "reasoning-end" as const, id: "reason-1" },
+          { type: "text-start" as const, id: "text-1" },
+          {
+            type: "text-delta" as const,
+            id: "text-1",
+            delta: "First streamed clause, ",
+          },
+          {
+            type: "text-delta" as const,
+            id: "text-1",
+            delta: "second streamed clause, ",
+          },
+          {
+            type: "text-delta" as const,
+            id: "text-1",
+            delta: "and final streamed clause.",
+          },
+          { type: "text-end" as const, id: "text-1" },
+          {
+            type: "finish" as const,
+            finishReason: { unified: "stop" as const, raw: "stop" },
+            usage: createUsage(),
+          },
+        ];
+
+        return {
+          stream: simulateReadableStream({
+            initialDelayInMs: 50,
+            chunkDelayInMs: 180,
+            chunks,
+          }),
+        };
+      }
+
       if (/^note that\b/i.test(userText)) {
         return createTextStep("Noted.");
       }

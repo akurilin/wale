@@ -42,6 +42,12 @@ test.describe("Assistant Document Tools", () => {
     await expect(
       page.getByText("Updated the document using the available tools."),
     ).toBeVisible();
+    await expect(page.getByTestId("tool-status-read_document")).toContainText(
+      "Read document",
+    );
+    await expect(page.getByTestId("tool-status-edit_document")).toContainText(
+      "Edited document",
+    );
 
     await expect(async () => {
       const value = await getEditorValue(page);
@@ -400,5 +406,104 @@ test.describe("Assistant Document Tools", () => {
     expect(reply).toContain("systemClock=false");
     expect(reply).toContain("userRequestContext=true");
     expect(reply).toContain("truncated=true");
+  });
+
+  test("shows live thinking feedback and streams text progressively without gzip buffering", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument("Paragraph for streaming UX verification."),
+      "Streaming Essay",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // Record live DOM snapshots during the stream so progressive arrival is verified
+    // deterministically without depending on Playwright's polling interval.
+    await page.evaluate(() => {
+      const log: Array<{
+        reasoningStatus: string | null;
+        reasoningText: string;
+        assistantText: string;
+      }> = [];
+      (window as unknown as { __streamSnapshots?: typeof log }).__streamSnapshots =
+        log;
+      const record = () => {
+        const msg = document.querySelector('[data-role="assistant"]');
+        if (!msg) return;
+        const reasoningEl = msg.querySelector('[data-testid="assistant-reasoning"]');
+        log.push({
+          reasoningStatus: reasoningEl?.getAttribute("data-status") ?? null,
+          reasoningText: reasoningEl?.textContent ?? "",
+          assistantText: msg.textContent ?? "",
+        });
+      };
+      const observer = new MutationObserver(record);
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+      });
+    });
+
+    const chatResponsePromise = page.waitForResponse(
+      (res) => res.url().includes("/api/chat") && res.request().method() === "POST",
+    );
+
+    await page
+      .getByLabel("Message input")
+      .fill("Stream reasoning and text progressively");
+    await page.getByLabel("Send message").click();
+
+    const assistantMsg = page.locator('[data-role="assistant"]').first();
+    const reasoning = page.getByTestId("assistant-reasoning");
+
+    // Final text settles cleanly and reasoning collapses into expandable "Thought"
+    await expect(assistantMsg).toContainText("and final streamed clause.", {
+      timeout: 10_000,
+    });
+    await expect(reasoning).toHaveAttribute("data-status", "complete");
+    await expect(reasoning).toContainText("Thought");
+
+    // Verify both live thinking feedback AND progressive partial text appeared mid-stream
+    const snapshots = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __streamSnapshots?: Array<{
+              reasoningStatus: string | null;
+              reasoningText: string;
+              assistantText: string;
+            }>;
+          }
+        ).__streamSnapshots ?? [],
+    );
+
+    expect(
+      snapshots.some(
+        (s) =>
+          s.reasoningStatus === "running" && s.reasoningText.includes("Thinking…"),
+      ),
+    ).toBe(true);
+
+    expect(
+      snapshots.some(
+        (s) =>
+          s.assistantText.includes("First streamed clause") &&
+          !s.assistantText.includes("and final streamed clause."),
+      ),
+    ).toBe(true);
+
+    await reasoning.getByRole("button").click();
+    await expect(reasoning).toContainText(
+      "Inspecting the draft structure before composing a reply.",
+    );
+
+    // SSE headers explicitly forbid compression/buffering transforms
+    const chatResponse = await chatResponsePromise;
+    expect(chatResponse.headers()["cache-control"]).toContain("no-transform");
+    expect(chatResponse.headers()["content-encoding"]).toBeUndefined();
   });
 });

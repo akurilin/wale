@@ -58,7 +58,14 @@ export function proxy(request: NextRequest) {
   }
 
   const response = NextResponse.next();
-  response.headers.set("cache-control", "private, no-store");
+  // Keep `no-transform` on SSE chat streams so compression middleware and
+  // reverse proxies do not buffer streamed assistant tokens.
+  response.headers.set(
+    "cache-control",
+    pathname === "/api/chat"
+      ? "private, no-cache, no-store, no-transform"
+      : "private, no-store",
+  );
   return response;
 }
 

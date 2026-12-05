@@ -5,8 +5,10 @@ import {
   AuiIf,
   BranchPickerPrimitive,
   ComposerPrimitive,
+  type EmptyMessagePartComponent,
   ErrorPrimitive,
   MessagePrimitive,
+  type ReasoningMessagePartComponent,
   ThreadPrimitive,
   type ToolCallMessagePartComponent,
   useAuiState,
@@ -15,19 +17,26 @@ import {
   ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
+  ChevronDownIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   CopyIcon,
+  FileTextIcon,
   GlobeIcon,
   LoaderIcon,
   MapIcon,
+  MessageSquareIcon,
+  MessageSquarePlusIcon,
+  PencilIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   SearchIcon,
+  SparklesIcon,
   SquareIcon,
   TextSelectIcon,
+  Trash2Icon,
 } from "lucide-react";
-import { type FC, useEffect, useState } from "react";
+import { type FC, type PropsWithChildren, useEffect, useState } from "react";
 
 type ModelOption = { id: string; displayName: string };
 
@@ -319,11 +328,14 @@ function formatCompactUrl(rawUrl: string): string {
   }
 }
 
+const WEB_TOOL_NAMES = new Set(["web_search", "read_webpage", "map_website"]);
+
 /**
- * Compact inline status pill for live web research tool calls so users see
- * what the assistant is searching or reading while Firecrawl fetches pages.
+ * Compact inline status pill for live tool calls (document edits, comments,
+ * web research, and any fallback tool) so the user always sees what Wale is
+ * doing instead of a blank screen while multi-step tools run.
  */
-const WebToolStatusPill: ToolCallMessagePartComponent = ({
+const ToolStatusPill: ToolCallMessagePartComponent = ({
   toolName,
   args,
   status,
@@ -332,8 +344,8 @@ const WebToolStatusPill: ToolCallMessagePartComponent = ({
   const record =
     args && typeof args === "object" ? (args as Record<string, unknown>) : {};
 
-  let label = "Browsing the web";
-  let Icon = GlobeIcon;
+  let label = isRunning ? `Running ${toolName}…` : `Used ${toolName}`;
+  let Icon = CheckIcon;
 
   if (toolName === "web_search") {
     Icon = SearchIcon;
@@ -365,15 +377,41 @@ const WebToolStatusPill: ToolCallMessagePartComponent = ({
       : url
         ? `Mapped ${url}`
         : "Mapped website";
+  } else if (toolName === "read_document") {
+    Icon = FileTextIcon;
+    label = isRunning ? "Reading document…" : "Read document";
+  } else if (toolName === "edit_document") {
+    Icon = PencilIcon;
+    label = isRunning ? "Editing document…" : "Edited document";
+  } else if (toolName === "read_comments") {
+    Icon = MessageSquareIcon;
+    label = isRunning ? "Reading comments…" : "Read comments";
+  } else if (toolName === "add_comment") {
+    Icon = MessageSquarePlusIcon;
+    label = isRunning ? "Adding comment…" : "Added comment";
+  } else if (toolName === "reply_to_comment") {
+    Icon = MessageSquareIcon;
+    label = isRunning ? "Replying to comment…" : "Replied to comment";
+  } else if (toolName === "resolve_comment") {
+    Icon = CheckIcon;
+    label = isRunning ? "Resolving comment…" : "Resolved comment";
+  } else if (toolName === "delete_comment") {
+    Icon = Trash2Icon;
+    label = isRunning ? "Deleting comment…" : "Deleted comment";
   }
 
   return (
     <div
-      data-testid={`web-tool-${toolName}`}
-      className="my-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
+      data-testid={
+        WEB_TOOL_NAMES.has(toolName)
+          ? `web-tool-${toolName}`
+          : `tool-status-${toolName}`
+      }
+      data-status={isRunning ? "running" : "complete"}
+      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
     >
       {isRunning ? (
-        <LoaderIcon className="size-3 shrink-0 animate-spin" />
+        <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
       ) : (
         <Icon className="size-3 shrink-0" />
       )}
@@ -382,9 +420,111 @@ const WebToolStatusPill: ToolCallMessagePartComponent = ({
   );
 };
 
+const ToolStatusGroup: FC<PropsWithChildren> = ({ children }) => {
+  return <div className="my-1.5 flex flex-wrap items-center gap-1.5">{children}</div>;
+};
+
+/**
+ * Calm inline pending indicator shown while waiting for the assistant's next
+ * streamed token (before the first part arrives, between tool/reasoning steps).
+ */
+const AssistantPendingRow: FC<{ label?: string }> = ({
+  label = "Thinking…",
+}) => (
+  <div
+    data-testid="assistant-pending-indicator"
+    className="my-1 inline-flex items-center gap-2 text-xs text-muted-foreground"
+  >
+    <span
+      aria-hidden="true"
+      className="size-2 animate-pulse rounded-full bg-primary"
+    />
+    <span>{label}</span>
+  </div>
+);
+
+const AssistantEmptyPart: EmptyMessagePartComponent = ({ status }) => {
+  if (status.type !== "running") return null;
+  return <AssistantPendingRow />;
+};
+
+/**
+ * Collapsible disclosure for model reasoning/thinking parts.
+ * Previously omitted, which caused assistant-ui to drop the initial pulsing dot
+ * and render a blank area for the entire thinking phase before text began.
+ */
+const ReasoningPart: ReasoningMessagePartComponent = ({ text, status }) => {
+  const isRunning = status?.type === "running";
+  const trimmed = text.trim();
+  const [expanded, setExpanded] = useState(false);
+
+  if (!isRunning && trimmed.length === 0) {
+    return null;
+  }
+
+  const canExpand = trimmed.length > 0;
+
+  return (
+    <div
+      data-testid="assistant-reasoning"
+      data-status={isRunning ? "running" : "complete"}
+      className="my-1.5"
+    >
+      <button
+        type="button"
+        disabled={!canExpand}
+        aria-expanded={canExpand ? expanded : undefined}
+        onClick={() => {
+          if (canExpand) setExpanded((prev) => !prev);
+        }}
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors",
+          canExpand && "cursor-pointer hover:bg-muted/70 hover:text-foreground",
+        )}
+      >
+        {isRunning ? (
+          <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
+        ) : (
+          <SparklesIcon className="size-3 shrink-0 text-primary/80" />
+        )}
+        <span>{isRunning ? "Thinking…" : "Thought"}</span>
+        {canExpand &&
+          (expanded ? (
+            <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
+          ) : (
+            <ChevronRightIcon className="size-3 shrink-0 opacity-70" />
+          ))}
+      </button>
+      {canExpand && expanded && (
+        <div className="mt-1.5 max-h-48 overflow-y-auto border-l-2 border-border pl-2.5 text-xs leading-relaxed whitespace-pre-wrap text-muted-foreground">
+          {trimmed}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/**
+ * Covers the brief gap when a reasoning part finishes (`reasoning-end`) before
+ * the model's first text or tool-call chunk arrives, where assistant-ui's built-in
+ * `ConditionalEmpty` does not activate because the last part is `reasoning`.
+ */
+const AssistantTrailingPending: FC = () => {
+  const showPending = useAuiState((s) => {
+    if (s.message.status?.type !== "running") return false;
+    const parts = s.message.parts;
+    if (parts.length === 0) return false;
+    const last = parts[parts.length - 1];
+    return last?.type === "reasoning" && last.status?.type !== "running";
+  });
+
+  if (!showPending) return null;
+  return <AssistantPendingRow label="Responding…" />;
+};
+
 /**
  * Defines the presentation of assistant-authored messages, including markdown
- * rendering and per-message controls.
+ * rendering, live reasoning/tool indicators, and per-message controls.
  */
 const AssistantMessage: FC = () => {
   return (
@@ -395,16 +535,16 @@ const AssistantMessage: FC = () => {
       <div className="aui-assistant-message-content wrap-break-word px-2 text-foreground leading-relaxed">
         <MessagePrimitive.Parts
           components={{
+            Empty: AssistantEmptyPart,
             Text: MarkdownText,
+            Reasoning: ReasoningPart,
+            ToolGroup: ToolStatusGroup,
             tools: {
-              by_name: {
-                web_search: WebToolStatusPill,
-                read_webpage: WebToolStatusPill,
-                map_website: WebToolStatusPill,
-              },
+              Fallback: ToolStatusPill,
             },
           }}
         />
+        <AssistantTrailingPending />
         <MessageError />
       </div>
 

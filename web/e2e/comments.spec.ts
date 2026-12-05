@@ -381,6 +381,52 @@ test.describe("Inline Comments", () => {
     await expect(rail).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
   });
+
+  test("renders Markdown formatting (lists, bold, links, inline code) inside comment bubbles", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "b1",
+          type: "p",
+          children: [{ text: "A paragraph with a buried hook worth sharpening." }],
+        },
+      ],
+      "Markdown Comments",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    await selectSubstring(page, "buried hook");
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+
+    const markdownComment = [
+      "- **Lead with the concrete pain.** Start with the hook.",
+      "- Use `short` sentences and see [style guide](https://example.com/style).",
+    ].join("\n");
+
+    const draft = page.getByTestId("draft-comment-bubble");
+    await draft.getByLabel("New comment").fill(markdownComment);
+    await draft.getByRole("button", { name: "Comment", exact: true }).click();
+
+    const bubble = page
+      .getByTestId("comment-rail")
+      .locator('[data-testid^="comment-bubble-"]')
+      .first();
+    await expect(bubble).toBeVisible();
+    await expect(bubble.locator("ul > li")).toHaveCount(2);
+    await expect(bubble.locator("strong")).toHaveText("Lead with the concrete pain.");
+    await expect(bubble.locator("code")).toHaveText("short");
+    const link = bubble.locator("a");
+    await expect(link).toHaveText("style guide");
+    await expect(link).toHaveAttribute("href", "https://example.com/style");
+    await expect(bubble).not.toContainText("**Lead");
+  });
 });
 
 test.describe("Portrait editor", () => {

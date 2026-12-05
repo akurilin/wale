@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  memo,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -10,6 +11,8 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import Markdown, { type Components } from "react-markdown";
+import remarkGfm from "remark-gfm";
 import {
   Check,
   Loader2,
@@ -26,6 +29,91 @@ import { getCommentOrigin } from "./comment-context";
 
 const CARD_GAP = 12;
 const DEFAULT_CARD_HEIGHT = 120;
+
+const COMMENT_REMARK_PLUGINS = [remarkGfm];
+
+const COMMENT_MARKDOWN_COMPONENTS: Components = {
+  p: ({ children }) => (
+    <p className="my-1.5 first:mt-0 last:mb-0">{children}</p>
+  ),
+  ul: ({ children }) => (
+    <ul className="my-1.5 ml-3.5 list-disc space-y-1 first:mt-0 last:mb-0 marker:text-[#607285]">
+      {children}
+    </ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="my-1.5 ml-3.5 list-decimal space-y-1 first:mt-0 last:mb-0 marker:text-[#607285]">
+      {children}
+    </ol>
+  ),
+  li: ({ children }) => (
+    <li className="leading-relaxed [&>p]:my-0.5 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">
+      {children}
+    </li>
+  ),
+  strong: ({ children }) => <strong className="font-semibold">{children}</strong>,
+  em: ({ children }) => <em className="italic">{children}</em>,
+  del: ({ children }) => <del className="line-through opacity-75">{children}</del>,
+  a: ({ href, children }) => (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={(e) => e.stopPropagation()}
+      className="text-[#0E7A5E] underline underline-offset-2 hover:text-[#129472]"
+    >
+      {children}
+    </a>
+  ),
+  blockquote: ({ children }) => (
+    <blockquote className="my-1.5 border-l-2 border-[#129472]/40 pl-2 italic text-[#475B70] first:mt-0 last:mb-0">
+      {children}
+    </blockquote>
+  ),
+  pre: ({ children }) => (
+    <pre className="my-1.5 overflow-x-auto rounded-md bg-[#1B2838]/6 p-2 font-mono text-[11px] leading-relaxed first:mt-0 last:mb-0 [&_code]:bg-transparent [&_code]:p-0">
+      {children}
+    </pre>
+  ),
+  code: ({ children }) => (
+    <code className="rounded bg-[#1B2838]/8 px-1 py-px font-mono text-[11px]">
+      {children}
+    </code>
+  ),
+  h1: ({ children }) => (
+    <h1 className="mt-2 mb-1 text-xs font-semibold first:mt-0 last:mb-0">
+      {children}
+    </h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="mt-2 mb-1 text-xs font-semibold first:mt-0 last:mb-0">
+      {children}
+    </h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="mt-1.5 mb-0.5 text-xs font-semibold first:mt-0 last:mb-0">
+      {children}
+    </h3>
+  ),
+  hr: () => <hr className="my-2 border-current/15" />,
+};
+
+const CommentMarkdown = memo(function CommentMarkdown({
+  content,
+}: {
+  content: string;
+}) {
+  return (
+    <div className="min-w-0 break-words">
+      <Markdown
+        remarkPlugins={COMMENT_REMARK_PLUGINS}
+        components={COMMENT_MARKDOWN_COMPONENTS}
+      >
+        {content}
+      </Markdown>
+    </div>
+  );
+});
 
 type LayoutEntry = {
   id: string;
@@ -456,7 +544,7 @@ function CommentBubbleCard({
                   className="w-full resize-none rounded border border-[#129472] bg-white px-2 py-1 text-xs leading-relaxed text-[#1B2838] outline-none"
                 />
               ) : (
-                <p className="whitespace-pre-wrap break-words">{msg.content}</p>
+                <CommentMarkdown content={msg.content} />
               )}
               {msg.edit && (
                 <div

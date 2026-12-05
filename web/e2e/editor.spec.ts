@@ -861,4 +861,166 @@ test.describe("Plate Editor", () => {
     await page.keyboard.press("ArrowRight");
     await expect(wordCount).toHaveText("5 words");
   });
+
+  test("remembers scroll position across reloads, layout changes, and document switches", async ({
+    page,
+  }) => {
+    const longDoc: PlateValue = Array.from({ length: 60 }, (_, i) => ({
+      id: `p-${i + 1}`,
+      type: "p",
+      children: [
+        {
+          text: `Paragraph ${i + 1}. The quick brown fox jumps over the lazy dog while exploring a long essay in Wale to ensure enough vertical height for scrolling.`,
+        },
+      ],
+    }));
+
+    const longArticle = await seedDocument(longDoc, "Long Essay");
+    const shortArticle = await seedDocument(
+      [
+        {
+          id: "short-1",
+          type: "p",
+          children: [{ text: "Short companion note." }],
+        },
+      ],
+      "Short Note",
+    );
+
+    await page.goto(`/?doc=${longArticle.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const canvas = page.getByTestId("editor-canvas");
+    await expect(canvas).toBeVisible();
+
+    const getScrollTop = () =>
+      canvas.evaluate((el) => Math.round(el.scrollTop));
+
+    expect(await getScrollTop()).toBe(0);
+
+    // Scroll partway down the article and wait for the debounced save
+    const targetScroll = 1400;
+    await canvas.evaluate((el, top) => {
+      el.scrollTop = top;
+    }, targetScroll);
+    await expect.poll(getScrollTop).toBeGreaterThanOrEqual(targetScroll - 5);
+
+    // Capture which paragraph sits near the top of the viewport before reload
+    const anchorBeforeReload = await canvas.evaluate((el) => {
+      const containerTop = el.getBoundingClientRect().top;
+      const blocks = Array.from(el.querySelectorAll<HTMLElement>("[data-block-id]"));
+      const firstVisible = blocks.find(
+        (b) => b.getBoundingClientRect().bottom > containerTop,
+      );
+      return firstVisible
+        ? {
+            id: firstVisible.getAttribute("data-block-id"),
+            topDelta: Math.round(
+              firstVisible.getBoundingClientRect().top - containerTop,
+            ),
+          }
+        : null;
+    });
+    expect(anchorBeforeReload?.id).toBeTruthy();
+
+    // Wait briefly so debounced persistence flushes, then reload
+    await page.waitForTimeout(250);
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    // Let post-mount effects settle to verify nothing snaps scroll back to top
+    await page.waitForTimeout(250);
+
+    expect(Math.abs((await getScrollTop()) - targetScroll)).toBeLessThanOrEqual(
+      10,
+    );
+
+    const anchorAfterReload = await canvas.evaluate((el, id) => {
+      const containerTop = el.getBoundingClientRect().top;
+      const block = el.querySelector<HTMLElement>(`[data-block-id="${id}"]`);
+      return block
+        ? Math.round(block.getBoundingClientRect().top - containerTop)
+        : null;
+    }, anchorBeforeReload!.id!);
+    expect(anchorAfterReload).not.toBeNull();
+    expect(
+      Math.abs(anchorAfterReload! - anchorBeforeReload!.topDelta),
+    ).toBeLessThanOrEqual(10);
+
+    // Reloading a second time without scrolling preserves the same position
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    await page.waitForTimeout(200);
+    expect(Math.abs((await getScrollTop()) - targetScroll)).toBeLessThanOrEqual(
+      10,
+    );
+
+    // Switching to another doc starts at top, and switching back restores scroll
+    await page.getByTestId("file-explorer").getByText("Short Note").click();
+    await page.waitForURL(`**/?doc=${shortArticle.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+    expect(await getScrollTop()).toBe(0);
+
+    await page.getByTestId("file-explorer").getByText("Long Essay").click();
+    await page.waitForURL(`**/?doc=${longArticle.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+    await page.waitForTimeout(200);
+    expect(Math.abs((await getScrollTop()) - targetScroll)).toBeLessThanOrEqual(
+      10,
+    );
+
+    // Switching to Full width (which hydrates after SSR) and immediately
+    // reloading without waiting for the debounce timer still keeps the view
+    await page.setViewportSize({ width: 1800, height: 900 });
+    const widthToggle = page.getByTestId("page-width-toggle");
+    await widthToggle.click(); // Medium
+    await widthToggle.click(); // Full
+    await expect(widthToggle).toHaveAttribute("data-page-width", "full");
+
+    await canvas.evaluate((el) => {
+      el.scrollTop = 900;
+    });
+    const fullWidthAnchor = await canvas.evaluate((el) => {
+      const containerTop = el.getBoundingClientRect().top;
+      const blocks = Array.from(el.querySelectorAll<HTMLElement>("[data-block-id]"));
+      const firstVisible = blocks.find(
+        (b) => b.getBoundingClientRect().bottom > containerTop,
+      );
+      return firstVisible
+        ? {
+            id: firstVisible.getAttribute("data-block-id"),
+            topDelta: Math.round(
+              firstVisible.getBoundingClientRect().top - containerTop,
+            ),
+          }
+        : null;
+    });
+    expect(fullWidthAnchor?.id).toBeTruthy();
+
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    await expect(widthToggle).toHaveAttribute("data-page-width", "full");
+    await page.waitForTimeout(200);
+
+    const fullWidthAnchorAfter = await canvas.evaluate((el, id) => {
+      const containerTop = el.getBoundingClientRect().top;
+      const block = el.querySelector<HTMLElement>(`[data-block-id="${id}"]`);
+      return block
+        ? Math.round(block.getBoundingClientRect().top - containerTop)
+        : null;
+    }, fullWidthAnchor!.id!);
+    expect(fullWidthAnchorAfter).not.toBeNull();
+    expect(
+      Math.abs(fullWidthAnchorAfter! - fullWidthAnchor!.topDelta),
+    ).toBeLessThanOrEqual(10);
+
+    // Scrolling back to top clears remembered scroll so reload stays at top
+    await canvas.evaluate((el) => {
+      el.scrollTop = 0;
+    });
+    await page.waitForTimeout(250);
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    await page.waitForTimeout(200);
+    expect(await getScrollTop()).toBe(0);
+  });
 });

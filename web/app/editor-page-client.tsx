@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { useRouter } from "next/navigation";
 import type { TRange, Value } from "platejs";
 import { type PlateEditor, usePlateEditor } from "platejs/react";
@@ -29,6 +37,10 @@ import {
 import type { CommentEdit, DocumentComment } from "@/lib/document/comments";
 import { useDocumentSync } from "@/lib/document/use-document-sync";
 import {
+  readSavedScrollPosition,
+  useScrollMemory,
+} from "@/lib/document/use-scroll-memory";
+import {
   type DocumentWordStats,
   getDocumentWordStats,
   getTextWordStats,
@@ -38,6 +50,8 @@ import { Assistant } from "./assistant";
 
 const LAST_DOC_KEY = "wale:lastOpenedDocId";
 const LAYOUT_STORAGE_KEY = "wale:layout";
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 // Match Tailwind's max-lg breakpoint without persisting phone choices.
 const COMPACT_QUERY = "(width < 64rem)";
@@ -159,6 +173,7 @@ export function EditorPageClient({
   useTempStorage: boolean;
 }) {
   const router = useRouter();
+  const canvasRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
   const [title, setTitle] = useState(initialTitle);
   const [selectionText, setSelectionText] = useState<string | undefined>();
@@ -180,6 +195,7 @@ export function EditorPageClient({
   const [commentsOpen, setCommentsOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pageWidth, setPageWidth] = useState<PageWidthMode>("narrow");
+  const [layoutHydrated, setLayoutHydrated] = useState(false);
   const didPersist = useRef(false);
 
   const persistLayout = useCallback(
@@ -196,27 +212,36 @@ export function EditorPageClient({
     [],
   );
 
-  // Restore saved panel layout after mount (avoids SSR hydration mismatch)
-  useEffect(() => {
+  // Restore saved panel layout pre-paint after mount (avoids SSR hydration mismatch)
+  useIsomorphicLayoutEffect(() => {
     try {
       const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as {
-        leftOpen?: boolean;
-        rightOpen?: boolean;
-        commentsOpen?: boolean;
-        pageWidth?: unknown;
-      };
-      if (typeof parsed.leftOpen === "boolean") setLeftOpen(parsed.leftOpen);
-      if (typeof parsed.rightOpen === "boolean") setRightOpen(parsed.rightOpen);
-      if (typeof parsed.commentsOpen === "boolean") {
-        setCommentsOpen(parsed.commentsOpen);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          leftOpen?: boolean;
+          rightOpen?: boolean;
+          commentsOpen?: boolean;
+          pageWidth?: unknown;
+        };
+        if (typeof parsed.leftOpen === "boolean") setLeftOpen(parsed.leftOpen);
+        if (typeof parsed.rightOpen === "boolean") setRightOpen(parsed.rightOpen);
+        if (typeof parsed.commentsOpen === "boolean") {
+          setCommentsOpen(parsed.commentsOpen);
+        }
+        if (isPageWidthMode(parsed.pageWidth)) setPageWidth(parsed.pageWidth);
       }
-      if (isPageWidthMode(parsed.pageWidth)) setPageWidth(parsed.pageWidth);
     } catch {
       // Ignore malformed stored layout
     }
+    setLayoutHydrated(true);
   }, []);
+
+  const { clearScrollMemory, flushScrollMemory } = useScrollMemory({
+    containerRef: canvasRef,
+    docId,
+    useTempStorage,
+    layoutHydrated,
+  });
 
   const toggleLeft = useCallback(() => {
     if (compact) return togglePanel("documents");
@@ -725,6 +750,17 @@ export function EditorPageClient({
     };
   }, [editor]);
 
+  // Auto-focus the editor only when starting at the top of an article;
+  // focusing moves the caret to block 0 and scrolls a restored view back up.
+  useEffect(() => {
+    if (readSavedScrollPosition(docId, useTempStorage)) return;
+    try {
+      editor.tf.focus();
+    } catch {
+      // Ignore if the editable DOM is not mounted yet
+    }
+  }, [docId, editor, useTempStorage]);
+
   const navigateToDoc = useCallback(
     (targetId: string) => {
       if (targetId === docId) return;
@@ -754,23 +790,26 @@ export function EditorPageClient({
         return;
       }
       if (targetId === null) {
+        flushScrollMemory();
         navigateHome();
         return;
       }
+      flushScrollMemory();
       navigateToDoc(targetId);
     },
-    [docId, saveArticle, navigateToDoc, navigateHome],
+    [docId, flushScrollMemory, saveArticle, navigateToDoc, navigateHome],
   );
 
   const handleDeletedActiveDoc = useCallback(
     (nextDocId: string | null) => {
+      clearScrollMemory();
       if (nextDocId === null) {
         navigateHome();
         return;
       }
       navigateToDoc(nextDocId);
     },
-    [navigateHome, navigateToDoc],
+    [clearScrollMemory, navigateHome, navigateToDoc],
   );
 
   const handleOpenHistory = useCallback(() => {
@@ -889,7 +928,10 @@ export function EditorPageClient({
           inert={compact && (showDocuments || showAssistant)}
         >
           <div
-            className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10 max-lg:p-0"
+            ref={canvasRef}
+            data-testid="editor-canvas"
+            tabIndex={-1}
+            className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10 outline-none max-lg:p-0"
             onClick={() => setActiveCommentId(null)}
           >
             <CommentInteractionProvider value={commentInteraction}>

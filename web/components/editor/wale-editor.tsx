@@ -27,7 +27,6 @@ export function WaleEditor({
         {!readOnly && <FloatingToolbar />}
         <PlateContent
           data-testid="plate-editor"
-          autoFocus
           placeholder="Start writing..."
           className="wale-editor min-h-[calc(100vh-12rem)] outline-none"
         />

@@ -8,6 +8,7 @@ import { ArticleChecklist } from "@/components/article-checklist";
 import type { Checklist } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
 import { AppTopBar } from "@/components/app-top-bar";
+import { AppUpdateBanner } from "@/components/app-update-banner";
 import { DocumentHistoryModal } from "@/components/document-history-modal";
 import { CommentInteractionProvider } from "@/components/editor/comment-context";
 import { CommentRail } from "@/components/editor/comment-rail";
@@ -28,6 +29,7 @@ import {
 } from "@/lib/document/comment-editor-ops";
 import type { CommentEdit, DocumentComment } from "@/lib/document/comments";
 import { useDocumentSync } from "@/lib/document/use-document-sync";
+import { useAppUpdate } from "@/lib/use-app-update";
 import {
   type DocumentWordStats,
   getDocumentWordStats,
@@ -181,6 +183,7 @@ export function EditorPageClient({
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pageWidth, setPageWidth] = useState<PageWidthMode>("narrow");
   const didPersist = useRef(false);
+  const updateRequired = useAppUpdate();
 
   const persistLayout = useCallback(
     (next: {
@@ -347,10 +350,16 @@ export function EditorPageClient({
     initialRevision,
     docId,
     useTempStorage,
+    locked: updateRequired,
     onExternalSync: handleExternalDocumentSync,
   });
 
-  const checklist = useChecklist(docId, useTempStorage, initialChecklist);
+  const checklist = useChecklist(
+    docId,
+    useTempStorage,
+    initialChecklist,
+    updateRequired,
+  );
   const saveChecklist = checklist.save;
   const checklistFailed = checklist.status === "error" || checklist.status === "expired";
   const articleStatus =
@@ -404,6 +413,7 @@ export function EditorPageClient({
   const tmpSuffix = useTempStorage ? "?tmp=true" : "";
 
   const startDraftComment = useCallback(() => {
+    if (updateRequired) return;
     if (!editor.selection || editor.api.isCollapsed()) return;
     const quotedText = editor.api.string(editor.selection).trim();
     if (!quotedText) return;
@@ -432,6 +442,7 @@ export function EditorPageClient({
     pageWidth,
     persistLayout,
     rightOpen,
+    updateRequired,
   ]);
 
   const toggleComments = useCallback(() => {
@@ -773,10 +784,26 @@ export function EditorPageClient({
     [navigateHome, navigateToDoc],
   );
 
+  useEffect(() => {
+    if (!updateRequired) return;
+    setHistoryOpen(false);
+    clearDraftCommentMark(editor);
+    setDraftComment(null);
+    const checklistPopover = document.getElementById("article-checklist") as
+      | (HTMLElement & { hidePopover?: () => void })
+      | null;
+    try {
+      checklistPopover?.hidePopover?.();
+    } catch {
+      // Popover was already closed.
+    }
+  }, [editor, updateRequired]);
+
   const handleOpenHistory = useCallback(() => {
+    if (updateRequired) return;
     void save().catch(() => {});
     setHistoryOpen(true);
-  }, [save]);
+  }, [save, updateRequired]);
 
   const handleRetrySave = useCallback(() => {
     void saveArticle().catch(() => {});
@@ -850,7 +877,10 @@ export function EditorPageClient({
         onConflictLoadLatest={() => void loadLatestFromConflict()}
         onConflictKeepMine={() => void keepLocalDraft()}
         onOpenHistory={handleOpenHistory}
+        editingLocked={updateRequired}
       />
+
+      {updateRequired && <AppUpdateBanner />}
 
       {conflictError && (
         <p role="alert" className="text-center text-sm text-destructive">
@@ -868,9 +898,11 @@ export function EditorPageClient({
       <div className="relative flex min-h-0 flex-1">
         {showDocuments && (
           <div
+            inert={updateRequired}
             className={cn(
               "w-[220px] shrink-0 border-r border-border bg-sidebar",
               compact ? "absolute inset-0 z-30 w-full" : "max-lg:hidden",
+              updateRequired && "opacity-60",
             )}
           >
             <FileExplorer
@@ -932,7 +964,7 @@ export function EditorPageClient({
                   </button>
                   <WaleEditor
                     editor={editor}
-                    readOnly={!!conflict}
+                    readOnly={!!conflict || updateRequired}
                     onChange={handleEditorChange}
                     onSelectionChange={handleSelectionChange}
                   />
@@ -960,6 +992,7 @@ export function EditorPageClient({
                     onResolve={resolveComment}
                     onDelete={deleteCommentThread}
                     onUndoEdit={handleUndoEdit}
+                    disabled={updateRequired}
                   />
                 )}
               </div>
@@ -970,10 +1003,12 @@ export function EditorPageClient({
         <TokenUsage docId={docId} useTempStorage={useTempStorage} />
 
         <div
+          inert={updateRequired}
           className={cn(
             "w-[360px] shrink-0 border-l border-border",
             compact ? "absolute inset-0 z-30 w-full bg-background" : "max-lg:hidden",
             !showAssistant && "hidden",
+            updateRequired && "opacity-60",
           )}
         >
           <Assistant

@@ -13,6 +13,7 @@ export function useChecklist(
   docId: string,
   temporary: boolean,
   initial = EMPTY_CHECKLIST,
+  locked = false,
 ) {
   const [value, setValue] = useState(initial);
   const [status, setStatus] = useState<SaveStatus>("saved");
@@ -20,11 +21,20 @@ export function useChecklist(
   const latest = useRef(initial);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const saving = useRef<Promise<void> | null>(null);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+
+  useEffect(() => {
+    if (locked) {
+      clearTimeout(timer.current);
+    }
+  }, [locked]);
 
   // Serialize edits and send only changed rows. A quick series of checkmarks
   // during a save gets folded into the next request.
   const save = useCallback(async () => {
     clearTimeout(timer.current);
+    if (lockedRef.current) return;
     if (saving.current) return saving.current;
     if (latest.current === saved.current) return;
 
@@ -87,6 +97,7 @@ export function useChecklist(
   }, [autosave]);
 
   function update(next: Checklist) {
+    if (lockedRef.current) return;
     const typing = next.tasks === latest.current.tasks;
     latest.current = next;
     setValue(next);

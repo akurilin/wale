@@ -126,6 +126,7 @@ export function AppTopBar({
   onConflictLoadLatest,
   onConflictKeepMine,
   onOpenHistory,
+  editingLocked = false,
 }: {
   title?: string;
   saveStatus?: SaveStatus;
@@ -143,6 +144,7 @@ export function AppTopBar({
   onConflictLoadLatest?: () => void;
   onConflictKeepMine?: () => void;
   onOpenHistory?: () => void;
+  editingLocked?: boolean;
 }) {
   const wordDisplay = wordStats
     ? formatWordCountDisplay(wordStats, selectionWordStats)
@@ -186,7 +188,7 @@ export function AppTopBar({
                 ) : saveStatus === "conflict" ? (
                   <>
                     Updated elsewhere
-                    {onConflictLoadLatest && (
+                    {!editingLocked && onConflictLoadLatest && (
                       <>
                         {" — "}
                         <button
@@ -199,7 +201,7 @@ export function AppTopBar({
                         </button>
                       </>
                     )}
-                    {onConflictKeepMine && (
+                    {!editingLocked && onConflictKeepMine && (
                       <>
                         {" · "}
                         <button
@@ -228,7 +230,7 @@ export function AppTopBar({
                 ) : saveStatus === "error" ? (
                   <>
                     Save failed
-                    {onRetrySave && (
+                    {!editingLocked && onRetrySave && (
                       <>
                         {" — "}
                         <button
@@ -277,10 +279,11 @@ export function AppTopBar({
         {taskCount !== undefined && (
           <button
             type="button"
+            disabled={editingLocked}
             popoverTarget="article-checklist"
             aria-label={`Checklist (${taskCount} open)`}
             title="Article checklist"
-            className="relative flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground lg:gap-1 lg:px-1.5"
+            className="relative flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40 lg:gap-1 lg:px-1.5"
           >
             <ListChecks className="size-4" />
             {taskCount > 0 && (
@@ -337,10 +340,11 @@ export function AppTopBar({
           <button
             type="button"
             data-testid="history-button"
+            disabled={editingLocked}
             onClick={onOpenHistory}
             aria-label="Version history"
             title="Version history"
-            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
           >
             <History className="size-[15px]" aria-hidden="true" />
           </button>

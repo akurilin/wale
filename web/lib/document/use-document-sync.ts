@@ -62,6 +62,7 @@ export function useDocumentSync({
   initialRevision,
   docId,
   useTempStorage,
+  locked = false,
   onExternalSync,
 }: {
   editor: PlateEditor;
@@ -69,8 +70,11 @@ export function useDocumentSync({
   initialRevision: string;
   docId: string;
   useTempStorage: boolean;
+  locked?: boolean;
   onExternalSync?: (doc: Value) => void;
 }) {
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
   const lastSavedRef = useRef<string>(canonicalJsonString(initialValue));
   const baseRevisionRef = useRef<string>(initialRevision);
   const [conflictError, setConflictError] = useState(false);
@@ -99,6 +103,12 @@ export function useDocumentSync({
       debounceTimerRef.current = null;
     }
   }, []);
+
+  useEffect(() => {
+    if (locked) {
+      clearPendingTimer();
+    }
+  }, [clearPendingTimer, locked]);
 
   const broadcastSaved = useCallback((revision: string) => {
     if (!revision || !channelRef.current) return;
@@ -163,6 +173,7 @@ export function useDocumentSync({
   const save = useCallback(
     async ({ keepalive = false }: { keepalive?: boolean } = {}) => {
       clearPendingTimer();
+      if (lockedRef.current) return;
 
       if (conflictRef.current) {
         throw new DocumentConflictError(
@@ -266,6 +277,11 @@ export function useDocumentSync({
     (value: Value) => {
       epochRef.current += 1;
 
+      if (lockedRef.current) {
+        clearPendingTimer();
+        return;
+      }
+
       // While conflicted, keep the user's edits safely in the editor and pause
       // automatic PUTs until they choose "Load latest" or "Keep mine".
       if (conflictRef.current) {
@@ -306,8 +322,9 @@ export function useDocumentSync({
         do {
           syncQueuedRef.current = false;
 
-          // Never pull while conflicted, debouncing, saving, or locally dirty.
+          // Never pull while locked, conflicted, debouncing, saving, or locally dirty.
           if (
+            lockedRef.current ||
             conflictRef.current !== null ||
             debounceTimerRef.current !== null ||
             activeSavePromiseRef.current !== null ||
@@ -487,6 +504,7 @@ export function useDocumentSync({
       saveStatusRef.current === "conflict";
 
     const flushOnLeave = () => {
+      if (lockedRef.current) return;
       if (conflictRef.current) {
         // Retry an interrupted backup without touching the live document.
         void preserveDraft().catch(() => {});

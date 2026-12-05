@@ -1,6 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import os from "os";
 import type { PlateValue } from "../lib/document/plate-doc";
+import { plateDocToMarkdown } from "../lib/document/plate-to-markdown";
 import {
   createEmptyDocument,
   getNodeText,
@@ -409,6 +410,75 @@ test.describe("Plate Editor", () => {
           { text: " world" },
         ],
       });
+    }).toPass({ timeout: 5000 });
+
+    // Pasting Markdown with GFM/Hugo footnotes preserves inline markers, links
+    // inside notes, and multi-paragraph continuations (and round-trips cleanly)
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "" }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 0 },
+        focus: { path: [0, 0], offset: 0 },
+      });
+    });
+
+    const footnoteSample = [
+      "Shipping is only the start.[^1] An MVP is a learning tool.[^mvp]",
+      "",
+      "## Notes",
+      "",
+      "[^1]: Related to [AI;DR](https://example.com/aidr) and *stewardship*.",
+      "",
+      "[^mvp]: First paragraph of a longer note.",
+      "",
+      "    Second paragraph stays indented under the same note.",
+    ].join("\n");
+
+    await page.evaluate((md) => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const dt = new DataTransfer();
+      dt.setData("text/plain", md);
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertFromPaste",
+          dataTransfer: dt,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    }, footnoteSample);
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      expect(getNodeText(value[0])).toBe(
+        "Shipping is only the start.[^1] An MVP is a learning tool.[^mvp]",
+      );
+      expect(value[1]).toMatchObject({ type: "h2" });
+      expect(getNodeText(value[1])).toBe("Notes");
+      expect(value[2]).toMatchObject({
+        type: "p",
+        children: [
+          { text: "[^1]: Related to " },
+          {
+            type: "a",
+            url: "https://example.com/aidr",
+            children: [{ text: "AI;DR" }],
+          },
+          { text: " and " },
+          { text: "stewardship", italic: true },
+          { text: "." },
+        ],
+      });
+      expect(getNodeText(value[3])).toBe(
+        "[^mvp]: First paragraph of a longer note.",
+      );
+      expect(value[4]).toMatchObject({ type: "p", indent: 1 });
+      expect(getNodeText(value[4])).toBe(
+        "Second paragraph stays indented under the same note.",
+      );
+
+      expect(plateDocToMarkdown(value.slice(0, 5)).trim()).toBe(footnoteSample);
     }).toPass({ timeout: 5000 });
   });
 

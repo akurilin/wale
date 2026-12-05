@@ -101,12 +101,43 @@ function renderBlock(block: PlateBlock): string {
   }
 }
 
+const FOOTNOTE_DEF_RE = /^\[\^[^\]\s]+\]:/;
+
 /** Serializes a Plate document into clean, human-readable Markdown for backups. */
 export function plateDocToMarkdown(doc: PlateValue, title?: string): string {
   const parts: string[] = [];
+  let inFootnote = false;
+
   for (let i = 0; i < doc.length; i++) {
     const block = doc[i];
-    const rendered = renderBlock(block);
+    let rendered = renderBlock(block);
+    const isFootnoteStart =
+      block.type === "p" &&
+      !block.listStyleType &&
+      FOOTNOTE_DEF_RE.test(rendered);
+
+    if (isFootnoteStart) {
+      inFootnote = true;
+    } else if (inFootnote && !block.listStyleType && (block.indent ?? 0) > 0) {
+      rendered = rendered
+        .split("\n")
+        .map((line) => (line.length > 0 ? `    ${line}` : line))
+        .join("\n");
+    } else if (inFootnote && block.listStyleType && (block.indent ?? 1) > 1) {
+      const nestedDepth = Math.max(0, (block.indent ?? 2) - 2);
+      const pad = `    ${"  ".repeat(nestedDepth)}`;
+      const inline = renderInline(block.children);
+      if (block.listStyleType === "decimal") {
+        rendered = `${pad}1. ${inline}`;
+      } else if (block.listStyleType === "todo") {
+        rendered = `${pad}- [${block.checked ? "x" : " "}] ${inline}`;
+      } else {
+        rendered = `${pad}- ${inline}`;
+      }
+    } else {
+      inFootnote = false;
+    }
+
     const prevIsList = i > 0 && Boolean(doc[i - 1].listStyleType);
     const currIsList = Boolean(block.listStyleType);
     if (i > 0) {

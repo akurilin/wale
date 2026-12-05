@@ -1,6 +1,7 @@
 import type {
   BlockContent,
   DefinitionContent,
+  FootnoteDefinition,
   ListItem,
   PhrasingContent,
   Root,
@@ -338,6 +339,11 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
           out.push(makeLeaf(node.alt || node.label || "", marks));
           break;
         }
+        case "footnoteReference": {
+          const label = node.label || node.identifier;
+          out.push(makeLeaf(`[^${label}]`, marks));
+          break;
+        }
         case "html": {
           const trimmed = node.value.trim();
           if (BR_TAG_RE.test(trimmed)) {
@@ -365,11 +371,12 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
           break;
         }
         default: {
-          if ("value" in node && typeof node.value === "string") {
-            out.push(makeLeaf(node.value, marks));
-          } else if ("children" in node && Array.isArray(node.children)) {
+          const fallback = node as { value?: unknown; children?: unknown };
+          if (typeof fallback.value === "string") {
+            out.push(makeLeaf(fallback.value, marks));
+          } else if (Array.isArray(fallback.children)) {
             out.push(
-              ...convertPhrasing(node.children as PhrasingContent[], marks),
+              ...convertPhrasing(fallback.children as PhrasingContent[], marks),
             );
           }
           break;
@@ -568,6 +575,49 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
     return blocks;
   }
 
+  function convertFootnoteDefinition(node: FootnoteDefinition): TElement[] {
+    markFormatted();
+    const label = node.label || node.identifier;
+    const prefix = `[^${label}]: `;
+    const innerBlocks = convertBlocks(
+      node.children as Array<BlockContent | DefinitionContent>,
+    );
+
+    if (innerBlocks.length === 0) {
+      return [{ type: KEYS.p, children: [{ text: `[^${label}]:` }] }];
+    }
+
+    const [first, ...rest] = innerBlocks;
+    const result: TElement[] = [];
+
+    if (first.type === KEYS.p && !first.listStyleType) {
+      result.push({
+        ...first,
+        children: normalizeInlineNodes([
+          { text: prefix },
+          ...(first.children as InlineNode[]),
+        ]),
+      });
+    } else {
+      result.push({ type: KEYS.p, children: [{ text: `[^${label}]:` }] });
+      const firstIndent =
+        typeof first.indent === "number" ? first.indent + 1 : 1;
+      result.push({ ...first, indent: firstIndent });
+    }
+
+    for (const block of rest) {
+      if (block.type === KEYS.hr) {
+        result.push(block);
+      } else {
+        const nextIndent =
+          typeof block.indent === "number" ? block.indent + 1 : 1;
+        result.push({ ...block, indent: nextIndent });
+      }
+    }
+
+    return result;
+  }
+
   function convertBlocks(
     nodes: Array<BlockContent | DefinitionContent>,
   ): TElement[] {
@@ -657,6 +707,10 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
             type: KEYS.p,
             children: [{ text: node.value }],
           });
+          break;
+        }
+        case "footnoteDefinition": {
+          blocks.push(...convertFootnoteDefinition(node));
           break;
         }
         case "definition":

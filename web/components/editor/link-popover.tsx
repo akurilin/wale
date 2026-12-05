@@ -98,24 +98,11 @@ function getRangeRect(
   return new DOMRect(120, 120, 0, 20);
 }
 
-export function LinkPopoverProvider({
-  children,
-  readOnly = false,
-}: {
-  children: ReactNode;
-  readOnly?: boolean;
-}) {
+export function LinkPopoverProvider({ children }: { children: ReactNode }) {
   const editor = useEditorRef();
   const [session, setSession] = useState<SavedLinkSession | null>(null);
 
-  useEffect(() => {
-    if (readOnly) {
-      setSession(null);
-    }
-  }, [readOnly]);
-
   const openLinkPopover = useCallback(() => {
-    if (readOnly) return;
     const selection = editor.selection;
     if (!selection) return;
 
@@ -147,7 +134,7 @@ export function LinkPopoverProvider({
       initialText,
       anchorRect,
     });
-  }, [editor, readOnly]);
+  }, [editor]);
 
   const closeLinkPopover = useCallback(
     (restoreSelection = true) => {
@@ -170,7 +157,6 @@ export function LinkPopoverProvider({
 
   // Global Cmd+K / Ctrl+K shortcut when focus is inside the editor
   useEffect(() => {
-    if (readOnly) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const hasPrimaryMod = event.metaKey || event.ctrlKey;
       if (
@@ -202,7 +188,7 @@ export function LinkPopoverProvider({
 
     document.addEventListener("keydown", onKeyDown, true);
     return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [editor, openLinkPopover, readOnly]);
+  }, [editor, openLinkPopover]);
 
   const contextValue = useMemo<LinkPopoverContextValue>(
     () => ({
@@ -216,15 +202,14 @@ export function LinkPopoverProvider({
   return (
     <LinkPopoverContext.Provider value={contextValue}>
       {children}
-      {!readOnly &&
-        (session ? (
-          <LinkEditPopover
-            session={session}
-            onClose={(restore) => closeLinkPopover(restore)}
-          />
-        ) : (
-          <LinkPreviewBar onEdit={openLinkPopover} />
-        ))}
+      {session ? (
+        <LinkEditPopover
+          session={session}
+          onClose={(restore) => closeLinkPopover(restore)}
+        />
+      ) : (
+        <LinkPreviewBar onEdit={openLinkPopover} />
+      )}
     </LinkPopoverContext.Provider>
   );
 }

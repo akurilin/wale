@@ -544,7 +544,6 @@ export function CommentRail({
   onResolve,
   onDelete,
   onUndoEdit,
-  disabled = false,
 }: {
   compact: boolean;
   open: boolean;
@@ -570,7 +569,6 @@ export function CommentRail({
   onResolve: (commentId: string) => Promise<void>;
   onDelete: (commentId: string) => Promise<void>;
   onUndoEdit: () => void;
-  disabled?: boolean;
 }) {
   const railRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
@@ -732,14 +730,12 @@ export function CommentRail({
     <div
       ref={railRef}
       data-testid="comment-rail"
-      inert={disabled}
       style={compact ? undefined : { minHeight }}
       onClick={(event) => event.stopPropagation()}
       className={cn(
         "wale-comments relative w-[260px] shrink-0 self-stretch",
         "max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[60dvh] max-lg:w-full max-lg:overflow-y-auto max-lg:overscroll-contain max-lg:rounded-t-2xl max-lg:border-t max-lg:bg-white max-lg:px-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] max-lg:shadow-[0_-4px_24px_#1b283820]",
         !open && "max-lg:hidden",
-        disabled && "opacity-60",
       )}
     >
       {compact && (

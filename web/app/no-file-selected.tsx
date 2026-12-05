@@ -3,11 +3,8 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppTopBar } from "@/components/app-top-bar";
-import { AppUpdateBanner } from "@/components/app-update-banner";
 import { FileExplorer } from "@/components/file-explorer";
 import type { DocumentSummary } from "@/lib/document/storage";
-import { useAppUpdate } from "@/lib/use-app-update";
-import { cn } from "@/lib/utils";
 
 const LAST_DOC_KEY = "wale:lastOpenedDocId";
 
@@ -25,7 +22,6 @@ export function NoFileSelected({
   const [resolved, setResolved] = useState(!autoResolve);
   const [leftOpen, setLeftOpen] = useState(true);
   const [rightOpen, setRightOpen] = useState(true);
-  const updateRequired = useAppUpdate();
 
   const navigateToDoc = (targetId: string) => {
     const params = new URLSearchParams({ doc: targetId });
@@ -88,18 +84,10 @@ export function NoFileSelected({
         rightOpen={rightOpen}
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onToggleRight={() => setRightOpen((v) => !v)}
-        editingLocked={updateRequired}
       />
-      {updateRequired && <AppUpdateBanner />}
       <div className="flex min-h-0 flex-1">
         {leftOpen && (
-          <div
-            inert={updateRequired}
-            className={cn(
-              "w-[220px] max-lg:w-full shrink-0 border-r border-border bg-sidebar",
-              updateRequired && "opacity-60",
-            )}
-          >
+          <div className="w-[220px] max-lg:w-full shrink-0 border-r border-border bg-sidebar">
             <FileExplorer
               activeDocId={null}
               useTempStorage={useTempStorage}

@@ -506,4 +506,217 @@ test.describe("Assistant Document Tools", () => {
     expect(chatResponse.headers()["cache-control"]).toContain("no-transform");
     expect(chatResponse.headers()["content-encoding"]).toBeUndefined();
   });
+
+  test("flashes added and removed text briefly when the assistant edits prose via sidebar or margin comments", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "p-main",
+          type: "p",
+          children: [{ text: "The quick brown fox jumps over the lazy dog." }],
+        },
+        {
+          id: "p-extra",
+          type: "p",
+          children: [{ text: "Removable trailing paragraph." }],
+        },
+      ],
+      "Visual Edit Cues Essay",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // Record transient sub-second flash elements deterministically via MutationObserver.
+    await page.evaluate(() => {
+      const log: Array<{
+        added: string[];
+        removed: Array<{ text: string; kind: string | null }>;
+      }> = [];
+      (window as unknown as { __flashEvents?: typeof log }).__flashEvents = log;
+      const capture = () => {
+        const added = Array.from(
+          document.querySelectorAll('[data-agent-edit-flash="added"]'),
+        ).map((el) => el.textContent ?? "");
+        const removed = Array.from(
+          document.querySelectorAll('[data-agent-edit-flash="removed"]'),
+        ).map((el) => ({
+          text: el.textContent ?? "",
+          kind: el.getAttribute("data-agent-edit-removed-kind"),
+        }));
+        if (added.length > 0 || removed.length > 0) {
+          log.push({ added, removed });
+        }
+      };
+      const observer = new MutationObserver(capture);
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+      });
+    });
+
+    // 1. Sidebar inline replacement + inline deletion
+    await page
+      .getByLabel("Message input")
+      .fill(
+        "Update the paragraph so it says exactly: The swift amber fox jumps over the dog.",
+      );
+    await page.getByLabel("Send message").click();
+
+    await expect(page.getByTestId("plate-editor")).toContainText(
+      "The swift amber fox jumps over the dog.",
+      { timeout: 15_000 },
+    );
+
+    // Transient cues disappear automatically after the sub-second animation
+    await expect(page.locator("[data-agent-edit-flash]")).toHaveCount(0, {
+      timeout: 5_000,
+    });
+
+    const editEvents = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __flashEvents?: Array<{
+              added: string[];
+              removed: Array<{ text: string; kind: string | null }>;
+            }>;
+          }
+        ).__flashEvents ?? [],
+    );
+
+    expect(
+      editEvents.some((e) =>
+        e.added.some((text) => text.includes("swift amber")),
+      ),
+    ).toBe(true);
+    expect(
+      editEvents.every((e) =>
+        e.added.every((text) => !text.includes("fox jumps over")),
+      ),
+    ).toBe(true);
+    expect(
+      editEvents.some((e) =>
+        e.removed.some((r) => r.text.includes("quick brown")),
+      ),
+    ).toBe(true);
+    expect(
+      editEvents.some((e) =>
+        e.removed.some(
+          (r) => r.text.includes("lazy") && r.kind === "inline-delete",
+        ),
+      ),
+    ).toBe(true);
+
+    // Decoration state never leaks into editor.children
+    const editorJson = JSON.stringify(await getEditorValue(page));
+    expect(editorJson).not.toContain("agentEditFlash");
+
+    // 2. Sidebar full block deletion shows a block-level removal cue
+    await page.evaluate(() => {
+      const w = window as unknown as { __flashEvents?: unknown[] };
+      if (w.__flashEvents) w.__flashEvents.length = 0;
+    });
+    await page.getByLabel("Message input").fill("Delete the second paragraph.");
+    await page.getByLabel("Send message").click();
+
+    await expect(page.getByTestId("plate-editor")).not.toContainText(
+      "Removable trailing paragraph.",
+      { timeout: 15_000 },
+    );
+    await expect(page.locator("[data-agent-edit-flash]")).toHaveCount(0, {
+      timeout: 5_000,
+    });
+
+    const deleteBlockEvents = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __flashEvents?: Array<{
+              added: string[];
+              removed: Array<{ text: string; kind: string | null }>;
+            }>;
+          }
+        ).__flashEvents ?? [],
+    );
+    expect(
+      deleteBlockEvents.some((e) =>
+        e.removed.some(
+          (r) =>
+            r.text.includes("Removable trailing paragraph.") &&
+            r.kind === "block",
+        ),
+      ),
+    ).toBe(true);
+
+    // 3. Margin comment "Ask Wale" replacement flashes added & removed spans too
+    await page.evaluate(() => {
+      const w = window as unknown as { __flashEvents?: unknown[] };
+      if (w.__flashEvents) w.__flashEvents.length = 0;
+
+      const editor = window.waleEditor;
+      if (!editor) throw new Error("Editor not mounted");
+      const block = editor.children[0] as {
+        children: Array<{ text?: string }>;
+      };
+      for (let i = 0; i < block.children.length; i++) {
+        const text = block.children[i]?.text ?? "";
+        const start = text.indexOf("swift amber");
+        if (start !== -1) {
+          editor.tf.focus({
+            at: {
+              anchor: { path: [0, i], offset: start },
+              focus: {
+                path: [0, i],
+                offset: start + "swift amber".length,
+              },
+            },
+          });
+          return;
+        }
+      }
+      throw new Error("Target phrase not found");
+    });
+
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+    const draft = page.getByTestId("draft-comment-bubble");
+    await draft.getByLabel("New comment").fill("Replace this with golden");
+    await draft.getByRole("button", { name: "Ask Wale" }).click();
+
+    await expect(page.getByTestId("plate-editor")).toContainText(
+      "The golden fox jumps over the dog.",
+      { timeout: 15_000 },
+    );
+    await expect(page.locator("[data-agent-edit-flash]")).toHaveCount(0, {
+      timeout: 5_000,
+    });
+
+    const commentEditEvents = await page.evaluate(
+      () =>
+        (
+          window as unknown as {
+            __flashEvents?: Array<{
+              added: string[];
+              removed: Array<{ text: string; kind: string | null }>;
+            }>;
+          }
+        ).__flashEvents ?? [],
+    );
+    expect(
+      commentEditEvents.some((e) =>
+        e.added.some((text) => text.includes("golden")),
+      ),
+    ).toBe(true);
+    expect(
+      commentEditEvents.some((e) =>
+        e.removed.some((r) => r.text.includes("swift amber")),
+      ),
+    ).toBe(true);
+  });
 });

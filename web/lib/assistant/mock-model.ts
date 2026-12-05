@@ -330,6 +330,16 @@ function buildRequestedOperations(
     ];
   }
 
+  const deleteSecondMatch = userText.match(/delete the second paragraph/i);
+  if (deleteSecondMatch && readResult.blocks[1]) {
+    return [
+      {
+        type: "delete_block" as const,
+        blockId: readResult.blocks[1].id,
+      },
+    ];
+  }
+
   return [
     {
       type: "replace_text" as const,

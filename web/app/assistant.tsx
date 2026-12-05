@@ -42,6 +42,8 @@ const AssistantSession = ({
   onModelChange,
   onFlushDocument,
   onAssistantRunEnd,
+  onAssistantRunningChange,
+  onDocumentToolComplete,
   onSessionReset,
 }: {
   editor: PlateEditor;
@@ -54,6 +56,8 @@ const AssistantSession = ({
   onModelChange: (id: string) => void;
   onFlushDocument: () => Promise<void>;
   onAssistantRunEnd?: () => void;
+  onAssistantRunningChange?: (running: boolean) => void;
+  onDocumentToolComplete?: (toolName: string) => void;
   onSessionReset: () => void;
 }) => {
   const initialMessages = useMemo(
@@ -97,6 +101,8 @@ const AssistantSession = ({
     initialSession,
     skipInitialFetch,
     onRunComplete: onAssistantRunEnd,
+    onRunningChange: onAssistantRunningChange,
+    onDocumentToolComplete,
   });
 
   const handleResetSession = useCallback(async () => {
@@ -132,6 +138,8 @@ export const Assistant = ({
   selectionText,
   onFlushDocument,
   onAssistantRunEnd,
+  onAssistantRunningChange,
+  onDocumentToolComplete,
 }: {
   editor: PlateEditor;
   docId: string;
@@ -140,6 +148,8 @@ export const Assistant = ({
   selectionText?: string;
   onFlushDocument: () => Promise<void>;
   onAssistantRunEnd?: () => void;
+  onAssistantRunningChange?: (running: boolean) => void;
+  onDocumentToolComplete?: (toolName: string) => void;
 }) => {
   const [modelId, setModelId] = useState(DEFAULT_MODEL_ID);
   const [sessionState, setSessionState] = useState<{
@@ -201,6 +211,8 @@ export const Assistant = ({
       onModelChange={handleModelChange}
       onFlushDocument={onFlushDocument}
       onAssistantRunEnd={onAssistantRunEnd}
+      onAssistantRunningChange={onAssistantRunningChange}
+      onDocumentToolComplete={onDocumentToolComplete}
       onSessionReset={handleSessionReset}
     />
   );

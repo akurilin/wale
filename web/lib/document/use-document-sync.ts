@@ -18,6 +18,8 @@ const POLL_INTERVAL_MS = 3_000;
 
 export type SaveStatus = "saved" | "saving" | "error" | "expired" | "conflict";
 
+export type ExternalSyncSource = "sync" | "agent" | "restore" | "conflict";
+
 export type DocumentConflict = {
   archived: Promise<string | null>;
   serverDoc: Value;
@@ -62,6 +64,7 @@ export function useDocumentSync({
   initialRevision,
   docId,
   useTempStorage,
+  onBeforeExternalSync,
   onExternalSync,
 }: {
   editor: PlateEditor;
@@ -69,7 +72,12 @@ export function useDocumentSync({
   initialRevision: string;
   docId: string;
   useTempStorage: boolean;
-  onExternalSync?: (doc: Value) => void;
+  onBeforeExternalSync?: (
+    prevDoc: Value,
+    nextDoc: Value,
+    meta: { source: ExternalSyncSource },
+  ) => void;
+  onExternalSync?: (doc: Value, meta: { source: ExternalSyncSource }) => void;
 }) {
   const lastSavedRef = useRef<string>(canonicalJsonString(initialValue));
   const baseRevisionRef = useRef<string>(initialRevision);
@@ -80,7 +88,10 @@ export function useDocumentSync({
   const epochRef = useRef(0);
   const syncInFlightRef = useRef<Promise<void> | null>(null);
   const syncQueuedRef = useRef(false);
+  const pendingAgentSyncRef = useRef(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const onBeforeExternalSyncRef = useRef(onBeforeExternalSync);
+  onBeforeExternalSyncRef.current = onBeforeExternalSync;
   const onExternalSyncRef = useRef(onExternalSync);
   onExternalSyncRef.current = onExternalSync;
 
@@ -114,7 +125,10 @@ export function useDocumentSync({
     (
       doc: Value,
       revision: string,
-      { broadcast = false }: { broadcast?: boolean } = {},
+      {
+        broadcast = false,
+        source = "sync",
+      }: { broadcast?: boolean; source?: ExternalSyncSource } = {},
     ) => {
       clearPendingTimer();
       epochRef.current += 1;
@@ -123,10 +137,12 @@ export function useDocumentSync({
       setConflictError(false);
       baseRevisionRef.current = revision;
       lastSavedRef.current = canonicalJsonString(doc);
+      const prevDoc = editor.children;
+      onBeforeExternalSyncRef.current?.(prevDoc, doc, { source });
       replaceEditorDocument(editor, doc);
       lastSavedRef.current = canonicalJsonString(editor.children);
       setSaveStatus("saved");
-      onExternalSyncRef.current?.(doc);
+      onExternalSyncRef.current?.(doc, { source });
       if (broadcast) {
         broadcastSaved(revision);
       }
@@ -292,71 +308,83 @@ export function useDocumentSync({
     [clearPendingTimer, save],
   );
 
-  const syncFromServer = useCallback(async () => {
-    // Coalesce concurrent poll/focus/visibility/BroadcastChannel syncs into a
-    // single in-flight GET so an older slow response can never overwrite a newer one.
-    if (syncInFlightRef.current) {
-      syncQueuedRef.current = true;
-      return syncInFlightRef.current;
-    }
+  const syncFromServer = useCallback(
+    async ({ source = "sync" }: { source?: ExternalSyncSource } = {}) => {
+      if (source === "agent") {
+        pendingAgentSyncRef.current = true;
+      }
 
-    let settled = false;
-    const run = (async () => {
-      try {
-        do {
-          syncQueuedRef.current = false;
+      // Coalesce concurrent poll/focus/visibility/BroadcastChannel syncs into a
+      // single in-flight GET so an older slow response can never overwrite a newer one.
+      if (syncInFlightRef.current) {
+        syncQueuedRef.current = true;
+        return syncInFlightRef.current;
+      }
 
-          // Never pull while conflicted, debouncing, saving, or locally dirty.
-          if (
-            conflictRef.current !== null ||
-            debounceTimerRef.current !== null ||
-            activeSavePromiseRef.current !== null ||
-            canonicalJsonString(editor.children) !== lastSavedRef.current
-          ) {
-            return;
-          }
+      let settled = false;
+      const run = (async () => {
+        try {
+          do {
+            syncQueuedRef.current = false;
+            const effectiveSource: ExternalSyncSource =
+              pendingAgentSyncRef.current ? "agent" : source;
+            pendingAgentSyncRef.current = false;
 
-          const pollEpoch = epochRef.current;
-          let fetched: { doc: Value; revision: string } | null = null;
-          try {
-            fetched = await fetchDocumentFromApi(docId, useTempStorage);
-          } catch (err) {
-            if (err instanceof SessionExpiredError) {
-              setSaveStatus("expired");
+            // Never pull while conflicted, debouncing, saving, or locally dirty.
+            if (
+              conflictRef.current !== null ||
+              debounceTimerRef.current !== null ||
+              activeSavePromiseRef.current !== null ||
+              canonicalJsonString(editor.children) !== lastSavedRef.current
+            ) {
               return;
             }
-            // Silently skip transient network failures
-            return;
-          }
-          if (!fetched) return;
 
-          if (
-            epochRef.current !== pollEpoch ||
-            conflictRef.current !== null ||
-            debounceTimerRef.current !== null ||
-            activeSavePromiseRef.current !== null ||
-            canonicalJsonString(editor.children) !== lastSavedRef.current
-          ) {
-            return;
-          }
+            const pollEpoch = epochRef.current;
+            let fetched: { doc: Value; revision: string } | null = null;
+            try {
+              fetched = await fetchDocumentFromApi(docId, useTempStorage);
+            } catch (err) {
+              if (err instanceof SessionExpiredError) {
+                setSaveStatus("expired");
+                return;
+              }
+              // Silently skip transient network failures
+              return;
+            }
+            if (!fetched) return;
 
-          // Plate may normalize the document locally. An unchanged ETag
-          // means we can leave selection and undo history alone.
-          if (fetched.revision !== baseRevisionRef.current) {
-            applyServerDoc(fetched.doc, fetched.revision);
-          }
-        } while (syncQueuedRef.current);
-      } finally {
-        settled = true;
-        syncInFlightRef.current = null;
+            if (
+              epochRef.current !== pollEpoch ||
+              conflictRef.current !== null ||
+              debounceTimerRef.current !== null ||
+              activeSavePromiseRef.current !== null ||
+              canonicalJsonString(editor.children) !== lastSavedRef.current
+            ) {
+              return;
+            }
+
+            // Plate may normalize the document locally. An unchanged ETag
+            // means we can leave selection and undo history alone.
+            if (fetched.revision !== baseRevisionRef.current) {
+              applyServerDoc(fetched.doc, fetched.revision, {
+                source: effectiveSource,
+              });
+            }
+          } while (syncQueuedRef.current);
+        } finally {
+          settled = true;
+          syncInFlightRef.current = null;
+        }
+      })();
+
+      if (!settled) {
+        syncInFlightRef.current = run;
       }
-    })();
-
-    if (!settled) {
-      syncInFlightRef.current = run;
-    }
-    return run;
-  }, [applyServerDoc, editor, docId, useTempStorage]);
+      return run;
+    },
+    [applyServerDoc, editor, docId, useTempStorage],
+  );
 
   // Both Restore and Load latest replace the editor. Retry a failed backup
   // or archive any changes made by editor commands while typing was locked.
@@ -377,7 +405,7 @@ export function useDocumentSync({
       const latest = await fetchDocumentFromApi(docId, useTempStorage);
       if (!latest) throw new Error("Could not load latest article.");
       await preserveDraft();
-      applyServerDoc(latest.doc, latest.revision);
+      applyServerDoc(latest.doc, latest.revision, { source: "conflict" });
     } catch (err) {
       if (err instanceof SessionExpiredError) setSaveStatus("expired");
       else setConflictError(true);

@@ -24,6 +24,45 @@ const KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024;
  *   3. Saves finalized changes whenever the thread settles (`!isRunning`), serializing
  *      writes in a queue so a slow PUT can never overwrite a subsequent DELETE reset.
  */
+const DOCUMENT_MUTATING_TOOLS = new Set([
+  "edit_document",
+  "add_comment",
+  "reply_to_comment",
+  "resolve_comment",
+  "delete_comment",
+]);
+
+function collectCompletedDocumentToolIds(
+  messages: readonly { role?: string; content?: readonly unknown[] }[],
+): Array<{ toolCallId: string; toolName: string }> {
+  const completed: Array<{ toolCallId: string; toolName: string }> = [];
+  for (const msg of messages) {
+    if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
+    for (const part of msg.content) {
+      if (!part || typeof part !== "object") continue;
+      const candidate = part as {
+        type?: unknown;
+        toolCallId?: unknown;
+        toolName?: unknown;
+        result?: unknown;
+      };
+      if (
+        candidate.type === "tool-call" &&
+        typeof candidate.toolCallId === "string" &&
+        typeof candidate.toolName === "string" &&
+        DOCUMENT_MUTATING_TOOLS.has(candidate.toolName) &&
+        candidate.result !== undefined
+      ) {
+        completed.push({
+          toolCallId: candidate.toolCallId,
+          toolName: candidate.toolName,
+        });
+      }
+    }
+  }
+  return completed;
+}
+
 export function useChatPersistence({
   runtime,
   docId,
@@ -31,6 +70,8 @@ export function useChatPersistence({
   initialSession,
   skipInitialFetch = false,
   onRunComplete,
+  onRunningChange,
+  onDocumentToolComplete,
 }: {
   runtime: AssistantRuntime;
   docId: string;
@@ -38,6 +79,8 @@ export function useChatPersistence({
   initialSession: PersistedChatSession;
   skipInitialFetch?: boolean;
   onRunComplete?: () => void;
+  onRunningChange?: (running: boolean) => void;
+  onDocumentToolComplete?: (toolName: string) => void;
 }): {
   resetSession: () => Promise<boolean>;
   isResetting: boolean;
@@ -54,8 +97,13 @@ export function useChatPersistence({
   const hasLocalActivityRef = useRef(false);
   const isResettingRef = useRef(false);
   const wasRunningRef = useRef(false);
+  const seenToolCallIdsRef = useRef<Set<string> | null>(null);
   const onRunCompleteRef = useRef(onRunComplete);
   onRunCompleteRef.current = onRunComplete;
+  const onRunningChangeRef = useRef(onRunningChange);
+  onRunningChangeRef.current = onRunningChange;
+  const onDocumentToolCompleteRef = useRef(onDocumentToolComplete);
+  onDocumentToolCompleteRef.current = onDocumentToolComplete;
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
   const buildUrl = useCallback(() => {
@@ -123,15 +171,54 @@ export function useChatPersistence({
       }
 
       const state = runtime.thread.getState();
+
+      // Seed seen tool call IDs before any live run so historical completed
+      // tool calls loaded from Postgres never trigger live sync/flash cues.
+      if (seenToolCallIdsRef.current === null) {
+        const initialSeen = new Set<string>();
+        for (const item of collectCompletedDocumentToolIds(state.messages)) {
+          initialSeen.add(item.toolCallId);
+        }
+        seenToolCallIdsRef.current = initialSeen;
+      }
+
       if (state.isRunning) {
-        wasRunningRef.current = true;
+        if (!wasRunningRef.current) {
+          wasRunningRef.current = true;
+          onRunningChangeRef.current?.(true);
+        }
         hasLocalActivityRef.current = true;
+
+        // Detect newly completed document/comment tool calls mid-stream so the
+        // editor updates and flashes immediately instead of waiting for the
+        // entire reply to finish streaming.
+        const seen = seenToolCallIdsRef.current;
+        for (const item of collectCompletedDocumentToolIds(state.messages)) {
+          if (!seen.has(item.toolCallId)) {
+            seen.add(item.toolCallId);
+            onDocumentToolCompleteRef.current?.(item.toolName);
+          }
+        }
         return;
       }
 
       if (wasRunningRef.current) {
+        const seen = seenToolCallIdsRef.current;
+        for (const item of collectCompletedDocumentToolIds(state.messages)) {
+          if (!seen.has(item.toolCallId)) {
+            seen.add(item.toolCallId);
+            onDocumentToolCompleteRef.current?.(item.toolName);
+          }
+        }
         wasRunningRef.current = false;
+        onRunningChangeRef.current?.(false);
         onRunCompleteRef.current?.();
+      } else {
+        // Keep seen IDs synced across external session imports while idle.
+        const seen = seenToolCallIdsRef.current;
+        for (const item of collectCompletedDocumentToolIds(state.messages)) {
+          seen.add(item.toolCallId);
+        }
       }
 
       let rawExternalState: unknown;

@@ -18,6 +18,14 @@ import { useChecklist } from "@/lib/document/use-checklist";
 import { AppTopBar } from "@/components/app-top-bar";
 import { DocumentHistoryModal } from "@/components/document-history-modal";
 import {
+  AgentEditOverlay,
+  captureCommentReplacementGhosts,
+  captureRemovedGhosts,
+  clearAgentEditFlashIfDocChanged,
+  triggerAgentEditFlash,
+  type RemovedGhost,
+} from "@/components/editor/agent-edit-flash";
+import {
   CommentInteractionProvider,
   getCommentOrigin,
 } from "@/components/editor/comment-context";
@@ -29,6 +37,10 @@ import { TokenUsage } from "@/components/token-usage";
 import type { PersistedChatSession } from "@/lib/assistant/chat-session";
 import { canonicalJsonString } from "@/lib/document/canonical-json";
 import {
+  computeDocumentEditDiff,
+  type TextRangeHighlight,
+} from "@/lib/document/agent-edit-diff";
+import {
   applyDraftCommentMark,
   clearDraftCommentMark,
   commitCommentMark,
@@ -38,7 +50,10 @@ import {
   replaceCommentedRange,
 } from "@/lib/document/comment-editor-ops";
 import type { CommentEdit, DocumentComment } from "@/lib/document/comments";
-import { useDocumentSync } from "@/lib/document/use-document-sync";
+import {
+  type ExternalSyncSource,
+  useDocumentSync,
+} from "@/lib/document/use-document-sync";
 import {
   readSavedScrollPosition,
   useScrollMemory,
@@ -341,19 +356,65 @@ export function EditorPageClient({
   }, [docId, editor, useTempStorage]);
 
   const lastEditorDocRef = useRef<string>(canonicalJsonString(initialValue));
+  const isAssistantRunningRef = useRef(false);
+  const pendingAgentFlashRef = useRef<{
+    addedRanges: TextRangeHighlight[];
+    removedGhosts: RemovedGhost[];
+  } | null>(null);
+
+  const handleBeforeExternalDocumentSync = useCallback(
+    (prevDoc: Value, nextDoc: Value, { source }: { source: ExternalSyncSource }) => {
+      const shouldAnimate =
+        source === "agent" ||
+        (source === "sync" && isAssistantRunningRef.current);
+      if (!shouldAnimate) {
+        pendingAgentFlashRef.current = null;
+        return;
+      }
+
+      const diff = computeDocumentEditDiff(prevDoc, nextDoc);
+      if (diff.addedRanges.length === 0 && diff.removedSpans.length === 0) {
+        pendingAgentFlashRef.current = null;
+        return;
+      }
+
+      const removedGhosts = captureRemovedGhosts(
+        editor,
+        paperRef.current,
+        diff.removedSpans,
+      );
+      pendingAgentFlashRef.current = {
+        addedRanges: diff.addedRanges,
+        removedGhosts,
+      };
+    },
+    [editor],
+  );
 
   const handleExternalDocumentSync = useCallback(
     (doc: Value) => {
-      lastEditorDocRef.current = canonicalJsonString(doc);
+      const canonical = canonicalJsonString(editor.children);
+      lastEditorDocRef.current = canonical;
       setWordStats(getDocumentWordStats(doc));
       setActiveAnchorIds(getActiveCommentIds(doc));
       // Draft comment ranges are Slate paths into the previous document tree;
       // drop any uncommitted draft comment when an external update lands.
       setDraftComment(null);
       setLayoutVersion((v) => v + 1);
+
+      const pendingFlash = pendingAgentFlashRef.current;
+      pendingAgentFlashRef.current = null;
+      if (pendingFlash) {
+        triggerAgentEditFlash(editor, {
+          addedRanges: pendingFlash.addedRanges,
+          removedGhosts: pendingFlash.removedGhosts,
+          docCanonical: canonical,
+        });
+      }
+
       void refreshComments();
     },
-    [refreshComments],
+    [editor, refreshComments],
   );
 
   // Refresh comment threads when returning to this tab so replies added in
@@ -389,6 +450,7 @@ export function EditorPageClient({
     initialRevision,
     docId,
     useTempStorage,
+    onBeforeExternalSync: handleBeforeExternalDocumentSync,
     onExternalSync: handleExternalDocumentSync,
   });
 
@@ -405,8 +467,23 @@ export function EditorPageClient({
     await Promise.all([save(), saveChecklist()]);
   }, [save, saveChecklist]);
 
+  const handleAssistantRunningChange = useCallback((running: boolean) => {
+    isAssistantRunningRef.current = running;
+  }, []);
+
+  const handleAssistantDocumentToolComplete = useCallback(
+    (toolName: string) => {
+      if (toolName === "edit_document") {
+        void syncFromServer({ source: "agent" });
+      } else {
+        void syncFromServer().then(() => refreshComments());
+      }
+    },
+    [refreshComments, syncFromServer],
+  );
+
   const handleAssistantRunEnd = useCallback(() => {
-    void syncFromServer().then(() => refreshComments());
+    void syncFromServer({ source: "agent" }).then(() => refreshComments());
   }, [refreshComments, syncFromServer]);
 
   const handleEditorChange = useCallback(
@@ -418,6 +495,7 @@ export function EditorPageClient({
       const canonical = canonicalJsonString(value);
       if (canonical === lastEditorDocRef.current) return;
       lastEditorDocRef.current = canonical;
+      clearAgentEditFlashIfDocChanged(editor, canonical);
       setWordStats(getDocumentWordStats(value));
 
       const nextAnchorIds = getActiveCommentIds(value);
@@ -432,7 +510,7 @@ export function EditorPageClient({
       });
       setLayoutVersion((v) => v + 1);
     },
-    [handleChange],
+    [editor, handleChange],
   );
 
   const anchoredComments = useMemo(
@@ -566,12 +644,25 @@ export function EditorPageClient({
             const textUnchanged =
               typeof expectedText !== "string" || currentText === expectedText;
             if (textUnchanged) {
+              const prevDoc = structuredClone(editor.children);
+              const removedGhosts = captureCommentReplacementGhosts(
+                editor,
+                paperRef.current,
+                commentId,
+                appliedEdit.newText,
+              );
               const replaced = replaceCommentedRange(
                 editor,
                 commentId,
                 appliedEdit.newText,
               );
               if (replaced) {
+                const diff = computeDocumentEditDiff(prevDoc, editor.children);
+                triggerAgentEditFlash(editor, {
+                  addedRanges: diff.addedRanges,
+                  removedGhosts,
+                  docCanonical: canonicalJsonString(editor.children),
+                });
                 setActiveAnchorIds(getActiveCommentIds(editor.children));
                 setLayoutVersion((v) => v + 1);
                 await save().catch(() => {});
@@ -840,7 +931,7 @@ export function EditorPageClient({
 
   const handleRestoredRevision = useCallback(
     (doc: Value, revision: string) => {
-      applyServerDoc(doc, revision, { broadcast: true });
+      applyServerDoc(doc, revision, { broadcast: true, source: "restore" });
     },
     [applyServerDoc],
   );
@@ -1012,6 +1103,7 @@ export function EditorPageClient({
                     onChange={handleEditorChange}
                     onSelectionChange={handleSelectionChange}
                   />
+                  <AgentEditOverlay editor={editor} />
                 </div>
 
                 {(showMarginRail || showCommentsSheet) && (
@@ -1063,6 +1155,8 @@ export function EditorPageClient({
             selectionText={selectionText}
             onFlushDocument={save}
             onAssistantRunEnd={handleAssistantRunEnd}
+            onAssistantRunningChange={handleAssistantRunningChange}
+            onDocumentToolComplete={handleAssistantDocumentToolComplete}
           />
         </div>
       </div>

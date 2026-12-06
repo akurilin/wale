@@ -17,6 +17,7 @@ import type { Checklist, DocumentMeta } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
 import { AppTopBar } from "@/components/app-top-bar";
 import { DocumentHistoryModal } from "@/components/document-history-modal";
+import { ShareLinksModal } from "@/components/share-links-modal";
 import {
   AgentEditOverlay,
   captureCommentReplacementGhosts,
@@ -209,6 +210,7 @@ export function EditorPageClient({
   initialValue,
   initialRevision,
   initialComments,
+  initialFeedbackCount = 0,
   initialChecklist,
   initialUsage,
   initialChatSessions,
@@ -221,6 +223,7 @@ export function EditorPageClient({
   initialValue: Value;
   initialRevision: string;
   initialComments: DocumentComment[];
+  initialFeedbackCount?: number;
   initialChecklist?: Checklist;
   initialUsage: DocumentMeta["usage"];
   initialChatSessions: PersistedChatSessions;
@@ -250,6 +253,8 @@ export function EditorPageClient({
   const [rightOpen, setRightOpen] = useState(true);
   const [commentsOpen, setCommentsOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [shareOpen, setShareOpen] = useState(false);
+  const [feedbackCount, setFeedbackCount] = useState(initialFeedbackCount);
   const [pageWidth, setPageWidth] = useState<PageWidthMode>("narrow");
   const [reviewSession, setReviewSession] = useState<ReviewSession | null>(null);
   const reviewSnapshotRef = useRef<Value | null>(null);
@@ -457,12 +462,30 @@ export function EditorPageClient({
     [editor, refreshComments],
   );
 
+  const refreshFeedbackCount = useCallback(async () => {
+    const params = new URLSearchParams({ docId, countOnly: "true" });
+    if (useTempStorage) params.set("tmp", "true");
+    try {
+      const res = await fetch(`/api/feedback?${params.toString()}`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const body = (await res.json()) as { openCount?: number };
+      if (typeof body.openCount === "number") {
+        setFeedbackCount(body.openCount);
+      }
+    } catch {
+      // Silently skip transient count refresh failures
+    }
+  }, [docId, useTempStorage]);
+
   // Refresh comment threads when returning to this tab so replies added in
   // another tab appear even when the document body itself didn't change.
   useEffect(() => {
     const onReturn = () => {
       if (document.visibilityState === "visible") {
         void refreshComments();
+        void refreshFeedbackCount();
       }
     };
     document.addEventListener("visibilitychange", onReturn);
@@ -471,7 +494,7 @@ export function EditorPageClient({
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
     };
-  }, [refreshComments]);
+  }, [refreshComments, refreshFeedbackCount]);
 
   const {
     saveStatus,
@@ -479,6 +502,7 @@ export function EditorPageClient({
     conflictError,
     handleChange,
     save,
+    getRevision,
     syncFromServer,
     applyServerDoc,
     preserveDraft,
@@ -1072,6 +1096,29 @@ export function EditorPageClient({
     setHistoryOpen(true);
   }, [save]);
 
+  const handleOpenShare = useCallback(() => {
+    setPanel(null);
+    setShareOpen(true);
+  }, []);
+
+  const handleBeforeCreateShareLink = useCallback(async () => {
+    await save();
+    return getRevision();
+  }, [getRevision, save]);
+
+  const handleOpenFeedback = useCallback(async () => {
+    setPanel(null);
+    try {
+      await saveArticle();
+    } catch {
+      return;
+    }
+    flushScrollMemory();
+    router.push(
+      useTempStorage ? `/feedback/${docId}?tmp=true` : `/feedback/${docId}`,
+    );
+  }, [docId, flushScrollMemory, router, saveArticle, useTempStorage]);
+
   const handleOpenSettings = useCallback(async () => {
     setPanel(null);
     try {
@@ -1198,6 +1245,9 @@ export function EditorPageClient({
         commentCount={anchoredComments.length}
         commentsOpen={showCommentsToggle}
         onToggleComments={toggleComments}
+        feedbackCount={feedbackCount}
+        onOpenShare={handleOpenShare}
+        onOpenFeedback={() => void handleOpenFeedback()}
         onToggleLeft={toggleLeft}
         onToggleRight={toggleRight}
         onRetrySave={handleRetrySave}
@@ -1419,6 +1469,27 @@ export function EditorPageClient({
           onClose={() => setHistoryOpen(false)}
           onBeforeRestore={preserveDraft}
           onRestored={handleRestoredRevision}
+        />
+      )}
+
+      {shareOpen && (
+        <ShareLinksModal
+          docId={docId}
+          docTitle={title}
+          useTempStorage={useTempStorage}
+          disabledReason={
+            conflict
+              ? "Resolve the save conflict before creating a review link."
+              : isReviewing
+                ? "Finish reviewing AI edits before creating a review link."
+                : null
+          }
+          onBeforeCreate={handleBeforeCreateShareLink}
+          onOpenFeedbackPage={() => void handleOpenFeedback()}
+          onClose={() => {
+            setShareOpen(false);
+            void refreshFeedbackCount();
+          }}
         />
       )}
     </div>

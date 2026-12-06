@@ -1,0 +1,569 @@
+"use client";
+
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { Lock, MessageSquare, User, X } from "lucide-react";
+import type { Value } from "platejs";
+import type { FeedbackRailThread } from "@/components/editor/feedback-rail";
+import {
+  type PendingFeedbackDraft,
+  ReadOnlyFeedbackPaper,
+} from "@/components/editor/readonly-feedback-paper";
+import { WaleLogo } from "@/components/wale-logo";
+import {
+  MAX_REVIEWER_NAME_LENGTH,
+  type PublicFeedbackComment,
+} from "@/lib/share/types";
+
+const COMPACT_QUERY = "(width < 64rem)";
+const POLL_INTERVAL_MS = 15_000;
+
+function subscribeToWidth(update: () => void) {
+  const media = window.matchMedia(COMPACT_QUERY);
+  media.addEventListener("change", update);
+  return () => media.removeEventListener("change", update);
+}
+
+function formatSnapshotDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function toRailThread(comment: PublicFeedbackComment): FeedbackRailThread {
+  return {
+    id: comment.id,
+    status: comment.status,
+    authorName: comment.authorName,
+    anchor: comment.anchor,
+    quotedText: comment.quotedText,
+    messages: comment.messages.map((m) => ({
+      id: m.id,
+      authorType: m.authorType,
+      authorName: m.authorName,
+      content: m.content,
+      createdAt: m.createdAt,
+      editedAt: m.editedAt,
+      canEdit: m.canEdit,
+    })),
+    canDelete: comment.canDelete,
+    canResolve: false,
+    createdAt: comment.createdAt,
+  };
+}
+
+export function SharePageClient({
+  token,
+  snapshotKey,
+  title,
+  doc,
+  createdAt,
+  initialReviewerName,
+  initialOpenComments,
+  initialResolvedComments,
+}: {
+  token: string;
+  snapshotKey: string;
+  title: string;
+  doc: Value;
+  createdAt: string;
+  initialReviewerName: string | null;
+  initialOpenComments: PublicFeedbackComment[];
+  initialResolvedComments: PublicFeedbackComment[];
+}) {
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const compact = useSyncExternalStore(
+    subscribeToWidth,
+    () => window.matchMedia(COMPACT_QUERY).matches,
+    () => false,
+  );
+
+  const [reviewerName, setReviewerName] = useState<string | null>(
+    initialReviewerName,
+  );
+  const [identityModalOpen, setIdentityModalOpen] = useState(
+    initialReviewerName === null,
+  );
+  const [nameInput, setNameInput] = useState(initialReviewerName ?? "");
+  const [savingName, setSavingName] = useState(false);
+  const [nameError, setNameError] = useState<string | null>(null);
+
+  const [openComments, setOpenComments] = useState<PublicFeedbackComment[]>(
+    initialOpenComments,
+  );
+  const [resolvedComments, setResolvedComments] = useState<
+    PublicFeedbackComment[]
+  >(initialResolvedComments);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<PendingFeedbackDraft | null>(null);
+  const [pendingAfterIdentity, setPendingAfterIdentity] =
+    useState<PendingFeedbackDraft | null>(null);
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [revokedNotice, setRevokedNotice] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+
+  const apiBase = `/api/share/${encodeURIComponent(token)}`;
+
+  const refreshComments = useCallback(async () => {
+    if (!reviewerName || revokedNotice) return;
+    try {
+      const res = await fetch(`${apiBase}/comments`, { cache: "no-store" });
+      if (res.status === 404) {
+        setRevokedNotice(true);
+        return;
+      }
+      if (!res.ok) return;
+      const body = (await res.json()) as {
+        open?: PublicFeedbackComment[];
+        resolved?: PublicFeedbackComment[];
+      };
+      if (Array.isArray(body.open)) setOpenComments(body.open);
+      if (Array.isArray(body.resolved)) setResolvedComments(body.resolved);
+    } catch {
+      // Skip transient polling errors
+    }
+  }, [apiBase, reviewerName, revokedNotice]);
+
+  // Poll for author replies / resolutions while visible and on window focus.
+  useEffect(() => {
+    if (!reviewerName || revokedNotice) return;
+
+    const onReturn = () => {
+      if (document.visibilityState === "visible") {
+        void refreshComments();
+      }
+    };
+    const interval = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void refreshComments();
+      }
+    }, POLL_INTERVAL_MS);
+
+    document.addEventListener("visibilitychange", onReturn);
+    window.addEventListener("focus", onReturn);
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onReturn);
+      window.removeEventListener("focus", onReturn);
+    };
+  }, [refreshComments, reviewerName, revokedNotice]);
+
+  const handleSaveIdentity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = nameInput.trim();
+    if (!trimmed || savingName) return;
+    setSavingName(true);
+    setNameError(null);
+    try {
+      const res = await fetch(`${apiBase}/identity`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: trimmed }),
+      });
+      if (res.status === 404) {
+        setRevokedNotice(true);
+        setIdentityModalOpen(false);
+        return;
+      }
+      const body = (await res.json()) as {
+        reviewer?: { name: string };
+        error?: string;
+      };
+      if (!res.ok || !body.reviewer) {
+        setNameError(body.error ?? "Could not save your name.");
+        return;
+      }
+      setReviewerName(body.reviewer.name);
+      setNameInput(body.reviewer.name);
+      setIdentityModalOpen(false);
+
+      // Resume any selection the reviewer made before identifying themselves.
+      if (pendingAfterIdentity) {
+        setDraft(pendingAfterIdentity);
+        setPendingAfterIdentity(null);
+        if (compact) setSheetOpen(true);
+      }
+    } catch {
+      setNameError("Network error. Please try again.");
+    } finally {
+      setSavingName(false);
+    }
+  };
+
+  const handleStartDraft = useCallback(
+    (selection: PendingFeedbackDraft) => {
+      if (revokedNotice) return;
+      setActionError(null);
+      if (!reviewerName) {
+        setPendingAfterIdentity(selection);
+        setIdentityModalOpen(true);
+        return;
+      }
+      setDraft(selection);
+      setActiveId(null);
+      if (compact) setSheetOpen(true);
+    },
+    [compact, reviewerName, revokedNotice],
+  );
+
+  const handleSubmitDraft = useCallback(
+    async (message: string) => {
+      if (!draft) return;
+      setActionError(null);
+      const res = await fetch(`${apiBase}/comments`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          segments: draft.segments,
+          message,
+        }),
+      });
+      if (res.status === 404) {
+        setRevokedNotice(true);
+        setDraft(null);
+        return;
+      }
+      const body = (await res.json()) as {
+        comment?: PublicFeedbackComment;
+        error?: string;
+      };
+      if (!res.ok || !body.comment) {
+        setActionError(body.error ?? "Could not post comment.");
+        return;
+      }
+      setOpenComments((prev) => [...prev, body.comment!]);
+      setDraft(null);
+      setActiveId(body.comment.id);
+    },
+    [apiBase, draft],
+  );
+
+  const upsertComment = useCallback((updated: PublicFeedbackComment) => {
+    if (updated.status === "resolved") {
+      setOpenComments((prev) => prev.filter((c) => c.id !== updated.id));
+      setResolvedComments((prev) =>
+        prev.some((c) => c.id === updated.id)
+          ? prev.map((c) => (c.id === updated.id ? updated : c))
+          : [...prev, updated],
+      );
+    } else {
+      setResolvedComments((prev) => prev.filter((c) => c.id !== updated.id));
+      setOpenComments((prev) =>
+        prev.some((c) => c.id === updated.id)
+          ? prev.map((c) => (c.id === updated.id ? updated : c))
+          : [...prev, updated],
+      );
+    }
+  }, []);
+
+  const handleReply = useCallback(
+    async (commentId: string, text: string) => {
+      setActionError(null);
+      const res = await fetch(`${apiBase}/comments/${commentId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ message: text }),
+      });
+      if (res.status === 404) {
+        setRevokedNotice(true);
+        return;
+      }
+      const body = (await res.json()) as {
+        comment?: PublicFeedbackComment;
+        error?: string;
+      };
+      if (!res.ok || !body.comment) {
+        setActionError(body.error ?? "Could not send reply.");
+        return;
+      }
+      upsertComment(body.comment);
+    },
+    [apiBase, upsertComment],
+  );
+
+  const handleEditMessage = useCallback(
+    async (commentId: string, messageId: string, content: string) => {
+      setActionError(null);
+      const res = await fetch(`${apiBase}/comments/${commentId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ messageId, content }),
+      });
+      if (res.status === 404) {
+        setRevokedNotice(true);
+        return;
+      }
+      const body = (await res.json()) as {
+        comment?: PublicFeedbackComment;
+        error?: string;
+      };
+      if (!res.ok || !body.comment) {
+        setActionError(body.error ?? "Could not edit message.");
+        return;
+      }
+      upsertComment(body.comment);
+    },
+    [apiBase, upsertComment],
+  );
+
+  const handleDelete = useCallback(
+    async (commentId: string) => {
+      setActionError(null);
+      const res = await fetch(`${apiBase}/comments/${commentId}`, {
+        method: "DELETE",
+      });
+      if (res.status === 404) {
+        void refreshComments();
+        return;
+      }
+      if (!res.ok) {
+        const body = (await res.json().catch(() => ({}))) as { error?: string };
+        setActionError(body.error ?? "Could not delete comment.");
+        return;
+      }
+      setOpenComments((prev) => prev.filter((c) => c.id !== commentId));
+      setResolvedComments((prev) => prev.filter((c) => c.id !== commentId));
+      setActiveId((curr) => (curr === commentId ? null : curr));
+    },
+    [apiBase, refreshComments],
+  );
+
+  const openThreads = useMemo(
+    () => openComments.map(toRailThread),
+    [openComments],
+  );
+  const resolvedThreads = useMemo(
+    () => resolvedComments.map(toRailThread),
+    [resolvedComments],
+  );
+
+  const totalCount = openComments.length + resolvedComments.length;
+
+  return (
+    <div className="flex h-dvh flex-col bg-background">
+      {/* Minimal reviewer top bar */}
+      <header
+        data-testid="reviewer-top-bar"
+        className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4 select-none"
+      >
+        <div className="flex min-w-0 items-center gap-2 text-sm">
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold tracking-tight text-foreground">
+            <WaleLogo className="size-5 shadow-2xs" />
+            <span className="max-sm:hidden">Wale</span>
+          </span>
+          <span className="max-sm:hidden text-muted-foreground/45">/</span>
+          <span
+            data-testid="snapshot-title"
+            className="truncate font-medium text-foreground"
+            title={title}
+          >
+            {title}
+          </span>
+          <span
+            data-testid="snapshot-locked-badge"
+            title={`Locked snapshot captured ${formatSnapshotDate(createdAt)}`}
+            className="max-md:hidden inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground"
+          >
+            <Lock className="size-2.5" />
+            Read-only snapshot · {formatSnapshotDate(createdAt)}
+          </span>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            data-testid="reviewer-identity-chip"
+            onClick={() => {
+              setNameInput(reviewerName ?? "");
+              setNameError(null);
+              setIdentityModalOpen(true);
+            }}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-2.5 py-1 text-xs font-medium text-[#3647A8] transition-colors hover:bg-[#E0E7FF]"
+          >
+            <User className="size-3" />
+            <span className="max-w-[140px] truncate">
+              {reviewerName ? `Reviewing as ${reviewerName}` : "Enter your name"}
+            </span>
+          </button>
+
+          {compact && (
+            <button
+              type="button"
+              data-testid="reviewer-mobile-comments-toggle"
+              onClick={() => setSheetOpen((v) => !v)}
+              className="relative flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              aria-label={`Comments (${totalCount})`}
+            >
+              <MessageSquare className="size-4" />
+              {totalCount > 0 && (
+                <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-[#4F46E5] px-1 text-[10px] leading-4 text-white">
+                  {totalCount}
+                </span>
+              )}
+            </button>
+          )}
+        </div>
+      </header>
+
+      {revokedNotice && (
+        <div
+          role="alert"
+          data-testid="revoked-banner"
+          className="border-b border-[#F5C6D2] bg-[#FDEBF0] px-4 py-2 text-center text-xs text-[#A83353]"
+        >
+          This share link has been revoked by the author. Commenting is now
+          closed.
+        </div>
+      )}
+
+      {actionError && !revokedNotice && (
+        <div
+          role="alert"
+          className="flex items-center justify-center gap-2 border-b border-[#F5C6D2] bg-[#FDEBF0] px-4 py-1.5 text-xs text-[#A83353]"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss error"
+            className="cursor-pointer rounded p-0.5 hover:bg-white/60"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
+
+      {/* Frozen snapshot canvas */}
+      <div
+        ref={canvasRef}
+        data-testid="reviewer-canvas"
+        className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10 max-lg:p-0"
+        onClick={() => {
+          const domSelection = window.getSelection();
+          if (domSelection && !domSelection.isCollapsed) return;
+          setActiveId(null);
+        }}
+      >
+        <div className="mx-auto mb-4 max-w-[720px] max-lg:px-4 max-lg:pt-4">
+          <p className="text-xs text-muted-foreground">
+            Highlight any passage to leave a comment. Your comments are private
+            between you and the author.
+          </p>
+        </div>
+
+        <ReadOnlyFeedbackPaper
+          snapshotKey={snapshotKey}
+          doc={doc}
+          mode="reviewer"
+          compact={compact}
+          sheetOpen={sheetOpen}
+          onCloseSheet={() => setSheetOpen(false)}
+          threads={openThreads}
+          resolvedThreads={resolvedThreads}
+          draft={draft}
+          reviewerName={reviewerName}
+          activeId={activeId}
+          hoveredId={hoveredId}
+          onSelect={(id) => {
+            setActiveId(id);
+            if (compact && id) setSheetOpen(true);
+          }}
+          onHover={setHoveredId}
+          onStartDraft={handleStartDraft}
+          onSubmitDraft={handleSubmitDraft}
+          onCancelDraft={() => {
+            setDraft(null);
+            setSheetOpen(false);
+          }}
+          onReply={handleReply}
+          onEditMessage={handleEditMessage}
+          onDelete={handleDelete}
+          canvasRef={canvasRef}
+        />
+      </div>
+
+      {/* Lightweight Reviewer Identity Modal */}
+      {identityModalOpen && !revokedNotice && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Identify yourself to comment"
+          data-testid="reviewer-identity-modal"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+        >
+          <div className="w-full max-w-sm rounded-xl border border-border bg-background p-5 shadow-xl">
+            <h2 className="text-base font-semibold text-foreground">
+              {reviewerName ? "Change your display name" : "Who’s reviewing?"}
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              Enter your name so the author knows who left feedback on{" "}
+              <strong className="font-medium text-foreground">{title}</strong>.
+              No account needed.
+            </p>
+            <p className="mt-1.5 text-[11px] text-muted-foreground/85">
+              Your comments are private to you and saved to this browser.
+            </p>
+
+            <form onSubmit={handleSaveIdentity} className="mt-4 space-y-3">
+              <input
+                type="text"
+                autoFocus
+                data-testid="reviewer-name-input"
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                maxLength={MAX_REVIEWER_NAME_LENGTH}
+                placeholder="Your name (e.g. Phil)"
+                aria-label="Your name"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-[#4F46E5] focus:outline-none"
+              />
+
+              {nameError && (
+                <p role="alert" className="text-xs text-[#D44466]">
+                  {nameError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  data-testid="reviewer-identity-skip"
+                  onClick={() => {
+                    setPendingAfterIdentity(null);
+                    setIdentityModalOpen(false);
+                  }}
+                  className="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  {reviewerName ? "Cancel" : "Just read for now"}
+                </button>
+                <button
+                  type="submit"
+                  data-testid="reviewer-identity-submit"
+                  disabled={!nameInput.trim() || savingName}
+                  className="cursor-pointer rounded-md bg-[#4F46E5] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  {savingName
+                    ? "Saving…"
+                    : reviewerName
+                      ? "Save name"
+                      : "Start reviewing"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

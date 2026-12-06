@@ -15,6 +15,17 @@ const PUBLIC_PATHS = new Set([
   "/api/auth/logout",
 ]);
 
+/** Strictly anchored public reviewer share page & API routes. */
+const PUBLIC_SHARE_PAGE_RE = /^\/s\/[A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{24}$/;
+const PUBLIC_SHARE_API_RE =
+  /^\/api\/share\/[A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{24}(?:\/(?:identity|comments(?:\/rc_[A-Za-z0-9_-]{8,36})?))?$/;
+
+function isPublicSharePath(pathname: string): boolean {
+  return (
+    PUBLIC_SHARE_PAGE_RE.test(pathname) || PUBLIC_SHARE_API_RE.test(pathname)
+  );
+}
+
 /**
  * Default-deny Next.js 16 Proxy gate.
  * - Rejects cross-origin mutations with 403.
@@ -34,6 +45,17 @@ export function proxy(request: NextRequest) {
 
   if (PUBLIC_PATHS.has(pathname)) {
     return NextResponse.next();
+  }
+
+  if (isPublicSharePath(pathname)) {
+    const response = NextResponse.next();
+    response.headers.set("cache-control", "private, no-store");
+    response.headers.set("x-robots-tag", "noindex, nofollow");
+    // Use `same-origin` (NOT `no-referrer`) so same-origin POST/PATCH/DELETE
+    // still send the `Origin` header required by `isAllowedMutationOrigin`,
+    // while cross-origin links never leak the secret share token.
+    response.headers.set("referrer-policy", "same-origin");
+    return response;
   }
 
   const token = request.cookies.get(getSessionCookieName())?.value;

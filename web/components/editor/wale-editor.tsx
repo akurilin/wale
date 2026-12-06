@@ -16,6 +16,16 @@ export function WaleEditor({
   onChange: (value: Value) => void;
   onSelectionChange?: () => void;
 }) {
+  const content = (
+    <PlateContent
+      data-testid="plate-editor"
+      placeholder="Start writing..."
+      autoCorrect="off"
+      autoCapitalize="off"
+      className="wale-editor min-h-[calc(100vh-12rem)] outline-none"
+    />
+  );
+
   return (
     <Plate
       editor={editor}
@@ -23,16 +33,14 @@ export function WaleEditor({
       onValueChange={({ value }) => onChange(value)}
       onSelectionChange={onSelectionChange}
     >
-      <LinkPopoverProvider>
-        {!readOnly && <FloatingToolbar />}
-        <PlateContent
-          data-testid="plate-editor"
-          placeholder="Start writing..."
-          autoCorrect="off"
-          autoCapitalize="off"
-          className="wale-editor min-h-[calc(100vh-12rem)] outline-none"
-        />
-      </LinkPopoverProvider>
+      {readOnly ? (
+        content
+      ) : (
+        <LinkPopoverProvider>
+          <FloatingToolbar />
+          {content}
+        </LinkPopoverProvider>
+      )}
     </Plate>
   );
 }

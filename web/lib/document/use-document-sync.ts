@@ -627,12 +627,15 @@ export function useDocumentSync({
     [editor],
   );
 
+  const getRevision = useCallback(() => baseRevisionRef.current, []);
+
   return {
     saveStatus,
     conflict,
     conflictError,
     handleChange,
     save,
+    getRevision,
     syncFromServer,
     applyServerDoc,
     preserveDraft,

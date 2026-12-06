@@ -7,6 +7,8 @@ import {
   MessageSquare,
   MessageSquareOff,
   Settings,
+  Share2,
+  Users,
 } from "lucide-react";
 import { WaleLogo } from "@/components/wale-logo";
 import type { SaveStatus } from "@/lib/document/use-document-sync";
@@ -123,6 +125,9 @@ export function AppTopBar({
   commentCount = 0,
   commentsOpen,
   onToggleComments,
+  feedbackCount = 0,
+  onOpenFeedback,
+  onOpenShare,
   onRetrySave,
   onConflictLoadLatest,
   onConflictKeepMine,
@@ -141,6 +146,9 @@ export function AppTopBar({
   commentCount?: number;
   commentsOpen?: boolean;
   onToggleComments?: () => void;
+  feedbackCount?: number;
+  onOpenFeedback?: () => void;
+  onOpenShare?: () => void;
   onRetrySave?: () => void;
   onConflictLoadLatest?: () => void;
   onConflictKeepMine?: () => void;
@@ -331,6 +339,40 @@ export function AppTopBar({
                 )}
               >
                 {commentCount}
+              </span>
+            )}
+          </button>
+        )}
+
+        {onOpenShare && (
+          <button
+            type="button"
+            data-testid="share-button"
+            onClick={onOpenShare}
+            aria-label="Share for review"
+            title="Share read-only review copy"
+            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <Share2 className="size-[15px]" aria-hidden="true" />
+          </button>
+        )}
+
+        {onOpenFeedback && (
+          <button
+            type="button"
+            data-testid="feedback-button"
+            onClick={onOpenFeedback}
+            aria-label={`Reviewer feedback (${feedbackCount} open)`}
+            title="Review external comments"
+            className="relative flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:gap-1 lg:px-1.5"
+          >
+            <Users className="size-[15px]" aria-hidden="true" />
+            {feedbackCount > 0 && (
+              <span
+                data-testid="feedback-count-badge"
+                className="min-w-4 rounded-full bg-[#4F46E5] px-1 text-[10px] leading-4 text-white max-lg:absolute max-lg:top-0 max-lg:right-0"
+              >
+                {feedbackCount}
               </span>
             )}
           </button>

@@ -21,8 +21,8 @@ function getTextLength(node: unknown): number {
   return 0;
 }
 
-/** Computes a linear character offset within a top-level block for a Slate point. */
-function captureBlockPoint(
+/** Computes a linear UTF-16 character offset within a top-level block for a Slate point. */
+export function captureBlockPoint(
   children: Value,
   point: { path: number[]; offset: number },
 ): CapturedPoint | null {

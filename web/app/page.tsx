@@ -6,6 +6,7 @@ import {
 } from "@/lib/document/storage";
 import { readAppSettings } from "@/lib/settings/storage";
 import { resolveDocumentModelTier } from "@/lib/settings/types";
+import { countOpenFeedbackForDocument } from "@/lib/share/storage";
 import { EditorPageClient } from "./editor-page-client";
 import { NoFileSelected } from "./no-file-selected";
 
@@ -54,12 +55,14 @@ export default async function Home({
     );
   }
 
-  const [initialComments, initialSettings] = await Promise.all([
-    listComments(docId, {
-      temporary: useTempStorage,
-    }),
-    readAppSettings({ temporary: useTempStorage }),
-  ]);
+  const [initialComments, initialSettings, initialFeedbackCount] =
+    await Promise.all([
+      listComments(docId, {
+        temporary: useTempStorage,
+      }),
+      readAppSettings({ temporary: useTempStorage }),
+      countOpenFeedbackForDocument(docId, { temporary: useTempStorage }),
+    ]);
 
   const initialModelTier = resolveDocumentModelTier(
     record.meta,
@@ -74,6 +77,7 @@ export default async function Home({
       initialValue={record.value}
       initialRevision={record.revision}
       initialComments={initialComments}
+      initialFeedbackCount={initialFeedbackCount}
       initialUsage={record.meta.usage}
       initialChecklist={record.meta.checklist}
       initialChatSessions={record.chatSessions}

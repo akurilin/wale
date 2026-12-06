@@ -3,8 +3,20 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypt
 /** Fixed 7-day session lifetime. */
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 
+/** 30-day lifetime for external reviewer identity cookies. */
+export const REVIEWER_SESSION_TTL_SECONDS = 30 * 24 * 60 * 60;
+
 /** Short-lived OAuth PKCE/state/nonce transaction cookie lifetime (10 minutes). */
 export const OAUTH_TX_TTL_SECONDS = 10 * 60;
+
+/** Exact shape of a share link ID (12 base64url chars = 9 random bytes). */
+export const SHARE_LINK_ID_RE = /^[A-Za-z0-9_-]{12}$/;
+
+/** Exact shape of a share capability token (`<12-char id>.<24-char HMAC>`). */
+export const SHARE_TOKEN_RE = /^([A-Za-z0-9_-]{12})\.([A-Za-z0-9_-]{24})$/;
+
+/** Exact shape of a feedback comment ID (`rc_` + 12..32 base64url chars). */
+export const FEEDBACK_COMMENT_ID_RE = /^rc_[A-Za-z0-9_-]{8,36}$/;
 
 /** Minimum byte length required for AUTH_SECRET so we never sign with a weak key. */
 const MIN_AUTH_SECRET_BYTES = 32;
@@ -12,6 +24,13 @@ const MIN_AUTH_SECRET_BYTES = 32;
 export type AuthSession = {
   email: string;
   sub?: string;
+  iat: number;
+  exp: number;
+};
+
+export type ReviewerSession = {
+  reviewerId: string;
+  name: string;
   iat: number;
   exp: number;
 };
@@ -58,6 +77,10 @@ export function getSessionCookieName(): string {
 
 export function getOAuthTxCookieName(): string {
   return isSecureApp() ? "__Host-wale_oauth" : "wale_oauth";
+}
+
+export function getReviewerCookieName(): string {
+  return isSecureApp() ? "__Host-wale_reviewer" : "wale_reviewer";
 }
 
 function readValidAuthSecret(): string | null {
@@ -135,17 +158,19 @@ export function timingSafeStringEqual(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
-function signPayload(payload: object): string {
+function signPayload(payload: object, purpose?: string): string {
   const secret = requireAuthSecret();
   const encoded = Buffer.from(JSON.stringify(payload), "utf8").toString(
     "base64url",
   );
-  const sig = createHmac("sha256", secret).update(encoded).digest("base64url");
+  const input = purpose ? `${purpose}.${encoded}` : encoded;
+  const sig = createHmac("sha256", secret).update(input).digest("base64url");
   return `${encoded}.${sig}`;
 }
 
 function verifyPayload<T extends { exp?: unknown }>(
   token: string | undefined,
+  purpose?: string,
 ): T | null {
   if (!token) return null;
   const secret = readValidAuthSecret();
@@ -160,8 +185,9 @@ function verifyPayload<T extends { exp?: unknown }>(
   const providedSig = token.slice(dotIndex + 1);
   if (!providedSig) return null;
 
+  const input = purpose ? `${purpose}.${encoded}` : encoded;
   const expectedSig = createHmac("sha256", secret)
-    .update(encoded)
+    .update(input)
     .digest("base64url");
   if (!timingSafeStringEqual(providedSig, expectedSig)) {
     return null;
@@ -178,6 +204,120 @@ function verifyPayload<T extends { exp?: unknown }>(
   } catch {
     return null;
   }
+}
+
+const REVIEWER_COOKIE_PURPOSE = "reviewer-session-v1";
+const SHARE_LINK_MAC_PURPOSE = "share-link-v1";
+
+/** Generates a 12-char base64url share link identifier. */
+export function generateShareLinkId(): string {
+  return randomBytes(9).toString("base64url");
+}
+
+/** Generates a 24-char random salt stored on `share_links` for MAC derivation. */
+export function generateShareLinkSalt(): string {
+  return randomBytes(18).toString("base64url");
+}
+
+/**
+ * Derives the unguessable share token `<linkId>.<24-char HMAC>` deterministically
+ * from `(linkId, salt)` and `AUTH_SECRET` so the owner can re-copy the URL
+ * anytime without storing raw bearer tokens in Postgres.
+ */
+export function buildShareToken(linkId: string, salt: string): string {
+  const secret = requireAuthSecret();
+  const mac = createHmac("sha256", secret)
+    .update(`${SHARE_LINK_MAC_PURPOSE}.${linkId}.${salt}`)
+    .digest()
+    .subarray(0, 18)
+    .toString("base64url");
+  return `${linkId}.${mac}`;
+}
+
+export function parseShareToken(
+  token: string,
+): { linkId: string; mac: string } | null {
+  const match = SHARE_TOKEN_RE.exec(token);
+  if (!match) return null;
+  return { linkId: match[1], mac: match[2] };
+}
+
+export function verifyShareToken(token: string, salt: string): boolean {
+  const parsed = parseShareToken(token);
+  if (!parsed) return false;
+  if (!readValidAuthSecret()) return false;
+  const expected = buildShareToken(parsed.linkId, salt);
+  return timingSafeStringEqual(token, expected);
+}
+
+/** Generates a random opaque reviewer identifier (`r_<16 base64url chars>`). */
+export function generateReviewerId(): string {
+  return `r_${randomBytes(12).toString("base64url")}`;
+}
+
+export function createReviewerSessionToken({
+  reviewerId,
+  name,
+}: {
+  reviewerId: string;
+  name: string;
+}): string {
+  const now = Math.floor(Date.now() / 1000);
+  const payload: ReviewerSession = {
+    reviewerId,
+    name: name.trim(),
+    iat: now,
+    exp: now + REVIEWER_SESSION_TTL_SECONDS,
+  };
+  return signPayload(payload, REVIEWER_COOKIE_PURPOSE);
+}
+
+export function verifyReviewerSessionToken(
+  token: string | undefined,
+): ReviewerSession | null {
+  const payload = verifyPayload<Partial<ReviewerSession>>(
+    token,
+    REVIEWER_COOKIE_PURPOSE,
+  );
+  if (
+    !payload ||
+    typeof payload.reviewerId !== "string" ||
+    !/^r_[A-Za-z0-9_-]{8,36}$/.test(payload.reviewerId) ||
+    typeof payload.name !== "string" ||
+    payload.name.trim().length === 0 ||
+    payload.name.length > 60 ||
+    typeof payload.iat !== "number" ||
+    typeof payload.exp !== "number"
+  ) {
+    return null;
+  }
+  return {
+    reviewerId: payload.reviewerId,
+    name: payload.name.trim(),
+    iat: payload.iat,
+    exp: payload.exp,
+  };
+}
+
+export function getReviewerSessionFromRequest(
+  req: Request,
+): ReviewerSession | null {
+  const token = parseCookieHeader(
+    req.headers.get("cookie"),
+    getReviewerCookieName(),
+  );
+  return verifyReviewerSessionToken(token);
+}
+
+export function getReviewerCookieOptions() {
+  return {
+    name: getReviewerCookieName(),
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: isSecureApp(),
+    path: "/",
+    maxAge: REVIEWER_SESSION_TTL_SECONDS,
+  };
 }
 
 export function createSessionToken({
@@ -231,10 +371,12 @@ export function verifySessionToken(
   };
 }
 
+const SAFE_NEXT_PATH_RE = /^\/(?:settings|feedback\/[A-Za-z0-9_-]{4,64})?$/;
+
 /**
- * Restricts post-login redirect targets to the editor root (`/` + optional
- * query string such as `?doc=...`) on the same origin, preventing open
- * redirects and login/logout loops.
+ * Restricts post-login redirect targets to protected same-origin app routes
+ * (`/`, `/settings`, `/feedback/<docId>`) preventing open redirects and
+ * login/logout loops.
  */
 export function sanitizeNextPath(rawNext: string | null | undefined): string {
   if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {
@@ -243,7 +385,7 @@ export function sanitizeNextPath(rawNext: string | null | undefined): string {
   try {
     const appOrigin = getAppOrigin();
     const parsed = new URL(rawNext, appOrigin);
-    if (parsed.origin !== appOrigin || parsed.pathname !== "/") {
+    if (parsed.origin !== appOrigin || !SAFE_NEXT_PATH_RE.test(parsed.pathname)) {
       return "/";
     }
     return `${parsed.pathname}${parsed.search}`;

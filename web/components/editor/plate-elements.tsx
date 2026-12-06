@@ -15,6 +15,7 @@ import {
   type PlateLeafProps,
   type RenderNodeWrapper,
   useFocused,
+  useReadOnly,
   useSelected,
 } from "platejs/react";
 import { cn } from "@/lib/utils";
@@ -127,6 +128,7 @@ export function CodeLeaf(props: PlateLeafProps) {
 }
 
 export function LinkElement(props: PlateElementProps) {
+  const readOnly = useReadOnly();
   const rawUrl = (props.element as Record<string, unknown>).url;
   const url = typeof rawUrl === "string" ? rawUrl : "";
 
@@ -140,8 +142,21 @@ export function LinkElement(props: PlateElementProps) {
         target: "_blank",
         rel: "noopener noreferrer",
         "data-link-url": url,
-        title: url ? `${url} (⌘+Click to open)` : undefined,
+        title: url
+          ? readOnly
+            ? url
+            : `${url} (⌘+Click to open)`
+          : undefined,
         onClick: (e: React.MouseEvent<HTMLAnchorElement>) => {
+          if (readOnly) {
+            // In read-only snapshot views, allow plain clicks to follow links
+            // unless the reviewer is finishing a drag text selection.
+            const domSelection = window.getSelection();
+            if (domSelection && !domSelection.isCollapsed) {
+              e.preventDefault();
+            }
+            return;
+          }
           if (e.metaKey || e.ctrlKey) {
             if (url) {
               e.preventDefault();

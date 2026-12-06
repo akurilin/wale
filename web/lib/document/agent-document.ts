@@ -1440,6 +1440,13 @@ export async function replyToCommentForAssistant(
   message: string,
   options: DocumentStorageOptions = {},
 ): Promise<ReplyToCommentResult> {
+  if (commentId.startsWith("rc_")) {
+    return {
+      ok: false,
+      error:
+        "External reviewer feedback threads are read-only to the assistant. Only the author can reply to reviewers.",
+    };
+  }
   const trimmed = message.trim();
   if (!trimmed) {
     return { ok: false, error: "Reply text cannot be empty." };
@@ -1477,6 +1484,13 @@ export async function resolveCommentForAssistant(
   commentId: string,
   options: DocumentStorageOptions = {},
 ): Promise<ResolveCommentResult> {
+  if (commentId.startsWith("rc_")) {
+    return {
+      ok: false,
+      error:
+        "External reviewer feedback threads are read-only to the assistant. Only the author can resolve them.",
+    };
+  }
   return withLockedDocument<ResolveCommentResult>(
     docId,
     options,
@@ -1518,6 +1532,13 @@ export async function deleteCommentForAssistant(
   commentId: string,
   options: DocumentStorageOptions = {},
 ): Promise<DeleteCommentResult> {
+  if (commentId.startsWith("rc_")) {
+    return {
+      ok: false,
+      error:
+        "External reviewer feedback threads are read-only to the assistant. Only the author can delete them.",
+    };
+  }
   return withLockedDocument<DeleteCommentResult>(
     docId,
     options,

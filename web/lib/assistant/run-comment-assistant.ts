@@ -156,7 +156,7 @@ export async function runCommentAssistant({
     edit_document,
     replace_highlighted_text: tool({
       description:
-        "Replace the exact text highlighted by this inline comment using prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Use this when the edit stays strictly inside the highlighted span; for edits touching text outside the highlight (such as merging into another paragraph or fixing adjacent punctuation/capitalization), use `read_document` + `edit_document` instead. Never mix both in the same turn.",
+        "Replace only the exact text highlighted by this inline comment using prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Only use this when the edit naturally fits strictly inside the highlighted span—do not contort prose just to stay inside the highlight. Whenever a cleaner or more complete edit touches surrounding sentences, transitions, adjacent punctuation/capitalization, or other parts of the document, freely use `read_document` + `edit_document` instead. Never mix both in the same turn.",
       inputSchema: z.object({
         newText: z
           .string()

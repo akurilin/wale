@@ -47,6 +47,12 @@ import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
 import type { PersistedChatSessions } from "@/lib/assistant/chat-session";
 import type { AssistantModelTier } from "@/lib/assistant/model-ids";
+import {
+  docPath,
+  feedbackPath,
+  homePath,
+  settingsPath,
+} from "@/lib/routes";
 import type { AppSettings } from "@/lib/settings/types";
 import { canonicalJsonString } from "@/lib/document/canonical-json";
 import {
@@ -1043,16 +1049,14 @@ export function EditorPageClient({
       if (targetId === docId) return;
 
       localStorage.setItem(LAST_DOC_KEY, targetId);
-      const params = new URLSearchParams({ doc: targetId });
-      if (useTempStorage) params.set("tmp", "true");
-      router.push(`/?${params.toString()}`);
+      router.push(docPath(targetId, { tmp: useTempStorage }));
     },
     [docId, useTempStorage, router],
   );
 
   const navigateHome = useCallback(() => {
     localStorage.removeItem(LAST_DOC_KEY);
-    router.push(useTempStorage ? "/?tmp=true" : "/");
+    router.push(homePath({ tmp: useTempStorage }));
   }, [useTempStorage, router]);
 
   const handleSelectDoc = useCallback(
@@ -1116,9 +1120,7 @@ export function EditorPageClient({
       return;
     }
     flushScrollMemory();
-    router.push(
-      useTempStorage ? `/feedback/${docId}?tmp=true` : `/feedback/${docId}`,
-    );
+    router.push(feedbackPath(docId, { tmp: useTempStorage }));
   }, [docId, flushScrollMemory, reviewSession, router, saveArticle, useTempStorage]);
 
   const handleOpenSettings = useCallback(async () => {
@@ -1129,9 +1131,7 @@ export function EditorPageClient({
       return;
     }
     flushScrollMemory();
-    const params = new URLSearchParams({ from: docId });
-    if (useTempStorage) params.set("tmp", "true");
-    router.push(`/settings?${params.toString()}`);
+    router.push(settingsPath({ from: docId, tmp: useTempStorage }));
   }, [docId, flushScrollMemory, router, saveArticle, useTempStorage]);
 
   const handleRetrySave = useCallback(() => {

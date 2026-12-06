@@ -16,7 +16,7 @@ test.describe("File Explorer", () => {
     const d1 = await seedDocument(createParagraphDocument("First"), "Morning Pages");
     const d2 = await seedDocument(createParagraphDocument("Second"), "Essay Outline");
 
-    await page.goto(`/?doc=${d1.id}&tmp=true`);
+    await page.goto(`/d/${d1.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const explorer = page.getByTestId("file-explorer");
@@ -28,12 +28,12 @@ test.describe("File Explorer", () => {
 
     // Switch to the second document
     await explorer.getByText("Essay Outline").click();
-    await page.waitForURL(`**/?doc=${d2.id}&tmp=true`);
+    await page.waitForURL(`**/d/${d2.id}?tmp=true`);
 
     // Create a brand new document — URL gets a random ID, never `.json`
     await explorer.getByRole("button", { name: /new/i }).click();
     await expect(async () => {
-      expect(page.url()).toContain("doc=");
+      expect(new URL(page.url()).pathname).toMatch(/^\/d\/[a-zA-Z0-9_-]{4,64}$/);
       expect(page.url()).not.toContain(d2.id);
       expect(page.url()).not.toContain(".json");
     }).toPass({ timeout: 5000 });
@@ -44,7 +44,7 @@ test.describe("File Explorer", () => {
   }) => {
     const doc = await seedDocument(createParagraphDocument("Draft body"), "Untitled");
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const explorer = page.getByTestId("file-explorer");
@@ -59,7 +59,7 @@ test.describe("File Explorer", () => {
 
     await expect(explorer.getByText("On Writing Well — Draft 2")).toBeVisible();
     // Stable random ID stays in the URL
-    expect(page.url()).toContain(`doc=${doc.id}`);
+    expect(page.url()).toContain(`/d/${doc.id}`);
 
     // Persists across reload
     await page.reload();
@@ -71,7 +71,7 @@ test.describe("File Explorer", () => {
     const d1 = await seedDocument(createParagraphDocument("Keep"), "Keep Me");
     const d2 = await seedDocument(createParagraphDocument("Drop"), "Drop Me");
 
-    await page.goto(`/?doc=${d1.id}&tmp=true`);
+    await page.goto(`/d/${d1.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const explorer = page.getByTestId("file-explorer");

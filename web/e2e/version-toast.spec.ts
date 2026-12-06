@@ -18,7 +18,7 @@ test.describe("New Version Update Toast", () => {
       "Version Check",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // No toast when server version matches the loaded client

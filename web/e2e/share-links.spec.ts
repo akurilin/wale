@@ -45,7 +45,7 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     await resetTemporaryDocuments();
   });
 
-  test("locks a frozen snapshot, isolates reviewers (including emoji surrogate offsets and denied cross-reviewer mutations), supports owner multi-reviewer triage on /feedback/[docId], and handles deletion/revocation cleanly", async ({
+  test("locks a frozen snapshot, isolates reviewers (including emoji surrogate offsets and denied cross-reviewer mutations), supports owner multi-reviewer triage on /d/[docId]/feedback, and handles deletion/revocation cleanly", async ({
     page,
     browser,
   }) => {
@@ -89,7 +89,7 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     );
 
     // 1. Owner opens editor, creates a locked review link, then edits the live draft
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await page.getByTestId("share-button").click();
@@ -245,13 +245,15 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
       "Love this pull quote!",
     );
 
-    // 4. Owner sees the feedback badge in the editor and opens /feedback/[docId]
+    // 4. Owner sees the feedback badge in the editor and opens /d/[docId]/feedback
     await page.reload();
     await page.waitForFunction(() => !!window.waleEditor);
     await expect(page.getByTestId("feedback-count-badge")).toHaveText("2");
 
     await page.getByTestId("feedback-button").click();
-    await expect(page).toHaveURL(new RegExp(`/feedback/${doc.id}\\?tmp=true`));
+    await expect(page).toHaveURL(
+      new RegExp(`/d/${doc.id}/feedback\\?tmp=true`),
+    );
 
     const philFilter = page.locator('[data-participant-name="Phil"]');
     const sarahFilter = page.locator('[data-participant-name="Sarah"]');

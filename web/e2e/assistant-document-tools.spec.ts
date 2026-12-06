@@ -28,7 +28,7 @@ test.describe("Assistant Document Tools", () => {
       "Essay Draft",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
     await expect(page.getByTestId("plate-editor")).toContainText(
       "Original paragraph written by the user.",
@@ -68,7 +68,7 @@ test.describe("Assistant Document Tools", () => {
       "Comment Tool Essay",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // 1. Ask the chatbot to leave an inline margin comment on a specific phrase
@@ -216,7 +216,7 @@ test.describe("Assistant Document Tools", () => {
       "Parallel Comments Essay",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Issue 3 concurrent add_comment tool calls in a single model step
@@ -261,7 +261,7 @@ test.describe("Assistant Document Tools", () => {
       "Hyperlink Tool Essay",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await page
@@ -309,7 +309,7 @@ test.describe("Assistant Document Tools", () => {
       "Context Hygiene Essay",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Two sequential document-editing turns produce two read_document results in history.
@@ -416,7 +416,7 @@ test.describe("Assistant Document Tools", () => {
       "Streaming Essay",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Record live DOM snapshots during the stream so progressive arrival is verified
@@ -526,7 +526,7 @@ test.describe("Assistant Document Tools", () => {
       "Visual Edit Cues Essay",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Record transient sub-second flash elements deterministically via MutationObserver.
@@ -744,7 +744,7 @@ test.describe("Assistant Document Tools", () => {
       "Surgical Copyedit Draft",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await page
@@ -810,7 +810,7 @@ test.describe("Assistant Document Tools", () => {
       "Review Mode Draft",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Send with Cmd+Enter (Meta+Enter) to open diff-based review for this turn

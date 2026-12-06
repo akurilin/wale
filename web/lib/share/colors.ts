@@ -1,6 +1,6 @@
 /**
  * Curated, high-legibility highlight & badge palette for distinguishing
- * multiple reviewers on the owner's `/feedback/[docId]` review page.
+ * multiple reviewers on the owner's `/d/[docId]/feedback` review page.
  */
 export type ReviewerColorPalette = {
   id: string;

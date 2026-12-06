@@ -1,6 +1,7 @@
 import { listToolCapableModels } from "@/lib/assistant/model-catalog";
 import { requirePageAuth } from "@/lib/auth/server";
 import { isValidDocumentId } from "@/lib/document/storage";
+import { docPath, homePath, settingsPath } from "@/lib/routes";
 import { readAppSettings } from "@/lib/settings/storage";
 import { SettingsPageClient } from "./settings-page-client";
 
@@ -30,22 +31,18 @@ export default async function SettingsPage({
     fromDocParam && isValidDocumentId(fromDocParam) ? fromDocParam : undefined;
   const useTempStorage = getSingleParam(params.tmp) === "true";
 
-  const nextParams = new URLSearchParams();
-  if (fromDocId) nextParams.set("from", fromDocId);
-  if (useTempStorage) nextParams.set("tmp", "true");
-  const nextPath =
-    nextParams.size > 0 ? `/settings?${nextParams.toString()}` : "/settings";
-  await requirePageAuth(nextPath);
+  await requirePageAuth(
+    settingsPath({ from: fromDocId, tmp: useTempStorage }),
+  );
 
   const [initialSettings, initialModels] = await Promise.all([
     readAppSettings({ temporary: useTempStorage }),
     listToolCapableModels().catch(() => []),
   ]);
 
-  const backParams = new URLSearchParams();
-  if (fromDocId) backParams.set("doc", fromDocId);
-  if (useTempStorage) backParams.set("tmp", "true");
-  const backHref = backParams.size > 0 ? `/?${backParams.toString()}` : "/";
+  const backHref = fromDocId
+    ? docPath(fromDocId, { tmp: useTempStorage })
+    : homePath({ tmp: useTempStorage });
 
   return (
     <SettingsPageClient

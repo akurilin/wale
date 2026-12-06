@@ -38,7 +38,7 @@ test.describe("Data Safety & Recovery", () => {
     expect(getNodeText(await readStoredDocument(doc.id))).toBe(originalText);
 
     // Open the document and simulate accidentally wiping the entire text
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const editor = page.getByTestId("plate-editor");
@@ -88,7 +88,7 @@ test.describe("Data Safety & Recovery", () => {
       "Second Doc",
     );
 
-    await page.goto(`/?doc=${d1.id}&tmp=true`);
+    await page.goto(`/d/${d1.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     let failSaves = true;
@@ -116,7 +116,7 @@ test.describe("Data Safety & Recovery", () => {
     // Trying to switch documents must keep the user on d1 so unsaved text isn't dropped
     await page.getByTestId("file-explorer").getByText("Second Doc").click();
     await page.waitForTimeout(400);
-    expect(page.url()).toContain(`doc=${d1.id}`);
+    expect(page.url()).toContain(`/d/${d1.id}`);
 
     // Once the server recovers, clicking Retry saves and lets navigation proceed
     failSaves = false;
@@ -129,7 +129,7 @@ test.describe("Data Safety & Recovery", () => {
     );
 
     await page.getByTestId("file-explorer").getByText("Second Doc").click();
-    await page.waitForURL(`**/?doc=${d2.id}&tmp=true`);
+    await page.waitForURL(`**/d/${d2.id}?tmp=true`);
   });
 
   test("soft-deletes documents and exports active documents as a zip backup", async ({
@@ -145,7 +145,7 @@ test.describe("Data Safety & Recovery", () => {
       "Archived Article",
     );
 
-    await page.goto(`/?doc=${kept.id}&tmp=true`);
+    await page.goto(`/d/${kept.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const explorer = page.getByTestId("file-explorer");

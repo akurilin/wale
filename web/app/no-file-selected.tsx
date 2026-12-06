@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppTopBar } from "@/components/app-top-bar";
 import { FileExplorer } from "@/components/file-explorer";
 import type { DocumentSummary } from "@/lib/document/storage";
+import { docPath, settingsPath } from "@/lib/routes";
 
 const LAST_DOC_KEY = "wale:lastOpenedDocId";
 
@@ -24,9 +25,7 @@ export function NoFileSelected({
   const [rightOpen, setRightOpen] = useState(true);
 
   const navigateToDoc = (targetId: string) => {
-    const params = new URLSearchParams({ doc: targetId });
-    if (useTempStorage) params.set("tmp", "true");
-    router.replace(`/?${params.toString()}`);
+    router.replace(docPath(targetId, { tmp: useTempStorage }));
   };
 
   useEffect(() => {
@@ -85,7 +84,7 @@ export function NoFileSelected({
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onToggleRight={() => setRightOpen((v) => !v)}
         onOpenSettings={() =>
-          router.push(useTempStorage ? "/settings?tmp=true" : "/settings")
+          router.push(settingsPath({ tmp: useTempStorage }))
         }
       />
       <div className="flex min-h-0 flex-1">

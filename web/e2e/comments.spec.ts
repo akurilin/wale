@@ -52,7 +52,7 @@ test.describe("Inline Comments", () => {
 
   test("retries a failed resolve with its highlight and never shows a closed thread on undo", async ({ page }) => {
     const doc = await seedDocument([{ id: "b1", type: "p", children: [{ text: "Keep this phrase." }] }]);
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
     await selectSubstring(page, "this phrase");
     await page.getByTestId("floating-toolbar").getByRole("button", { name: "Comment" }).click();
@@ -123,7 +123,7 @@ test.describe("Inline Comments", () => {
       "Essay With Comments",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Select a phrase and click Comment from the floating toolbar
@@ -218,7 +218,7 @@ test.describe("Inline Comments", () => {
       "Corner Cases",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Comment on "target"
@@ -304,7 +304,7 @@ test.describe("Inline Comments", () => {
       "Comment Link Essay",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // 1. Mention GitHub profile in the sidebar chat so it persists for this document
@@ -385,7 +385,7 @@ test.describe("Inline Comments", () => {
       "Toggle Rail Essay",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Create a comment so the margin rail appears
@@ -465,7 +465,7 @@ test.describe("Inline Comments", () => {
       "Markdown Comments",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await selectSubstring(page, "buried hook");
@@ -518,7 +518,7 @@ test.describe("Inline Comments", () => {
     }));
 
     const doc = await seedDocument(paragraphs, "Long Essay Scroll Test");
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const canvas = page.getByTestId("editor-canvas");
@@ -631,7 +631,7 @@ test.describe("Inline Comments", () => {
       "Cross-Paragraph Comment Edit",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await selectSubstring(page, "Nobody gets hired for keeping things boring.");
@@ -679,7 +679,7 @@ test.describe("Inline Comments", () => {
       "Comment Selection Drag Test",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Comment the entire paragraph just like the screenshot
@@ -822,7 +822,7 @@ test.describe("Portrait editor", () => {
       [{ id: "intro", type: "p", children: [{ text: "A very wordy introduction." }] }],
       "A long document title that should leave room for the controls",
     );
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const files = page.getByTestId("file-explorer");

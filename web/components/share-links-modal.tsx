@@ -28,7 +28,7 @@ function formatTimestamp(iso: string): string {
 /**
  * Owner modal for creating and managing frozen read-only share links for the
  * active document. Each reviewer opening a link gets their own isolated comment
- * space, and all feedback can be reviewed together on `/feedback/[docId]`.
+ * space, and all feedback can be reviewed together on `/d/[docId]/feedback`.
  */
 export function ShareLinksModal({
   docId,

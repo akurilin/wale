@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { requirePageAuth } from "@/lib/auth/server";
 import { isValidDocumentId } from "@/lib/document/storage";
+import { docPath, feedbackPath } from "@/lib/routes";
 import {
   isValidShareLinkId,
   readDocumentFeedbackPayload,
@@ -37,14 +38,9 @@ export default async function DocumentFeedbackPage({
   const useTempStorage = getSingleParam(query.tmp) === "true";
   const linkParam = getSingleParam(query.link);
 
-  const nextParams = new URLSearchParams();
-  if (useTempStorage) nextParams.set("tmp", "true");
-  if (linkParam) nextParams.set("link", linkParam);
-  const nextPath =
-    nextParams.size > 0
-      ? `/feedback/${docId}?${nextParams.toString()}`
-      : `/feedback/${docId}`;
-  await requirePageAuth(nextPath);
+  await requirePageAuth(
+    feedbackPath(docId, { tmp: useTempStorage, link: linkParam }),
+  );
 
   if (!isValidDocumentId(docId)) {
     notFound();
@@ -65,9 +61,7 @@ export default async function DocumentFeedbackPage({
     notFound();
   }
 
-  const backParams = new URLSearchParams({ doc: docId });
-  if (useTempStorage) backParams.set("tmp", "true");
-  const backHref = `/?${backParams.toString()}`;
+  const backHref = docPath(docId, { tmp: useTempStorage });
 
   return (
     <FeedbackPageClient

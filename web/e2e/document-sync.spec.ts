@@ -31,7 +31,7 @@ test.describe("Document Sync", () => {
     const d1 = await seedDocument(createEmptyDocument(), "Autosave Doc");
     const d2 = await seedDocument(createParagraphDocument("Doc B"), "Other Doc");
 
-    await page.goto(`/?doc=${d1.id}&tmp=true`);
+    await page.goto(`/d/${d1.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const editor = page.getByTestId("plate-editor");
@@ -49,7 +49,7 @@ test.describe("Document Sync", () => {
     // Type more and immediately switch files — should flush with no warning modal
     await page.keyboard.type(" Final thought.");
     await page.getByTestId("file-explorer").getByText("Other Doc").click();
-    await page.waitForURL(`**/?doc=${d2.id}&tmp=true`);
+    await page.waitForURL(`**/d/${d2.id}?tmp=true`);
 
     await expect(async () => {
       const stored = await readStoredDocument(d1.id);
@@ -61,7 +61,7 @@ test.describe("Document Sync", () => {
     page,
   }) => {
     const doc = await seedDocument(createEmptyDocument(), "Reload Test");
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await updateSeededDocument(
@@ -77,7 +77,7 @@ test.describe("Document Sync", () => {
 
   test("Cmd+S save does not trigger redundant reload", async ({ page }) => {
     const doc = await seedDocument(createEmptyDocument(), "No Loop Test");
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const editor = page.getByTestId("plate-editor");
@@ -100,7 +100,7 @@ test.describe("Document Sync", () => {
   test("nonexistent document id shows empty state instead of the editor", async ({
     page,
   }) => {
-    await page.goto("/?doc=missingdocid123&tmp=true");
+    await page.goto("/d/missingdocid123?tmp=true");
 
     await expect(page.getByTestId("plate-editor")).not.toBeVisible({
       timeout: 3000,
@@ -113,9 +113,9 @@ test.describe("Document Sync", () => {
     const doc = await seedDocument(createEmptyDocument(), "First Essay");
 
     await page.goto("/?tmp=true");
-    await page.waitForURL(`**/?doc=${doc.id}&tmp=true`);
+    await page.waitForURL(`**/d/${doc.id}?tmp=true`);
 
-    expect(page.url()).toContain(`doc=${doc.id}`);
+    expect(page.url()).toContain(`/d/${doc.id}`);
   });
 
   test("preserves text selection across background sync polls even when stored blocks lack IDs", async ({
@@ -134,7 +134,7 @@ test.describe("Document Sync", () => {
       )
     `;
 
-    await page.goto(`/?doc=${id}&tmp=true`);
+    await page.goto(`/d/${id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const paragraph = page.locator('[data-testid="plate-editor"] p').first();
@@ -174,9 +174,9 @@ test.describe("Document Sync", () => {
 
     const tab2 = await context.newPage();
     try {
-      await page.goto(`/?doc=${doc.id}&tmp=true`);
+      await page.goto(`/d/${doc.id}?tmp=true`);
       await page.waitForFunction(() => !!window.waleEditor);
-      await tab2.goto(`/?doc=${doc.id}&tmp=true`);
+      await tab2.goto(`/d/${doc.id}?tmp=true`);
       await tab2.waitForFunction(() => !!window.waleEditor);
 
       // Edit in Tab 1 -> Tab 2 reflects it automatically without reload
@@ -231,9 +231,9 @@ test.describe("Document Sync", () => {
 
     const tab2 = await context.newPage();
     try {
-      await page.goto(`/?doc=${doc.id}&tmp=true`);
+      await page.goto(`/d/${doc.id}?tmp=true`);
       await page.waitForFunction(() => !!window.waleEditor);
-      await tab2.goto(`/?doc=${doc.id}&tmp=true`);
+      await tab2.goto(`/d/${doc.id}?tmp=true`);
       await tab2.waitForFunction(() => !!window.waleEditor);
 
       // Simulate Tab 2 being backgrounded / unable to pull before typing

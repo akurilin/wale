@@ -22,7 +22,7 @@ test.describe("Assistant Model Tiers & Settings", () => {
       "Tiered Model Draft",
     );
 
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const fastBtn = page.getByTestId("model-tier-fast");
@@ -90,7 +90,7 @@ test.describe("Assistant Model Tiers & Settings", () => {
 
     // Return to the exact document and confirm the toggle reflects both updated models
     await page.getByTestId("settings-back-link").click();
-    await page.waitForURL(`**/?doc=${doc.id}&tmp=true`);
+    await page.waitForURL(`**/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await expect(page.getByTestId("model-tier-deep")).toHaveAttribute(

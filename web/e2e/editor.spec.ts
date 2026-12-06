@@ -24,7 +24,7 @@ test.describe("Plate Editor", () => {
 
   test.beforeEach(async ({ page }) => {
     const doc = await seedDocument(createEmptyDocument(), "Draft Essay");
-    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.goto(`/d/${doc.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
   });
 
@@ -1103,7 +1103,7 @@ test.describe("Plate Editor", () => {
       "Short Note",
     );
 
-    await page.goto(`/?doc=${longArticle.id}&tmp=true`);
+    await page.goto(`/d/${longArticle.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const canvas = page.getByTestId("editor-canvas");
@@ -1172,12 +1172,12 @@ test.describe("Plate Editor", () => {
 
     // Switching to another doc starts at top, and switching back restores scroll
     await page.getByTestId("file-explorer").getByText("Short Note").click();
-    await page.waitForURL(`**/?doc=${shortArticle.id}&tmp=true`);
+    await page.waitForURL(`**/d/${shortArticle.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
     expect(await getScrollTop()).toBe(0);
 
     await page.getByTestId("file-explorer").getByText("Long Essay").click();
-    await page.waitForURL(`**/?doc=${longArticle.id}&tmp=true`);
+    await page.waitForURL(`**/d/${longArticle.id}?tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
     await page.waitForTimeout(200);
     expect(Math.abs((await getScrollTop()) - targetScroll)).toBeLessThanOrEqual(

@@ -377,12 +377,13 @@ export function verifySessionToken(
   };
 }
 
-const SAFE_NEXT_PATH_RE = /^\/(?:settings|feedback\/[A-Za-z0-9_-]{4,64})?$/;
+const SAFE_NEXT_PATH_RE =
+  /^\/(?:settings|d\/[A-Za-z0-9_-]{4,64}(?:\/feedback)?)?$/;
 
 /**
  * Restricts post-login redirect targets to protected same-origin app routes
- * (`/`, `/settings`, `/feedback/<docId>`) preventing open redirects and
- * login/logout loops.
+ * (`/`, `/settings`, `/d/<docId>`, `/d/<docId>/feedback`) preventing open
+ * redirects and login/logout loops.
  */
 export function sanitizeNextPath(rawNext: string | null | undefined): string {
   if (!rawNext || !rawNext.startsWith("/") || rawNext.startsWith("//")) {

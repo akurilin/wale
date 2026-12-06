@@ -619,7 +619,7 @@ export function FeedbackThreadCard({
 
 /**
  * Margin comment rail + mobile sheet for external feedback threads (used by
- * both `/s/[token]` and `/feedback/[docId]`).
+ * both `/s/[token]` and `/d/[docId]/feedback`).
  */
 export function FeedbackRail({
   mode,

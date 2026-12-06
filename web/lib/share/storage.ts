@@ -390,7 +390,7 @@ export async function countOpenFeedbackForDocument(
 }
 
 /**
- * Loads the complete owner feedback review payload for `/feedback/[docId]`:
+ * Loads the complete owner feedback review payload for `/d/[docId]/feedback`:
  * all share links, all participating reviewers, non-deleted feedback threads,
  * and the selected frozen snapshot document.
  */

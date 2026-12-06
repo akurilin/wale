@@ -86,7 +86,6 @@ import { Assistant } from "./assistant";
 
 const LAST_DOC_KEY = "wale:lastOpenedDocId";
 const LAYOUT_STORAGE_KEY = "wale:layout";
-const REVIEW_MODE_STORAGE_KEY = "wale:reviewMode";
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -252,20 +251,10 @@ export function EditorPageClient({
   const [commentsOpen, setCommentsOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pageWidth, setPageWidth] = useState<PageWidthMode>("narrow");
-  const [reviewMode, setReviewMode] = useState(false);
   const [reviewSession, setReviewSession] = useState<ReviewSession | null>(null);
-  const reviewModeRef = useRef(reviewMode);
-  reviewModeRef.current = reviewMode;
   const reviewSnapshotRef = useRef<Value | null>(null);
   const [layoutHydrated, setLayoutHydrated] = useState(false);
   const didPersist = useRef(false);
-
-  const handleReviewModeChange = useCallback((enabled: boolean) => {
-    setReviewMode(enabled);
-    try {
-      localStorage.setItem(REVIEW_MODE_STORAGE_KEY, enabled ? "true" : "false");
-    } catch {}
-  }, []);
 
   const persistLayout = useCallback(
     (next: {
@@ -298,9 +287,6 @@ export function EditorPageClient({
           setCommentsOpen(parsed.commentsOpen);
         }
         if (isPageWidthMode(parsed.pageWidth)) setPageWidth(parsed.pageWidth);
-      }
-      if (localStorage.getItem(REVIEW_MODE_STORAGE_KEY) === "true") {
-        setReviewMode(true);
       }
     } catch {
       // Ignore malformed stored layout
@@ -524,15 +510,15 @@ export function EditorPageClient({
     await Promise.all([save(), saveChecklist()]);
   }, [save, saveChecklist]);
 
-  const handleBeforeAssistantRun = useCallback(() => {
-    if (!reviewModeRef.current) {
-      reviewSnapshotRef.current = null;
-      return;
-    }
-    if (reviewSnapshotRef.current === null) {
-      reviewSnapshotRef.current = structuredClone(editor.children);
-    }
-  }, [editor]);
+  const handleBeforeAssistantRun = useCallback(
+    (review: boolean) => {
+      if (!review) return;
+      if (reviewSnapshotRef.current === null) {
+        reviewSnapshotRef.current = structuredClone(editor.children);
+      }
+    },
+    [editor],
+  );
 
   const handleAssistantRunningChange = useCallback((running: boolean) => {
     isAssistantRunningRef.current = running;
@@ -1414,8 +1400,6 @@ export function EditorPageClient({
             initialSettings={initialSettings}
             initialModelTier={initialModelTier}
             selectionText={selectionText}
-            reviewMode={reviewMode}
-            onReviewModeChange={handleReviewModeChange}
             isReviewing={isReviewing}
             onFlushDocument={save}
             onBeforeAssistantRun={handleBeforeAssistantRun}

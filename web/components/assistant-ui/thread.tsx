@@ -385,8 +385,7 @@ export const Thread: FC<{
   fastModelId: string;
   deepModelId: string;
   onModelTierChange: (tier: AssistantModelTier) => void;
-  reviewMode: boolean;
-  onReviewModeChange: (enabled: boolean) => void;
+  onPrepareSendReview?: (review: boolean) => void;
   isReviewing?: boolean;
   onOpenSettings?: () => void;
 }> = ({
@@ -395,8 +394,7 @@ export const Thread: FC<{
   fastModelId,
   deepModelId,
   onModelTierChange,
-  reviewMode,
-  onReviewModeChange,
+  onPrepareSendReview,
   isReviewing = false,
   onOpenSettings,
 }) => {
@@ -429,8 +427,7 @@ export const Thread: FC<{
           <ThreadScrollToBottom />
           <Composer
             selectionText={selectionText}
-            reviewMode={reviewMode}
-            onReviewModeChange={onReviewModeChange}
+            onPrepareSendReview={onPrepareSendReview}
             isReviewing={isReviewing}
           />
           <div className="px-0.5">
@@ -501,10 +498,9 @@ const SelectionChip: FC<{ text: string }> = ({ text }) => {
  */
 const Composer: FC<{
   selectionText?: string;
-  reviewMode: boolean;
-  onReviewModeChange: (enabled: boolean) => void;
+  onPrepareSendReview?: (review: boolean) => void;
   isReviewing: boolean;
-}> = ({ selectionText, reviewMode, onReviewModeChange, isReviewing }) => {
+}> = ({ selectionText, onPrepareSendReview, isReviewing }) => {
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
       <div
@@ -518,16 +514,25 @@ const Composer: FC<{
           placeholder={
             isReviewing
               ? "Finish reviewing changes to continue…"
-              : "Send a message..."
+              : "Send a message... (⌘↵ to review as diff)"
           }
           disabled={isReviewing}
+          onKeyDown={(e) => {
+            if (
+              e.key === "Enter" &&
+              !e.shiftKey &&
+              !e.nativeEvent.isComposing
+            ) {
+              const review = (e.metaKey || e.ctrlKey) && !e.altKey;
+              onPrepareSendReview?.(review);
+            }
+          }}
           className="aui-composer-input max-h-32 min-h-10 w-full resize-none bg-transparent px-1.75 py-1 text-sm outline-none placeholder:text-muted-foreground/80 disabled:cursor-not-allowed"
           rows={1}
           aria-label="Message input"
         />
         <ComposerAction
-          reviewMode={reviewMode}
-          onReviewModeChange={onReviewModeChange}
+          onPrepareSendReview={onPrepareSendReview}
           isReviewing={isReviewing}
         />
       </div>
@@ -536,57 +541,48 @@ const Composer: FC<{
 };
 
 /**
- * Swaps the composer action between send and cancel depending on whether the
- * assistant is currently streaming, paired with the Review-changes mode pill.
+ * Swaps the composer actions between send (immediate `Enter` or diff-review
+ * `⌘↵`) and cancel depending on whether the assistant is currently streaming.
  */
 const ComposerAction: FC<{
-  reviewMode: boolean;
-  onReviewModeChange: (enabled: boolean) => void;
+  onPrepareSendReview?: (review: boolean) => void;
   isReviewing: boolean;
-}> = ({ reviewMode, onReviewModeChange, isReviewing }) => {
+}> = ({ onPrepareSendReview, isReviewing }) => {
   return (
-    <div className="aui-composer-action-wrapper relative flex items-center justify-between gap-2">
-      <button
-        type="button"
-        data-testid="review-mode-toggle"
-        aria-pressed={reviewMode}
-        disabled={isReviewing}
-        onClick={() => onReviewModeChange(!reviewMode)}
-        title={
-          reviewMode
-            ? "Review changes: inspect and approve/reject AI edits one by one"
-            : "Enable Review changes to inspect and approve/reject AI edits one by one"
-        }
-        className={cn(
-          "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
-          reviewMode
-            ? "border-[#129472]/45 bg-[#d6f5ea]/75 text-[#0a5c46] hover:bg-[#c2f0e0]"
-            : "border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground",
-        )}
-      >
-        <FileDiffIcon className="size-3.5 shrink-0" aria-hidden="true" />
-        <span>Review changes</span>
-      </button>
-
-      <div>
-        <AuiIf condition={(s) => !s.thread.isRunning}>
-          <ComposerPrimitive.Send
-            disabled={isReviewing}
-            className="flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40"
-            aria-label="Send message"
-          >
-            <ArrowUpIcon className="size-4" />
-          </ComposerPrimitive.Send>
-        </AuiIf>
-        <AuiIf condition={(s) => s.thread.isRunning}>
-          <ComposerPrimitive.Cancel
-            className="flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
-            aria-label="Stop generating"
-          >
-            <SquareIcon className="size-3 fill-current" />
-          </ComposerPrimitive.Cancel>
-        </AuiIf>
-      </div>
+    <div className="aui-composer-action-wrapper relative flex items-center justify-end gap-1.5">
+      <AuiIf condition={(s) => !s.thread.isRunning}>
+        <ComposerPrimitive.Send
+          data-testid="send-review-button"
+          disabled={isReviewing}
+          onClick={() => onPrepareSendReview?.(true)}
+          title="Send and review changes as a diff (⌘↵ / Ctrl+↵)"
+          aria-label="Send and review changes"
+          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-muted/40 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:border-[#129472]/45 hover:bg-[#d6f5ea]/75 hover:text-[#0a5c46] disabled:pointer-events-none disabled:opacity-40"
+        >
+          <FileDiffIcon className="size-3.5 shrink-0" aria-hidden="true" />
+          <span>Review</span>
+          <kbd className="hidden rounded bg-background/80 px-1 py-0.5 font-sans text-[10px] text-muted-foreground/90 sm:inline">
+            ⌘↵
+          </kbd>
+        </ComposerPrimitive.Send>
+        <ComposerPrimitive.Send
+          disabled={isReviewing}
+          onClick={() => onPrepareSendReview?.(false)}
+          title="Send message (Enter)"
+          className="flex size-8 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40"
+          aria-label="Send message"
+        >
+          <ArrowUpIcon className="size-4" />
+        </ComposerPrimitive.Send>
+      </AuiIf>
+      <AuiIf condition={(s) => s.thread.isRunning}>
+        <ComposerPrimitive.Cancel
+          className="flex size-8 cursor-pointer items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
+          aria-label="Stop generating"
+        >
+          <SquareIcon className="size-3 fill-current" />
+        </ComposerPrimitive.Cancel>
+      </AuiIf>
     </div>
   );
 };

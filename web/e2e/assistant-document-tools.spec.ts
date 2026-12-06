@@ -813,17 +813,10 @@ test.describe("Assistant Document Tools", () => {
     await page.goto(`/?doc=${doc.id}&tmp=true`);
     await page.waitForFunction(() => !!window.waleEditor);
 
-    // Enable Review changes mode in the composer
-    const reviewToggle = page.getByTestId("review-mode-toggle");
-    await expect(reviewToggle).toHaveAttribute("aria-pressed", "false");
-    await reviewToggle.click();
-    await expect(reviewToggle).toHaveAttribute("aria-pressed", "true");
-
-    // Ask the assistant to edit two separate paragraphs
-    await page
-      .getByLabel("Message input")
-      .fill('Please replace all "DJ remix" with "SoundCloud era".');
-    await page.getByLabel("Send message").click();
+    // Send with Cmd+Enter (Meta+Enter) to open diff-based review for this turn
+    const composer = page.getByLabel("Message input");
+    await composer.fill('Please replace all "DJ remix" with "SoundCloud era".');
+    await composer.press("Meta+Enter");
 
     // Review surface opens with inline red/green diffs and composer disabled
     await expect(page.getByTestId("proposal-review-paper")).toBeVisible({
@@ -832,7 +825,7 @@ test.describe("Assistant Document Tools", () => {
     await expect(page.getByTestId("proposal-review-bar")).toContainText(
       "2 of 2 changes to review",
     );
-    await expect(page.getByLabel("Message input")).toBeDisabled();
+    await expect(composer).toBeDisabled();
     await expect(page.locator('[data-review-diff="removed"]')).toHaveCount(2);
     await expect(page.locator('[data-review-diff="added"]')).toHaveCount(2);
 
@@ -851,7 +844,7 @@ test.describe("Assistant Document Tools", () => {
     await page.getByTestId("review-done").click();
     await expect(page.getByTestId("proposal-review-paper")).toHaveCount(0);
     await expect(page.getByTestId("plate-editor")).toBeVisible();
-    await expect(page.getByLabel("Message input")).toBeEnabled();
+    await expect(composer).toBeEnabled();
 
     await expect(async () => {
       const value = await getEditorValue(page);
@@ -870,5 +863,20 @@ test.describe("Assistant Document Tools", () => {
     expect(persistedText).toContain("playful DJ remix phase");
     expect(persistedText).toContain("This middle paragraph stays untouched.");
     expect(persistedText).toContain("that SoundCloud era energy");
+
+    // Plain Enter still follows the traditional immediate-edit flow (no review overlay)
+    const composerAfterReload = page.getByLabel("Message input");
+    await composerAfterReload.fill(
+      'Please replace "untouched" with "unchanged".',
+    );
+    await composerAfterReload.press("Enter");
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      expect(getNodeText(value)).toContain(
+        "This middle paragraph stays unchanged.",
+      );
+    }).toPass({ timeout: 15_000 });
+    await expect(page.getByTestId("proposal-review-paper")).toHaveCount(0);
   });
 });

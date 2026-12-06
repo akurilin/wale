@@ -59,8 +59,6 @@ const AssistantSession = ({
   fastModelId,
   deepModelId,
   onModelTierChange,
-  reviewMode,
-  onReviewModeChange,
   isReviewing,
   onOpenSettings,
   onFlushDocument,
@@ -84,12 +82,10 @@ const AssistantSession = ({
   fastModelId: string;
   deepModelId: string;
   onModelTierChange: (tier: AssistantModelTier) => void;
-  reviewMode: boolean;
-  onReviewModeChange: (enabled: boolean) => void;
   isReviewing?: boolean;
   onOpenSettings?: () => void;
   onFlushDocument: () => Promise<void>;
-  onBeforeAssistantRun?: () => void;
+  onBeforeAssistantRun?: (review: boolean) => void;
   onSessionChange: (sessionId: string, session: PersistedChatSession) => void;
   onAssistantRunEnd?: () => void;
   onRunningChange: (sessionId: string, running: boolean) => void;
@@ -115,14 +111,20 @@ const AssistantSession = ({
   modelTierRef.current = modelTier;
   const onBeforeAssistantRunRef = useRef(onBeforeAssistantRun);
   onBeforeAssistantRunRef.current = onBeforeAssistantRun;
+  const nextRunReviewRef = useRef(false);
+  const handlePrepareSendReview = useCallback((review: boolean) => {
+    nextRunReviewRef.current = review;
+  }, []);
 
   const runtime = useChatRuntime({
     messages: initialMessages,
     transport: new AssistantChatTransport({
       prepareSendMessagesRequest: async ({ messages }) => {
         const currentSelection = getSelectionText(editor);
+        const reviewThisRun = nextRunReviewRef.current;
+        nextRunReviewRef.current = false;
         await onFlushDocument();
-        onBeforeAssistantRunRef.current?.();
+        onBeforeAssistantRunRef.current?.(reviewThisRun);
 
         return {
           body: {
@@ -195,8 +197,7 @@ const AssistantSession = ({
           fastModelId={fastModelId}
           deepModelId={deepModelId}
           onModelTierChange={onModelTierChange}
-          reviewMode={reviewMode}
-          onReviewModeChange={onReviewModeChange}
+          onPrepareSendReview={handlePrepareSendReview}
           isReviewing={isReviewing}
           onOpenSettings={onOpenSettings}
         />
@@ -219,8 +220,6 @@ export const Assistant = ({
   initialSettings,
   initialModelTier,
   selectionText,
-  reviewMode,
-  onReviewModeChange,
   isReviewing,
   onFlushDocument,
   onBeforeAssistantRun,
@@ -236,11 +235,9 @@ export const Assistant = ({
   initialSettings: AppSettings;
   initialModelTier: AssistantModelTier;
   selectionText?: string;
-  reviewMode: boolean;
-  onReviewModeChange: (enabled: boolean) => void;
   isReviewing?: boolean;
   onFlushDocument: () => Promise<void>;
-  onBeforeAssistantRun?: () => void;
+  onBeforeAssistantRun?: (review: boolean) => void;
   onAssistantRunEnd?: () => void;
   onAssistantRunningChange?: (running: boolean) => void;
   onDocumentToolComplete?: (toolName: string) => void;
@@ -459,8 +456,6 @@ export const Assistant = ({
             fastModelId={settings.assistantModels.fastModelId}
             deepModelId={settings.assistantModels.deepModelId}
             onModelTierChange={handleModelTierChange}
-            reviewMode={reviewMode}
-            onReviewModeChange={onReviewModeChange}
             isReviewing={isReviewing}
             onOpenSettings={onOpenSettings}
             onFlushDocument={onFlushDocument}

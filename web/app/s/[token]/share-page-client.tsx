@@ -41,6 +41,14 @@ function formatSnapshotDate(iso: string): string {
   });
 }
 
+async function safeJson<T>(res: Response): Promise<T | null> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
 function toRailThread(comment: PublicFeedbackComment): FeedbackRailThread {
   return {
     id: comment.id,
@@ -59,6 +67,7 @@ function toRailThread(comment: PublicFeedbackComment): FeedbackRailThread {
     })),
     canDelete: comment.canDelete,
     canResolve: false,
+    canReply: true,
     createdAt: comment.createdAt,
   };
 }
@@ -89,6 +98,11 @@ export function SharePageClient({
     () => false,
   );
 
+  // Monotonic counter bumped on every local write so an in-flight poll that
+  // started earlier can never overwrite a newer local mutation.
+  const mutationSeqRef = useRef(0);
+  const pollAbortRef = useRef<AbortController | null>(null);
+
   const [reviewerName, setReviewerName] = useState<string | null>(
     initialReviewerName,
   );
@@ -118,21 +132,34 @@ export function SharePageClient({
 
   const refreshComments = useCallback(async () => {
     if (!reviewerName || revokedNotice) return;
+    pollAbortRef.current?.abort();
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
+    const seqAtStart = mutationSeqRef.current;
+
     try {
-      const res = await fetch(`${apiBase}/comments`, { cache: "no-store" });
+      const res = await fetch(`${apiBase}/comments`, {
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (seqAtStart !== mutationSeqRef.current) return;
       if (res.status === 404) {
-        setRevokedNotice(true);
+        const body = await safeJson<{ code?: string }>(res);
+        if (!body?.code || body.code === "link_unavailable") {
+          setRevokedNotice(true);
+        }
         return;
       }
       if (!res.ok) return;
-      const body = (await res.json()) as {
+      const body = await safeJson<{
         open?: PublicFeedbackComment[];
         resolved?: PublicFeedbackComment[];
-      };
-      if (Array.isArray(body.open)) setOpenComments(body.open);
-      if (Array.isArray(body.resolved)) setResolvedComments(body.resolved);
+      }>(res);
+      if (seqAtStart !== mutationSeqRef.current) return;
+      if (Array.isArray(body?.open)) setOpenComments(body.open);
+      if (Array.isArray(body?.resolved)) setResolvedComments(body.resolved);
     } catch {
-      // Skip transient polling errors
+      // Skip transient or aborted polling errors
     }
   }, [apiBase, reviewerName, revokedNotice]);
 
@@ -155,10 +182,25 @@ export function SharePageClient({
     window.addEventListener("focus", onReturn);
     return () => {
       clearInterval(interval);
+      pollAbortRef.current?.abort();
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
     };
   }, [refreshComments, reviewerName, revokedNotice]);
+
+  // Close identity modal on Escape.
+  useEffect(() => {
+    if (!identityModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setPendingAfterIdentity(null);
+        setIdentityModalOpen(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [identityModalOpen]);
 
   const handleSaveIdentity = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -172,24 +214,31 @@ export function SharePageClient({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ name: trimmed }),
       });
-      if (res.status === 404) {
+      const body = await safeJson<{
+        reviewer?: { name: string };
+        code?: string;
+        error?: string;
+      }>(res);
+      if (res.status === 404 && (!body?.code || body.code === "link_unavailable")) {
         setRevokedNotice(true);
         setIdentityModalOpen(false);
         return;
       }
-      const body = (await res.json()) as {
-        reviewer?: { name: string };
-        error?: string;
-      };
-      if (!res.ok || !body.reviewer) {
-        setNameError(body.error ?? "Could not save your name.");
+      if (!res.ok || !body?.reviewer) {
+        setNameError(body?.error ?? "Could not save your name.");
         return;
       }
-      setReviewerName(body.reviewer.name);
-      setNameInput(body.reviewer.name);
+      const nextName = body.reviewer.name;
+      setReviewerName(nextName);
+      setNameInput(nextName);
+      setOpenComments((prev) =>
+        prev.map((c) => ({ ...c, authorName: nextName })),
+      );
+      setResolvedComments((prev) =>
+        prev.map((c) => ({ ...c, authorName: nextName })),
+      );
       setIdentityModalOpen(false);
 
-      // Resume any selection the reviewer made before identifying themselves.
       if (pendingAfterIdentity) {
         setDraft(pendingAfterIdentity);
         setPendingAfterIdentity(null);
@@ -218,38 +267,6 @@ export function SharePageClient({
     [compact, reviewerName, revokedNotice],
   );
 
-  const handleSubmitDraft = useCallback(
-    async (message: string) => {
-      if (!draft) return;
-      setActionError(null);
-      const res = await fetch(`${apiBase}/comments`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          segments: draft.segments,
-          message,
-        }),
-      });
-      if (res.status === 404) {
-        setRevokedNotice(true);
-        setDraft(null);
-        return;
-      }
-      const body = (await res.json()) as {
-        comment?: PublicFeedbackComment;
-        error?: string;
-      };
-      if (!res.ok || !body.comment) {
-        setActionError(body.error ?? "Could not post comment.");
-        return;
-      }
-      setOpenComments((prev) => [...prev, body.comment!]);
-      setDraft(null);
-      setActiveId(body.comment.id);
-    },
-    [apiBase, draft],
-  );
-
   const upsertComment = useCallback((updated: PublicFeedbackComment) => {
     if (updated.status === "resolved") {
       setOpenComments((prev) => prev.filter((c) => c.id !== updated.id));
@@ -268,74 +285,157 @@ export function SharePageClient({
     }
   }, []);
 
-  const handleReply = useCallback(
-    async (commentId: string, text: string) => {
+  const handleSubmitDraft = useCallback(
+    async (message: string): Promise<boolean> => {
+      if (!draft) return false;
       setActionError(null);
-      const res = await fetch(`${apiBase}/comments/${commentId}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: text }),
-      });
-      if (res.status === 404) {
-        setRevokedNotice(true);
-        return;
+      mutationSeqRef.current += 1;
+      pollAbortRef.current?.abort();
+      try {
+        const res = await fetch(`${apiBase}/comments`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            segments: draft.segments,
+            message,
+          }),
+        });
+        const body = await safeJson<{
+          comment?: PublicFeedbackComment;
+          code?: string;
+          error?: string;
+        }>(res);
+        if (res.status === 404 && (!body?.code || body.code === "link_unavailable")) {
+          setRevokedNotice(true);
+          setDraft(null);
+          return false;
+        }
+        if (!res.ok || !body?.comment) {
+          setActionError(body?.error ?? "Could not post comment.");
+          return false;
+        }
+        setOpenComments((prev) => [...prev, body.comment!]);
+        setDraft(null);
+        setActiveId(body.comment.id);
+        return true;
+      } catch {
+        setActionError("Network error while posting comment. Please try again.");
+        return false;
       }
-      const body = (await res.json()) as {
-        comment?: PublicFeedbackComment;
-        error?: string;
-      };
-      if (!res.ok || !body.comment) {
-        setActionError(body.error ?? "Could not send reply.");
-        return;
-      }
-      upsertComment(body.comment);
     },
-    [apiBase, upsertComment],
+    [apiBase, draft],
+  );
+
+  const handleReply = useCallback(
+    async (commentId: string, text: string): Promise<boolean> => {
+      setActionError(null);
+      mutationSeqRef.current += 1;
+      pollAbortRef.current?.abort();
+      try {
+        const res = await fetch(`${apiBase}/comments/${commentId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ message: text }),
+        });
+        const body = await safeJson<{
+          comment?: PublicFeedbackComment;
+          code?: string;
+          error?: string;
+        }>(res);
+        if (res.status === 404) {
+          if (body?.code === "comment_not_found") {
+            setActionError("That comment was removed by the author.");
+            void refreshComments();
+          } else {
+            setRevokedNotice(true);
+          }
+          return false;
+        }
+        if (!res.ok || !body?.comment) {
+          setActionError(body?.error ?? "Could not send reply.");
+          return false;
+        }
+        upsertComment(body.comment);
+        return true;
+      } catch {
+        setActionError("Network error while sending reply. Please try again.");
+        return false;
+      }
+    },
+    [apiBase, refreshComments, upsertComment],
   );
 
   const handleEditMessage = useCallback(
-    async (commentId: string, messageId: string, content: string) => {
+    async (
+      commentId: string,
+      messageId: string,
+      content: string,
+    ): Promise<boolean> => {
       setActionError(null);
-      const res = await fetch(`${apiBase}/comments/${commentId}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ messageId, content }),
-      });
-      if (res.status === 404) {
-        setRevokedNotice(true);
-        return;
+      mutationSeqRef.current += 1;
+      pollAbortRef.current?.abort();
+      try {
+        const res = await fetch(`${apiBase}/comments/${commentId}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ messageId, content }),
+        });
+        const body = await safeJson<{
+          comment?: PublicFeedbackComment;
+          code?: string;
+          error?: string;
+        }>(res);
+        if (res.status === 404) {
+          if (body?.code === "comment_not_found") {
+            setActionError("That comment was removed by the author.");
+            void refreshComments();
+          } else {
+            setRevokedNotice(true);
+          }
+          return false;
+        }
+        if (!res.ok || !body?.comment) {
+          setActionError(body?.error ?? "Could not edit message.");
+          return false;
+        }
+        upsertComment(body.comment);
+        return true;
+      } catch {
+        setActionError("Network error while editing message. Please try again.");
+        return false;
       }
-      const body = (await res.json()) as {
-        comment?: PublicFeedbackComment;
-        error?: string;
-      };
-      if (!res.ok || !body.comment) {
-        setActionError(body.error ?? "Could not edit message.");
-        return;
-      }
-      upsertComment(body.comment);
     },
-    [apiBase, upsertComment],
+    [apiBase, refreshComments, upsertComment],
   );
 
   const handleDelete = useCallback(
     async (commentId: string) => {
       setActionError(null);
-      const res = await fetch(`${apiBase}/comments/${commentId}`, {
-        method: "DELETE",
-      });
-      if (res.status === 404) {
-        void refreshComments();
-        return;
+      mutationSeqRef.current += 1;
+      pollAbortRef.current?.abort();
+      try {
+        const res = await fetch(`${apiBase}/comments/${commentId}`, {
+          method: "DELETE",
+        });
+        const body = await safeJson<{ code?: string; error?: string }>(res);
+        if (res.status === 404) {
+          if (body?.code === "link_unavailable") {
+            setRevokedNotice(true);
+          } else {
+            void refreshComments();
+          }
+          return;
+        }
+        if (!res.ok) {
+          setActionError(body?.error ?? "Could not delete comment.");
+          return;
+        }
+        setOpenComments((prev) => prev.filter((c) => c.id !== commentId));
+        setResolvedComments((prev) => prev.filter((c) => c.id !== commentId));
+        setActiveId((curr) => (curr === commentId ? null : curr));
+      } catch {
+        setActionError("Network error while deleting comment.");
       }
-      if (!res.ok) {
-        const body = (await res.json().catch(() => ({}))) as { error?: string };
-        setActionError(body.error ?? "Could not delete comment.");
-        return;
-      }
-      setOpenComments((prev) => prev.filter((c) => c.id !== commentId));
-      setResolvedComments((prev) => prev.filter((c) => c.id !== commentId));
-      setActiveId((curr) => (curr === commentId ? null : curr));
     },
     [apiBase, refreshComments],
   );
@@ -373,7 +473,7 @@ export function SharePageClient({
           </span>
           <span
             data-testid="snapshot-locked-badge"
-            title={`Locked snapshot captured ${formatSnapshotDate(createdAt)}`}
+            suppressHydrationWarning
             className="max-md:hidden inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground"
           >
             <Lock className="size-2.5" />
@@ -431,6 +531,7 @@ export function SharePageClient({
       {actionError && !revokedNotice && (
         <div
           role="alert"
+          data-testid="reviewer-action-error"
           className="flex items-center justify-center gap-2 border-b border-[#F5C6D2] bg-[#FDEBF0] px-4 py-1.5 text-xs text-[#A83353]"
         >
           <span>{actionError}</span>
@@ -456,8 +557,8 @@ export function SharePageClient({
           setActiveId(null);
         }}
       >
-        <div className="mx-auto mb-4 max-w-[720px] max-lg:px-4 max-lg:pt-4">
-          <p className="text-xs text-muted-foreground">
+        <div className="mx-auto mb-4 max-w-[1040px] max-lg:px-4 max-lg:pt-4">
+          <p className="max-w-[720px] text-xs text-muted-foreground">
             Highlight any passage to leave a comment. Your comments are private
             between you and the author.
           </p>
@@ -513,7 +614,8 @@ export function SharePageClient({
               No account needed.
             </p>
             <p className="mt-1.5 text-[11px] text-muted-foreground/85">
-              Your comments are private to you and saved to this browser.
+              Your comments are private to you and saved to this browser
+              profile.
             </p>
 
             <form onSubmit={handleSaveIdentity} className="mt-4 space-y-3">

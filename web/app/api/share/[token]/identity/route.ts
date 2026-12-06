@@ -5,7 +5,11 @@ import {
   getReviewerCookieOptions,
 } from "@/lib/auth/session";
 import { shareJson, withShareToken } from "@/lib/share/server";
-import { OWNER_DISPLAY_NAME, sanitizeReviewerName } from "@/lib/share/storage";
+import {
+  OWNER_DISPLAY_NAME,
+  sanitizeReviewerName,
+  updateReviewerDisplayNameOnLink,
+} from "@/lib/share/storage";
 import { MAX_REVIEWER_NAME_LENGTH } from "@/lib/share/types";
 
 const identitySchema = z.object({
@@ -17,7 +21,7 @@ const identitySchema = z.object({
  * Preserves the existing `reviewerId` when renaming so the reviewer keeps
  * access to all their previously posted comments on this browser.
  */
-export const POST = withShareToken(async ({ req, reviewer }) => {
+export const POST = withShareToken(async ({ req, link, reviewer }) => {
   let rawBody: unknown;
   try {
     rawBody = await req.json();
@@ -49,6 +53,11 @@ export const POST = withShareToken(async ({ req, reviewer }) => {
   }
 
   const reviewerId = reviewer?.reviewerId ?? generateReviewerId();
+  if (reviewer && reviewer.name !== cleanName) {
+    await updateReviewerDisplayNameOnLink(link.id, reviewerId, cleanName).catch(
+      () => {},
+    );
+  }
   const token = createReviewerSessionToken({ reviewerId, name: cleanName });
   const cookieOpts = getReviewerCookieOptions();
 

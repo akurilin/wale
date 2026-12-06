@@ -15,11 +15,11 @@ import {
   type PlateLeafProps,
   type RenderNodeWrapper,
   useFocused,
-  useReadOnly,
   useSelected,
 } from "platejs/react";
 import { cn } from "@/lib/utils";
 import { useCommentInteraction } from "./comment-context";
+import { useIsFeedbackSnapshot } from "./feedback-highlight-context";
 
 export function ParagraphElement(props: PlateElementProps) {
   const isListItem = Boolean(
@@ -128,7 +128,7 @@ export function CodeLeaf(props: PlateLeafProps) {
 }
 
 export function LinkElement(props: PlateElementProps) {
-  const readOnly = useReadOnly();
+  const isSnapshot = useIsFeedbackSnapshot();
   const rawUrl = (props.element as Record<string, unknown>).url;
   const url = typeof rawUrl === "string" ? rawUrl : "";
 
@@ -143,14 +143,14 @@ export function LinkElement(props: PlateElementProps) {
         rel: "noopener noreferrer",
         "data-link-url": url,
         title: url
-          ? readOnly
+          ? isSnapshot
             ? url
             : `${url} (⌘+Click to open)`
           : undefined,
         onClick: (e: React.MouseEvent<HTMLAnchorElement>) => {
-          if (readOnly) {
-            // In read-only snapshot views, allow plain clicks to follow links
-            // unless the reviewer is finishing a drag text selection.
+          if (isSnapshot) {
+            // In frozen snapshot views, allow plain clicks to follow links
+            // unless the reader is finishing a drag text selection.
             const domSelection = window.getSelection();
             if (domSelection && !domSelection.isCollapsed) {
               e.preventDefault();

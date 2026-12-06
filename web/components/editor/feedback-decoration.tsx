@@ -1,6 +1,5 @@
 "use client";
 
-import { createContext, useContext } from "react";
 import {
   BlockquotePlugin,
   BoldPlugin,
@@ -27,9 +26,12 @@ import {
 import { resolveBlockCharRangeToSlateRange } from "@/lib/document/agent-edit-diff";
 import {
   DEFAULT_REVIEWER_PALETTE,
-  type ReviewerColorPalette,
 } from "@/lib/share/colors";
 import { cn } from "@/lib/utils";
+import {
+  FeedbackHighlightProvider,
+  useFeedbackHighlight,
+} from "./feedback-highlight-context";
 import {
   BlockList,
   BlockquoteElement,
@@ -85,21 +87,10 @@ export function setFeedbackDecorations(
   }
 }
 
-export type FeedbackHighlightContextValue = {
-  activeId: string | null;
-  hoveredId: string | null;
-  selectId: (id: string | null) => void;
-  hoverId: (id: string | null) => void;
-  paletteById: ReadonlyMap<string, ReviewerColorPalette>;
-};
-
-const FeedbackHighlightContext =
-  createContext<FeedbackHighlightContextValue | null>(null);
-
-export const FeedbackHighlightProvider = FeedbackHighlightContext.Provider;
+export { FeedbackHighlightProvider };
 
 function FeedbackDecorationLeaf(props: PlateLeafProps) {
-  const ctx = useContext(FeedbackHighlightContext);
+  const ctx = useFeedbackHighlight();
   const leaf = props.leaf as Record<string, unknown>;
 
   const isDraft = leaf[DRAFT_KEY] === true;

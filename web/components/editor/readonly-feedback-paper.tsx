@@ -17,7 +17,7 @@ import {
 } from "@/lib/share/colors";
 import {
   captureReadOnlySelection,
-  type CapturedFeedbackSelection,
+  type FeedbackSelectionCapture,
 } from "@/lib/share/selection";
 import type { FeedbackAnchorSegmentInput } from "@/lib/share/types";
 import { cn } from "@/lib/utils";
@@ -79,14 +79,14 @@ export function ReadOnlyFeedbackPaper({
   onSelect: (id: string | null) => void;
   onHover: (id: string | null) => void;
   onStartDraft?: (selection: PendingFeedbackDraft) => void;
-  onSubmitDraft?: (message: string) => Promise<void>;
+  onSubmitDraft?: (message: string) => Promise<boolean>;
   onCancelDraft?: () => void;
-  onReply: (commentId: string, text: string) => Promise<void>;
+  onReply: (commentId: string, text: string) => Promise<boolean>;
   onEditMessage: (
     commentId: string,
     messageId: string,
     content: string,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onResolve?: (commentId: string) => Promise<void>;
   onReopen?: (commentId: string) => Promise<void>;
   onDelete?: (commentId: string) => Promise<void>;
@@ -95,7 +95,7 @@ export function ReadOnlyFeedbackPaper({
   const paperRef = useRef<HTMLDivElement>(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
   const [pillState, setPillState] = useState<{
-    selection: CapturedFeedbackSelection;
+    capture: FeedbackSelectionCapture;
     top: number;
     left: number;
   } | null>(null);
@@ -174,7 +174,7 @@ export function ReadOnlyFeedbackPaper({
       Math.min(centerX, Math.max(64, paperRect.width - 64)),
     );
 
-    setPillState({ selection: captured, top, left });
+    setPillState({ capture: captured, top, left });
   }, [draft, editor, mode, onStartDraft]);
 
   useEffect(() => {
@@ -187,7 +187,7 @@ export function ReadOnlyFeedbackPaper({
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.altKey && e.key.toLowerCase() === "m") {
         const captured = captureReadOnlySelection(editor);
-        if (captured) {
+        if (captured && captured.kind === "ok") {
           e.preventDefault();
           setPillState(null);
           window.getSelection()?.removeAllRanges();
@@ -244,18 +244,27 @@ export function ReadOnlyFeedbackPaper({
     [activeId, hoveredId, onSelect, onHover, paletteById],
   );
 
-  const hasRailContent =
-    threads.length > 0 ||
-    resolvedThreads.length > 0 ||
-    Boolean(draft) ||
-    mode === "owner";
+  // Always reserve the desktop rail column in both modes so starting the first
+  // comment never causes the article paper to jump left.
+  const showDesktopRail = !compact;
+
+  const triggerPillDraft = useCallback(() => {
+    if (!pillState || pillState.capture.kind !== "ok" || !onStartDraft) return;
+    const sel = pillState.capture;
+    setPillState(null);
+    window.getSelection()?.removeAllRanges();
+    onStartDraft({
+      segments: sel.segments,
+      quotedText: sel.quotedText,
+    });
+  }, [onStartDraft, pillState]);
 
   return (
     <FeedbackHighlightProvider value={highlightContext}>
       <div
         className={cn(
           "mx-auto w-full",
-          !compact && hasRailContent
+          showDesktopRail
             ? "flex max-w-[1040px] items-start justify-center gap-5"
             : "max-w-[720px]",
         )}
@@ -266,29 +275,41 @@ export function ReadOnlyFeedbackPaper({
           className="paper relative min-w-0 flex-1 max-w-[720px]"
         >
           {mode === "reviewer" && pillState && onStartDraft && (
-            <button
-              type="button"
-              data-testid="reviewer-comment-pill"
-              onMouseDown={(e) => {
-                // Capture before focus moves away from the document.
-                e.preventDefault();
-                const sel = pillState.selection;
-                setPillState(null);
-                window.getSelection()?.removeAllRanges();
-                onStartDraft({
-                  segments: sel.segments,
-                  quotedText: sel.quotedText,
-                });
-              }}
-              style={{
-                top: `${pillState.top}px`,
-                left: `${pillState.left}px`,
-              }}
-              className="absolute z-30 flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-lg border border-[#C7D2FE] bg-white/95 px-2.5 py-1.5 text-xs font-medium text-[#3647A8] shadow-md backdrop-blur transition-colors hover:bg-[#EEF2FF]"
-            >
-              <MessageSquarePlus className="size-3.5 text-[#4F46E5]" />
-              <span>Comment</span>
-            </button>
+            pillState.capture.kind === "ok" ? (
+              <button
+                type="button"
+                data-testid="reviewer-comment-pill"
+                onPointerDown={(e) => {
+                  // Capture before focus/selection clears on desktop & touch.
+                  e.preventDefault();
+                  triggerPillDraft();
+                }}
+                onClick={(e) => {
+                  // Keyboard activation fallback (Enter/Space on focused button).
+                  if (e.detail === 0) triggerPillDraft();
+                }}
+                style={{
+                  top: `${pillState.top}px`,
+                  left: `${pillState.left}px`,
+                }}
+                className="absolute z-30 flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-lg border border-[#C7D2FE] bg-white/95 px-2.5 py-1.5 text-xs font-medium text-[#3647A8] shadow-md backdrop-blur transition-colors hover:bg-[#EEF2FF]"
+              >
+                <MessageSquarePlus className="size-3.5 text-[#4F46E5]" />
+                <span>Comment</span>
+              </button>
+            ) : (
+              <div
+                role="status"
+                data-testid="reviewer-selection-limit-pill"
+                style={{
+                  top: `${pillState.top}px`,
+                  left: `${pillState.left}px`,
+                }}
+                className="pointer-events-none absolute z-30 -translate-x-1/2 whitespace-nowrap rounded-lg border border-[#F5C6D2] bg-[#FFF5F7]/95 px-2.5 py-1 text-[11px] font-medium text-[#A83353] shadow-sm backdrop-blur"
+              >
+                {pillState.capture.reason}
+              </div>
+            )
           )}
 
           <Plate editor={editor} readOnly>
@@ -299,7 +320,7 @@ export function ReadOnlyFeedbackPaper({
           </Plate>
         </div>
 
-        {(hasRailContent || sheetOpen) && (
+        {(showDesktopRail || sheetOpen) && (
           <FeedbackRail
             mode={mode}
             compact={compact}

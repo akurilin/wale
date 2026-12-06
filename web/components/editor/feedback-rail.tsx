@@ -13,6 +13,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Pencil,
   RotateCcw,
   Send,
   Trash2,
@@ -23,7 +24,10 @@ import {
   DEFAULT_REVIEWER_PALETTE,
   type ReviewerColorPalette,
 } from "@/lib/share/colors";
-import type { FeedbackAnchor } from "@/lib/share/types";
+import {
+  type FeedbackAnchor,
+  MAX_MESSAGE_LENGTH,
+} from "@/lib/share/types";
 import { cn } from "@/lib/utils";
 import { useMarginLayout } from "./use-margin-layout";
 
@@ -46,6 +50,8 @@ export type FeedbackRailThread = {
   messages: FeedbackRailMessage[];
   canDelete: boolean;
   canResolve: boolean;
+  /** False when the parent share link was revoked (owner can still view history). */
+  canReply?: boolean;
   createdAt: string;
   palette?: ReviewerColorPalette;
 };
@@ -71,7 +77,7 @@ function FeedbackDraftBubble({
   quotedText: string;
   reviewerName?: string | null;
   isVisible: boolean;
-  onSubmit: (message: string) => Promise<void>;
+  onSubmit: (message: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
   const [text, setText] = useState("");
@@ -92,7 +98,8 @@ function FeedbackDraftBubble({
     if (!trimmed || submitting) return;
     setSubmitting(true);
     try {
-      await onSubmit(trimmed);
+      const ok = await onSubmit(trimmed);
+      if (ok) setText("");
     } finally {
       setSubmitting(false);
     }
@@ -135,6 +142,7 @@ function FeedbackDraftBubble({
         ref={inputRef}
         rows={3}
         value={text}
+        maxLength={MAX_MESSAGE_LENGTH}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={handleKeyDown}
         placeholder={
@@ -191,8 +199,8 @@ export function FeedbackThreadCard({
   showQuote?: boolean;
   onSelect: () => void;
   onHover: (hovering: boolean) => void;
-  onReply: (text: string) => Promise<void>;
-  onEditMessage: (messageId: string, content: string) => Promise<void>;
+  onReply: (text: string) => Promise<boolean>;
+  onEditMessage: (messageId: string, content: string) => Promise<boolean>;
   onResolve?: () => Promise<void>;
   onReopen?: () => Promise<void>;
   onDelete?: () => Promise<void>;
@@ -201,10 +209,17 @@ export function FeedbackThreadCard({
   const [sending, setSending] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
   const editTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const palette = thread.palette ?? DEFAULT_REVIEWER_PALETTE;
   const isResolved = thread.status === "resolved";
+  const canReply = thread.canReply ?? true;
+
+  useEffect(() => {
+    if (!isActive) setConfirmingDelete(false);
+  }, [isActive]);
 
   useEffect(() => {
     if (editingMessageId && editTextareaRef.current) {
@@ -221,27 +236,41 @@ export function FeedbackThreadCard({
   };
 
   const cancelEditing = () => {
+    if (savingEdit) return;
     setEditingMessageId(null);
     setEditingText("");
   };
 
   const commitEditing = async () => {
-    if (!editingMessageId) return;
+    if (!editingMessageId || savingEdit) return;
     const msgId = editingMessageId;
     const trimmed = editingText.trim();
     const original = thread.messages.find((m) => m.id === msgId);
-    cancelEditing();
-    if (!trimmed || (original && trimmed === original.content)) return;
-    await onEditMessage(msgId, trimmed);
+
+    if (!trimmed || (original && trimmed === original.content)) {
+      cancelEditing();
+      return;
+    }
+
+    setSavingEdit(true);
+    try {
+      const ok = await onEditMessage(msgId, trimmed);
+      if (ok) {
+        setEditingMessageId(null);
+        setEditingText("");
+      }
+    } finally {
+      setSavingEdit(false);
+    }
   };
 
   const handleSendReply = async () => {
     const trimmed = reply.trim();
-    if (!trimmed || sending) return;
+    if (!trimmed || sending || !canReply) return;
     setSending(true);
-    setReply("");
     try {
-      await onReply(trimmed);
+      const ok = await onReply(trimmed);
+      if (ok) setReply("");
     } finally {
       setSending(false);
     }
@@ -252,12 +281,22 @@ export function FeedbackThreadCard({
 
   return (
     <div
+      role="region"
+      aria-label={`Feedback thread by ${thread.authorName}`}
+      tabIndex={0}
       data-testid={`feedback-bubble-${thread.id}`}
       data-active={isActive}
       data-status={thread.status}
       onClick={(e) => {
         e.stopPropagation();
         onSelect();
+      }}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onSelect();
+        }
       }}
       onMouseEnter={(e) => {
         if (e.buttons !== 0) return;
@@ -268,7 +307,7 @@ export function FeedbackThreadCard({
         onHover(false);
       }}
       className={cn(
-        "cursor-pointer rounded-xl border p-3 transition-shadow",
+        "cursor-pointer rounded-xl border p-3 transition-shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-[#4F46E5]",
         isResolved && "opacity-85",
         isActive
           ? palette.cardActive
@@ -300,50 +339,79 @@ export function FeedbackThreadCard({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          {thread.canResolve && !isResolved && onResolve && (
-            <button
-              type="button"
-              data-testid={`feedback-resolve-${thread.id}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                void onResolve();
-              }}
-              title="Resolve comment"
-              aria-label="Resolve comment"
-              className="cursor-pointer rounded p-1 text-[#54687B] transition-colors hover:bg-[#E3F7F0] hover:text-[#129472]"
+          {confirmingDelete && thread.canDelete && onDelete ? (
+            <div
+              className="flex items-center gap-1"
+              onClick={(e) => e.stopPropagation()}
             >
-              <Check className="size-3.5" />
-            </button>
-          )}
-          {thread.canResolve && isResolved && onReopen && (
-            <button
-              type="button"
-              data-testid={`feedback-reopen-${thread.id}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                void onReopen();
-              }}
-              title="Reopen comment"
-              aria-label="Reopen comment"
-              className="cursor-pointer rounded p-1 text-[#54687B] transition-colors hover:bg-[#EEF2FF] hover:text-[#4F46E5]"
-            >
-              <RotateCcw className="size-3.5" />
-            </button>
-          )}
-          {thread.canDelete && onDelete && (
-            <button
-              type="button"
-              data-testid={`feedback-delete-${thread.id}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                void onDelete();
-              }}
-              title="Delete comment"
-              aria-label="Delete comment"
-              className="cursor-pointer rounded p-1 text-[#54687B] transition-colors hover:bg-[#FDEBF0] hover:text-[#D44466]"
-            >
-              <Trash2 className="size-3.5" />
-            </button>
+              <button
+                type="button"
+                data-testid={`feedback-delete-confirm-${thread.id}`}
+                onClick={() => {
+                  setConfirmingDelete(false);
+                  void onDelete();
+                }}
+                className="cursor-pointer rounded bg-[#D44466] px-1.5 py-0.5 text-[10px] font-medium text-white hover:bg-[#B83252]"
+              >
+                Delete
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmingDelete(false)}
+                className="cursor-pointer rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-black/5"
+              >
+                Cancel
+              </button>
+            </div>
+          ) : (
+            <>
+              {thread.canResolve && !isResolved && onResolve && (
+                <button
+                  type="button"
+                  data-testid={`feedback-resolve-${thread.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onResolve();
+                  }}
+                  title="Resolve comment"
+                  aria-label="Resolve comment"
+                  className="cursor-pointer rounded p-1 text-[#54687B] transition-colors hover:bg-[#E3F7F0] hover:text-[#129472]"
+                >
+                  <Check className="size-3.5" />
+                </button>
+              )}
+              {thread.canResolve && isResolved && onReopen && (
+                <button
+                  type="button"
+                  data-testid={`feedback-reopen-${thread.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void onReopen();
+                  }}
+                  title="Reopen comment"
+                  aria-label="Reopen comment"
+                  className="cursor-pointer rounded p-1 text-[#54687B] transition-colors hover:bg-[#EEF2FF] hover:text-[#4F46E5]"
+                >
+                  <RotateCcw className="size-3.5" />
+                </button>
+              )}
+              {thread.canDelete && onDelete && (
+                <button
+                  type="button"
+                  data-testid={`feedback-delete-${thread.id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelect();
+                    setConfirmingDelete(true);
+                  }}
+                  title="Delete comment"
+                  aria-label="Delete comment"
+                  className="cursor-pointer rounded p-1 text-[#54687B] transition-colors hover:bg-[#FDEBF0] hover:text-[#D44466]"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -369,25 +437,11 @@ export function FeedbackThreadCard({
             <div
               key={msg.id}
               data-author-type={msg.authorType}
-              onClick={
-                msg.canEdit && !isEditingThis
-                  ? (e) => {
-                      e.stopPropagation();
-                      startEditing(msg.id, msg.content);
-                    }
-                  : undefined
-              }
-              title={
-                msg.canEdit && !isEditingThis ? "Click to edit" : undefined
-              }
               className={cn(
-                "rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-[#1B2838]",
+                "group rounded-lg px-2.5 py-1.5 text-xs leading-relaxed text-[#1B2838]",
                 isOwnerMsg
                   ? "border border-[#129472]/25 bg-[#EAF9F3]/80"
-                  : "bg-white/90 border border-black/5",
-                msg.canEdit &&
-                  !isEditingThis &&
-                  "cursor-text transition-colors hover:bg-white",
+                  : "border border-black/5 bg-white/90",
               )}
             >
               <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px]">
@@ -399,34 +453,86 @@ export function FeedbackThreadCard({
                 >
                   {isOwnerMsg ? "Author" : msg.authorName}
                 </span>
-                <span className="text-[#8092A5]">
-                  {formatShortTime(msg.createdAt)}
-                  {msg.editedAt ? " · edited" : ""}
-                </span>
+                <div className="flex items-center gap-1">
+                  <span suppressHydrationWarning className="text-[#8092A5]">
+                    {formatShortTime(msg.createdAt)}
+                    {msg.editedAt ? " · edited" : ""}
+                  </span>
+                  {msg.canEdit && !isEditingThis && (
+                    <button
+                      type="button"
+                      data-testid={`feedback-edit-msg-${msg.id}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        startEditing(msg.id, msg.content);
+                      }}
+                      title="Edit message"
+                      aria-label="Edit message"
+                      className="cursor-pointer rounded p-0.5 text-[#8092A5] opacity-0 transition-opacity hover:bg-black/5 hover:text-[#1B2838] focus:opacity-100 group-hover:opacity-100"
+                    >
+                      <Pencil className="size-2.5" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               {isEditingThis ? (
-                <textarea
-                  ref={editTextareaRef}
-                  rows={Math.max(2, editingText.split("\n").length)}
-                  value={editingText}
-                  aria-label="Edit message"
+                <div
+                  className="space-y-1.5"
                   onClick={(e) => e.stopPropagation()}
-                  onChange={(e) => setEditingText(e.target.value)}
-                  onBlur={() => void commitEditing()}
-                  onKeyDown={(e) => {
-                    if (e.key === "Escape") {
-                      e.preventDefault();
-                      cancelEditing();
-                    } else if (e.key === "Enter" && !e.shiftKey) {
-                      e.preventDefault();
-                      void commitEditing();
-                    }
-                  }}
-                  className="w-full resize-none rounded border border-[#4F46E5] bg-white px-2 py-1 text-xs leading-relaxed text-[#1B2838] outline-none"
-                />
+                >
+                  <textarea
+                    ref={editTextareaRef}
+                    rows={Math.max(2, editingText.split("\n").length)}
+                    value={editingText}
+                    maxLength={MAX_MESSAGE_LENGTH}
+                    aria-label="Edit message"
+                    onChange={(e) => setEditingText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") {
+                        e.preventDefault();
+                        cancelEditing();
+                      } else if (e.key === "Enter" && !e.shiftKey) {
+                        e.preventDefault();
+                        void commitEditing();
+                      }
+                    }}
+                    className="w-full resize-none rounded border border-[#4F46E5] bg-white px-2 py-1 text-xs leading-relaxed text-[#1B2838] outline-none"
+                  />
+                  <div className="flex items-center justify-end gap-1">
+                    <button
+                      type="button"
+                      disabled={savingEdit}
+                      onClick={cancelEditing}
+                      className="cursor-pointer rounded px-2 py-0.5 text-[10px] text-muted-foreground hover:bg-black/5"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!editingText.trim() || savingEdit}
+                      onClick={() => void commitEditing()}
+                      className="cursor-pointer rounded bg-[#4F46E5] px-2 py-0.5 text-[10px] font-medium text-white hover:bg-[#4338CA] disabled:opacity-40"
+                    >
+                      {savingEdit ? "Saving…" : "Save"}
+                    </button>
+                  </div>
+                </div>
               ) : (
-                <p className="min-w-0 whitespace-pre-wrap break-words">
+                <p
+                  onClick={
+                    msg.canEdit
+                      ? (e) => {
+                          e.stopPropagation();
+                          startEditing(msg.id, msg.content);
+                        }
+                      : undefined
+                  }
+                  className={cn(
+                    "min-w-0 whitespace-pre-wrap break-words",
+                    msg.canEdit && "cursor-text",
+                  )}
+                >
                   {msg.content}
                 </p>
               )}
@@ -436,7 +542,11 @@ export function FeedbackThreadCard({
       </div>
 
       {/* Reply input */}
-      {isActive ? (
+      {!canReply ? (
+        <div className="mt-2 border-t border-black/8 pt-1.5 text-[10px] text-[#64748B]">
+          Link revoked — replies disabled
+        </div>
+      ) : isActive ? (
         <div
           className="mt-2.5 space-y-1 border-t border-black/8 pt-2"
           onClick={(e) => e.stopPropagation()}
@@ -446,6 +556,7 @@ export function FeedbackThreadCard({
               type="text"
               data-testid={`feedback-reply-input-${thread.id}`}
               value={reply}
+              maxLength={MAX_MESSAGE_LENGTH}
               onChange={(e) => setReply(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
@@ -485,10 +596,21 @@ export function FeedbackThreadCard({
           )}
         </div>
       ) : (
-        <div className="mt-2 border-t border-black/8 pt-1.5 text-[11px] text-[#64748B]">
-          {mode === "owner"
-            ? `Click to reply to ${thread.authorName}`
-            : "Click to reply"}
+        <div className="mt-2 border-t border-black/8 pt-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelect();
+            }}
+            className="cursor-pointer text-[11px] text-[#64748B] hover:text-foreground"
+          >
+            {mode === "owner"
+              ? `Reply to ${thread.authorName}`
+              : isResolved
+                ? "Reply to reopen"
+                : "Reply"}
+          </button>
         </div>
       )}
     </div>
@@ -536,14 +658,14 @@ export function FeedbackRail({
   layoutVersion: number;
   onSelect: (id: string | null) => void;
   onHover: (id: string | null) => void;
-  onSubmitDraft?: (message: string) => Promise<void>;
+  onSubmitDraft?: (message: string) => Promise<boolean>;
   onCancelDraft?: () => void;
-  onReply: (commentId: string, text: string) => Promise<void>;
+  onReply: (commentId: string, text: string) => Promise<boolean>;
   onEditMessage: (
     commentId: string,
     messageId: string,
     content: string,
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onResolve?: (commentId: string) => Promise<void>;
   onReopen?: (commentId: string) => Promise<void>;
   onDelete?: (commentId: string) => Promise<void>;
@@ -606,7 +728,7 @@ export function FeedbackRail({
       {visibleIds.length === 0 && resolvedThreads.length === 0 && (
         <p className="pb-4 text-xs text-muted-foreground">
           {mode === "reviewer"
-            ? "Highlight any passage in the article to leave a private comment for the author."
+            ? "Highlight any passage to leave a private comment (⌘⌥M)."
             : "No comments match the current filter."}
         </p>
       )}
@@ -686,7 +808,7 @@ export function FeedbackRail({
             compact
               ? undefined
               : {
-                  marginTop: `${minHeight}px`,
+                  marginTop: `${visibleIds.length > 0 ? minHeight : 0}px`,
                 }
           }
           className="mt-4 border-t border-border/70 pt-3"
@@ -694,6 +816,7 @@ export function FeedbackRail({
           <button
             type="button"
             data-testid="resolved-feedback-toggle"
+            aria-expanded={resolvedExpanded}
             onClick={() => setResolvedExpanded((v) => !v)}
             className="flex w-full cursor-pointer items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground"
           >

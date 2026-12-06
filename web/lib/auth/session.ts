@@ -15,7 +15,7 @@ export const SHARE_LINK_ID_RE = /^[A-Za-z0-9_-]{12}$/;
 /** Exact shape of a share capability token (`<12-char id>.<24-char HMAC>`). */
 export const SHARE_TOKEN_RE = /^([A-Za-z0-9_-]{12})\.([A-Za-z0-9_-]{24})$/;
 
-/** Exact shape of a feedback comment ID (`rc_` + 12..32 base64url chars). */
+/** Exact shape of a feedback comment ID (`rc_` + 8..36 base64url chars). */
 export const FEEDBACK_COMMENT_ID_RE = /^rc_[A-Za-z0-9_-]{8,36}$/;
 
 /** Minimum byte length required for AUTH_SECRET so we never sign with a weak key. */
@@ -307,6 +307,12 @@ export function getReviewerSessionFromRequest(
     getReviewerCookieName(),
   );
   return verifyReviewerSessionToken(token);
+}
+
+/** Returns true when a reviewer cookie is >7 days old and should be slid forward. */
+export function shouldRenewReviewerSession(session: ReviewerSession): boolean {
+  const ageSeconds = Math.floor(Date.now() / 1000) - session.iat;
+  return ageSeconds >= 7 * 24 * 60 * 60;
 }
 
 export function getReviewerCookieOptions() {

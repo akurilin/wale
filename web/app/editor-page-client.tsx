@@ -1107,6 +1107,8 @@ export function EditorPageClient({
   }, [getRevision, save]);
 
   const handleOpenFeedback = useCallback(async () => {
+    // Never discard in-progress AI proposal review rejections.
+    if (reviewSession !== null) return;
     setPanel(null);
     try {
       await saveArticle();
@@ -1117,7 +1119,7 @@ export function EditorPageClient({
     router.push(
       useTempStorage ? `/feedback/${docId}?tmp=true` : `/feedback/${docId}`,
     );
-  }, [docId, flushScrollMemory, router, saveArticle, useTempStorage]);
+  }, [docId, flushScrollMemory, reviewSession, router, saveArticle, useTempStorage]);
 
   const handleOpenSettings = useCallback(async () => {
     setPanel(null);
@@ -1246,6 +1248,7 @@ export function EditorPageClient({
         commentsOpen={showCommentsToggle}
         onToggleComments={toggleComments}
         feedbackCount={feedbackCount}
+        feedbackDisabled={isReviewing}
         onOpenShare={handleOpenShare}
         onOpenFeedback={() => void handleOpenFeedback()}
         onToggleLeft={toggleLeft}
@@ -1485,7 +1488,9 @@ export function EditorPageClient({
                 : null
           }
           onBeforeCreate={handleBeforeCreateShareLink}
-          onOpenFeedbackPage={() => void handleOpenFeedback()}
+          onOpenFeedbackPage={
+            isReviewing ? undefined : () => void handleOpenFeedback()
+          }
           onClose={() => {
             setShareOpen(false);
             void refreshFeedbackCount();

@@ -1,5 +1,9 @@
 import { z } from "zod";
-import { shareJson, withShareToken } from "@/lib/share/server";
+import {
+  shareJson,
+  withShareSnapshotToken,
+  withShareToken,
+} from "@/lib/share/server";
 import {
   createReviewerComment,
   listReviewerComments,
@@ -41,7 +45,7 @@ export const GET = withShareToken(async ({ link, reviewer }) => {
 });
 
 /** Creates a new reviewer-isolated comment anchored to the frozen snapshot. */
-export const POST = withShareToken(async ({ req, link, reviewer }) => {
+export const POST = withShareSnapshotToken(async ({ req, link, reviewer }) => {
   if (!reviewer) {
     return shareJson(
       { error: "Please enter your name before commenting." },
@@ -74,7 +78,13 @@ export const POST = withShareToken(async ({ req, link, reviewer }) => {
     });
 
     if (!result.ok) {
-      return shareJson({ error: result.error }, { status: result.status });
+      return shareJson(
+        {
+          error: result.error,
+          code: result.status === 404 ? "link_unavailable" : "validation_error",
+        },
+        { status: result.status },
+      );
     }
 
     return shareJson({ comment: result.comment }, { status: 201 });

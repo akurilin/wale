@@ -45,17 +45,21 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     await resetTemporaryDocuments();
   });
 
-  test("locks a frozen snapshot, isolates reviewers to their own comments, supports owner multi-reviewer triage on /feedback/[docId], and enforces auth/revocation", async ({
+  test("locks a frozen snapshot, isolates reviewers (including emoji surrogate offsets and denied cross-reviewer mutations), supports owner multi-reviewer triage on /feedback/[docId], and handles deletion/revocation cleanly", async ({
     page,
     browser,
   }) => {
+    // 31 ASCII chars after an emoji tests that the 32-code-unit prefix context
+    // snaps to whole Unicode code points instead of producing an unpaired surrogate.
+    const emojiPrefixed = "🚀1234567890123456789012345678901Original opening sentence with ";
+
     const doc = await seedDocument(
       [
         {
           id: "p_intro",
           type: "p",
           children: [
-            { text: "Original opening sentence with " },
+            { text: emojiPrefixed },
             {
               type: "a",
               url: "https://example.com/ref",
@@ -101,6 +105,7 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     const shareUrl = (await urlCode.textContent())?.trim() ?? "";
     expect(shareUrl).toMatch(/\/s\/[A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{24}$/);
     const sharePath = new URL(shareUrl).pathname;
+    const shareToken = sharePath.replace(/^\/s\//, "");
 
     await page.keyboard.press("Escape");
 
@@ -124,18 +129,14 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
 
     const shareRes = await philPage.goto(sharePath);
     expect(shareRes?.status()).toBe(200);
-    // Generic metadata prevents link unfurl title leakage
     await expect(philPage).toHaveTitle("Shared draft — Wale");
-    // Privacy headers verified on public share route
     expect(shareRes?.headers()["referrer-policy"]).toBe("same-origin");
     expect(shareRes?.headers()["x-robots-tag"]).toContain("noindex");
 
-    // Sees frozen snapshot prose, NOT the newer live edit, and editor is read-only
     const philEditor = philPage.getByTestId("readonly-plate-editor");
     await expect(philEditor).toContainText("Original opening sentence");
     await expect(philEditor).not.toContainText("LIVE_ONLY_POST_SNAPSHOT_EDIT");
     await expect(philEditor).toHaveAttribute("contenteditable", "false");
-    // Private owner comment marks were stripped from the snapshot
     await expect(philEditor.locator("[data-comment-id]")).toHaveCount(0);
 
     // Unauthenticated reviewer cannot access private owner APIs
@@ -152,7 +153,7 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
       "Reviewing as Phil",
     );
 
-    // Phil selects text and leaves a comment
+    // Phil selects text 31 ASCII chars after an emoji and leaves a comment (surrogate-pair safe)
     await selectReadOnlyText(philPage, "Original opening sentence");
     await philPage.getByTestId("reviewer-comment-pill").click();
     const draftBubble = philPage.getByTestId("feedback-draft-bubble");
@@ -162,9 +163,15 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
       .fill("Tighten this opening sentence.");
     await philPage.getByTestId("feedback-draft-submit").click();
 
-    const philBubble = philPage.locator('[data-testid^="feedback-bubble-"]').first();
+    const philBubble = philPage
+      .locator('[data-testid^="feedback-bubble-"]')
+      .first();
     await expect(philBubble).toBeVisible();
     await expect(philBubble).toContainText("Tighten this opening sentence.");
+    const philCommentId = (
+      await philBubble.getAttribute("data-testid")
+    )?.replace("feedback-bubble-", "");
+    expect(philCommentId).toMatch(/^rc_/);
 
     // Reloading preserves Phil's identity and isolated comment
     await philPage.reload();
@@ -182,16 +189,28 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     const sarahPage = await sarahContext.newPage();
     await sarahPage.goto(sharePath);
 
-    // Sarah must NOT see Phil's comment before or after identifying herself
     await expect(
       sarahPage.locator('[data-testid^="feedback-bubble-"]'),
     ).toHaveCount(0);
 
     await sarahPage.getByTestId("reviewer-name-input").fill("Sarah");
     await sarahPage.getByTestId("reviewer-identity-submit").click();
+    await expect(sarahPage.getByTestId("reviewer-identity-chip")).toContainText(
+      "Reviewing as Sarah",
+    );
     await expect(
       sarahPage.locator('[data-testid^="feedback-bubble-"]'),
     ).toHaveCount(0);
+
+    // Sarah cannot mutate Phil's comment even if she knows its ID
+    const crossReviewerPatch = await sarahContext.request.patch(
+      `/api/share/${shareToken}/comments/${philCommentId}`,
+      {
+        headers: { origin: new URL(shareUrl).origin },
+        data: { message: "Forged reply" },
+      },
+    );
+    expect(crossReviewerPatch.status()).toBe(404);
 
     // Sarah comments inside the blockquote
     await selectReadOnlyText(sarahPage, "memorable pull quote");
@@ -201,9 +220,15 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
       .locator("textarea")
       .fill("Love this pull quote!");
     await sarahPage.getByTestId("feedback-draft-submit").click();
-    await expect(
-      sarahPage.locator('[data-testid^="feedback-bubble-"]'),
-    ).toHaveCount(1);
+    const sarahBubble = sarahPage
+      .locator('[data-testid^="feedback-bubble-"]')
+      .first();
+    await expect(sarahBubble).toBeVisible();
+    const sarahCommentId = (
+      await sarahBubble.getAttribute("data-testid")
+    )?.replace("feedback-bubble-", "");
+    expect(sarahCommentId).toMatch(/^rc_/);
+
     await expect(sarahPage.getByTestId("feedback-rail")).toContainText(
       "Love this pull quote!",
     );
@@ -228,15 +253,16 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     await page.getByTestId("feedback-button").click();
     await expect(page).toHaveURL(new RegExp(`/feedback/${doc.id}\\?tmp=true`));
 
-    // Participant sidebar lists both Phil and Sarah
-    await expect(page.getByTestId("participant-filter-Phil")).toBeVisible();
-    await expect(page.getByTestId("participant-filter-Sarah")).toBeVisible();
+    const philFilter = page.locator('[data-participant-name="Phil"]');
+    const sarahFilter = page.locator('[data-participant-name="Sarah"]');
+    await expect(philFilter).toBeVisible();
+    await expect(sarahFilter).toBeVisible();
     await expect(
       page.locator('[data-testid^="feedback-bubble-"]'),
     ).toHaveCount(2);
 
     // Filtering by Phil shows only Phil's thread
-    await page.getByTestId("participant-filter-Phil").click();
+    await philFilter.click();
     await expect(
       page.locator('[data-testid^="feedback-bubble-"]'),
     ).toHaveCount(1);
@@ -245,15 +271,8 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     );
 
     // Owner sends a private reply to Phil and resolves Phil's thread
-    const ownerPhilBubble = page
-      .locator('[data-testid^="feedback-bubble-"]')
-      .first();
+    const ownerPhilBubble = page.getByTestId(`feedback-bubble-${philCommentId}`);
     await ownerPhilBubble.click();
-    const philCommentId = (
-      await ownerPhilBubble.getAttribute("data-testid")
-    )?.replace("feedback-bubble-", "");
-    expect(philCommentId).toMatch(/^rc_/);
-
     await page
       .getByTestId(`feedback-reply-input-${philCommentId}`)
       .fill("Good catch, Phil — tightened!");
@@ -265,7 +284,7 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
       page.locator('[data-testid^="feedback-bubble-"]'),
     ).toHaveCount(0);
 
-    // 5. Phil reloads and sees the author's reply inside Resolved; Sarah never sees it
+    // 5. Phil reloads, sees resolved reply, and replies to reopen it for the owner
     await philPage.reload();
     await expect(philPage.getByTestId("resolved-feedback-toggle")).toContainText(
       "Resolved by author (1)",
@@ -275,17 +294,49 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
       "Good catch, Phil — tightened!",
     );
 
-    await sarahPage.reload();
+    // Phil replies on the resolved thread -> automatically reopens back into Open
+    await philPage.getByTestId(`feedback-bubble-${philCommentId}`).click();
+    await philPage
+      .getByTestId(`feedback-reply-input-${philCommentId}`)
+      .fill("One more tiny note!");
+    await philPage.getByTestId(`feedback-reply-send-${philCommentId}`).click();
     await expect(
-      sarahPage.getByTestId("resolved-feedback-section"),
+      philPage.getByTestId("resolved-feedback-section"),
     ).toHaveCount(0);
-    await expect(sarahPage.getByTestId("feedback-rail")).toContainText(
-      "Love this pull quote!",
-    );
+    await expect(
+      philPage.getByTestId(`feedback-bubble-${philCommentId}`),
+    ).toContainText("One more tiny note!");
 
-    // 6. Owner revokes the share link -> reviewers get 404, owner keeps feedback
+    // 6. Owner deletes Sarah's thread (two-step confirm); Sarah replying gets a
+    //    missing-comment error (NOT a false "revoked" banner) and keeps her typed text
+    await page.getByTestId("participant-filter-all").click();
+    await expect(
+      page.getByTestId(`feedback-bubble-${sarahCommentId}`),
+    ).toBeVisible();
+    await page.getByTestId(`feedback-delete-${sarahCommentId}`).click();
+    await page.getByTestId(`feedback-delete-confirm-${sarahCommentId}`).click();
+    await expect(
+      page.getByTestId(`feedback-bubble-${sarahCommentId}`),
+    ).toHaveCount(0);
+
+    await sarahPage.getByTestId(`feedback-bubble-${sarahCommentId}`).click();
+    await sarahPage
+      .getByTestId(`feedback-reply-input-${sarahCommentId}`)
+      .fill("Draft reply after owner deleted thread");
+    await sarahPage.getByTestId(`feedback-reply-send-${sarahCommentId}`).click();
+    await expect(sarahPage.getByTestId("reviewer-action-error")).toContainText(
+      "removed by the author",
+    );
+    await expect(sarahPage.getByTestId("revoked-banner")).toHaveCount(0);
+
+    // 7. Owner revokes the share link (two-step confirm) -> reviewers get 404,
+    //    owner keeps feedback with replies disabled
     await page.getByTestId("feedback-manage-links-button").click();
     await page.locator('[data-testid^="revoke-share-link-"]').first().click();
+    await page
+      .locator('[data-testid^="revoke-share-link-confirm-"]')
+      .first()
+      .click();
     await expect(
       page.locator('[data-testid^="share-link-item-"]').first(),
     ).toHaveAttribute("data-revoked", "true");
@@ -294,12 +345,11 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     const revokedRes = await philPage.goto(sharePath);
     expect(revokedRes?.status()).toBe(404);
 
-    // Owner still sees all participants and comments on /feedback/[docId]
-    await page.getByTestId("participant-filter-all").click();
+    // Owner still sees Phil's reopened thread, now with replies disabled
     await page.getByTestId("status-filter-all").click();
     await expect(
-      page.locator('[data-testid^="feedback-bubble-"]'),
-    ).toHaveCount(2);
+      page.getByTestId(`feedback-bubble-${philCommentId}`),
+    ).toContainText("Link revoked — replies disabled");
 
     // Live document was never mutated by reviewer activity
     const liveDocAfterReviewers = JSON.stringify(

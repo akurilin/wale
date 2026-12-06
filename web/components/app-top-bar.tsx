@@ -126,6 +126,7 @@ export function AppTopBar({
   commentsOpen,
   onToggleComments,
   feedbackCount = 0,
+  feedbackDisabled = false,
   onOpenFeedback,
   onOpenShare,
   onRetrySave,
@@ -147,6 +148,7 @@ export function AppTopBar({
   commentsOpen?: boolean;
   onToggleComments?: () => void;
   feedbackCount?: number;
+  feedbackDisabled?: boolean;
   onOpenFeedback?: () => void;
   onOpenShare?: () => void;
   onRetrySave?: () => void;
@@ -361,10 +363,15 @@ export function AppTopBar({
           <button
             type="button"
             data-testid="feedback-button"
+            disabled={feedbackDisabled}
             onClick={onOpenFeedback}
             aria-label={`Reviewer feedback (${feedbackCount} open)`}
-            title="Review external comments"
-            className="relative flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground lg:gap-1 lg:px-1.5"
+            title={
+              feedbackDisabled
+                ? "Finish reviewing AI edits before leaving the editor"
+                : "Review external comments"
+            }
+            className="relative flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 lg:gap-1 lg:px-1.5"
           >
             <Users className="size-[15px]" aria-hidden="true" />
             {feedbackCount > 0 && (

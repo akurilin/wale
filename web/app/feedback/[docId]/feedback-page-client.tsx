@@ -54,7 +54,18 @@ function formatDate(iso: string): string {
   });
 }
 
-function toOwnerRailThread(comment: FeedbackComment): FeedbackRailThread {
+async function safeJson<T>(res: Response): Promise<T | null> {
+  try {
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  }
+}
+
+function toOwnerRailThread(
+  comment: FeedbackComment,
+  isLinkRevoked: boolean,
+): FeedbackRailThread {
   return {
     id: comment.id,
     status: comment.status === "resolved" ? "resolved" : "open",
@@ -68,10 +79,11 @@ function toOwnerRailThread(comment: FeedbackComment): FeedbackRailThread {
       content: m.content,
       createdAt: m.createdAt,
       editedAt: m.editedAt,
-      canEdit: m.authorType === "owner",
+      canEdit: m.authorType === "owner" && !isLinkRevoked,
     })),
     canDelete: true,
     canResolve: true,
+    canReply: !isLinkRevoked,
     createdAt: comment.createdAt,
     palette: getReviewerPalette(comment.authorId),
   };
@@ -93,6 +105,10 @@ export function FeedbackPageClient({
     () => false,
   );
 
+  // Prevents out-of-order responses when rapidly switching snapshots or on focus refresh.
+  const fetchSeqRef = useRef(0);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+
   const [payload, setPayload] =
     useState<DocumentFeedbackPayload>(initialPayload);
   const [selectedLinkId, setSelectedLinkId] = useState<string | "all">(
@@ -108,11 +124,17 @@ export function FeedbackPageClient({
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const tmpSuffix = useTempStorage ? "?tmp=true" : "";
 
   const fetchPayload = useCallback(
     async (linkTarget: string | "all", showSpinner = false) => {
+      fetchAbortRef.current?.abort();
+      const controller = new AbortController();
+      fetchAbortRef.current = controller;
+      const seq = ++fetchSeqRef.current;
+
       if (showSpinner) setLoadingSnapshot(true);
       try {
         const params = new URLSearchParams({
@@ -122,12 +144,19 @@ export function FeedbackPageClient({
         if (useTempStorage) params.set("tmp", "true");
         const res = await fetch(`/api/feedback?${params.toString()}`, {
           cache: "no-store",
+          signal: controller.signal,
         });
+        if (seq !== fetchSeqRef.current) return;
         if (!res.ok) return;
-        const next = (await res.json()) as DocumentFeedbackPayload;
+        const next = await safeJson<DocumentFeedbackPayload>(res);
+        if (seq !== fetchSeqRef.current || !next) return;
         setPayload(next);
+      } catch {
+        // Ignore aborted or transient refresh failures
       } finally {
-        if (showSpinner) setLoadingSnapshot(false);
+        if (seq === fetchSeqRef.current && showSpinner) {
+          setLoadingSnapshot(false);
+        }
       }
     },
     [payload.documentId, useTempStorage],
@@ -143,6 +172,7 @@ export function FeedbackPageClient({
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("focus", onReturn);
     return () => {
+      fetchAbortRef.current?.abort();
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
     };
@@ -153,6 +183,7 @@ export function FeedbackPageClient({
       setSelectedLinkId(linkId);
       setActiveId(focusCommentId ?? null);
       setMobileFiltersOpen(false);
+      setActionError(null);
       void fetchPayload(linkId, true);
     },
     [fetchPayload],
@@ -175,45 +206,86 @@ export function FeedbackPageClient({
   }, []);
 
   const handleReply = useCallback(
-    async (commentId: string, text: string) => {
-      const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ message: text }),
-      });
-      if (!res.ok) return;
-      const body = (await res.json()) as { comment: FeedbackComment };
-      patchLocalComment(body.comment);
+    async (commentId: string, text: string): Promise<boolean> => {
+      setActionError(null);
+      try {
+        const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ message: text }),
+        });
+        const body = await safeJson<{
+          comment?: FeedbackComment;
+          error?: string;
+        }>(res);
+        if (!res.ok || !body?.comment) {
+          setActionError(body?.error ?? "Could not send reply.");
+          return false;
+        }
+        patchLocalComment(body.comment);
+        return true;
+      } catch {
+        setActionError("Network error while sending reply. Please try again.");
+        return false;
+      }
     },
     [patchLocalComment, tmpSuffix],
   );
 
   const handleEditMessage = useCallback(
-    async (commentId: string, messageId: string, content: string) => {
-      const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ messageId, content }),
-      });
-      if (!res.ok) return;
-      const body = (await res.json()) as { comment: FeedbackComment };
-      patchLocalComment(body.comment);
+    async (
+      commentId: string,
+      messageId: string,
+      content: string,
+    ): Promise<boolean> => {
+      setActionError(null);
+      try {
+        const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ messageId, content }),
+        });
+        const body = await safeJson<{
+          comment?: FeedbackComment;
+          error?: string;
+        }>(res);
+        if (!res.ok || !body?.comment) {
+          setActionError(body?.error ?? "Could not update reply.");
+          return false;
+        }
+        patchLocalComment(body.comment);
+        return true;
+      } catch {
+        setActionError("Network error while updating reply. Please try again.");
+        return false;
+      }
     },
     [patchLocalComment, tmpSuffix],
   );
 
   const handleUpdateStatus = useCallback(
     async (commentId: string, status: "open" | "resolved") => {
-      const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ status }),
-      });
-      if (!res.ok) return;
-      const body = (await res.json()) as { comment: FeedbackComment };
-      patchLocalComment(body.comment);
-      if (statusFilter !== "all" && status !== statusFilter) {
-        setActiveId((curr) => (curr === commentId ? null : curr));
+      setActionError(null);
+      try {
+        const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ status }),
+        });
+        const body = await safeJson<{
+          comment?: FeedbackComment;
+          error?: string;
+        }>(res);
+        if (!res.ok || !body?.comment) {
+          setActionError(body?.error ?? "Could not update thread status.");
+          return;
+        }
+        patchLocalComment(body.comment);
+        if (statusFilter !== "all" && status !== statusFilter) {
+          setActiveId((curr) => (curr === commentId ? null : curr));
+        }
+      } catch {
+        setActionError("Network error while updating thread status.");
       }
     },
     [patchLocalComment, statusFilter, tmpSuffix],
@@ -221,14 +293,28 @@ export function FeedbackPageClient({
 
   const handleDelete = useCallback(
     async (commentId: string) => {
-      const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) return;
-      removeLocalComment(commentId);
-      setActiveId((curr) => (curr === commentId ? null : curr));
+      setActionError(null);
+      try {
+        const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          const body = await safeJson<{ error?: string }>(res);
+          setActionError(body?.error ?? "Could not delete thread.");
+          return;
+        }
+        removeLocalComment(commentId);
+        setActiveId((curr) => (curr === commentId ? null : curr));
+      } catch {
+        setActionError("Network error while deleting thread.");
+      }
     },
     [removeLocalComment, tmpSuffix],
+  );
+
+  const linkById = useMemo(
+    () => new Map(payload.links.map((l) => [l.id, l])),
+    [payload.links],
   );
 
   const filteredComments = useMemo(() => {
@@ -247,13 +333,11 @@ export function FeedbackPageClient({
   }, [payload.comments, selectedAuthorId, selectedLinkId, statusFilter]);
 
   const railThreads = useMemo(
-    () => filteredComments.map(toOwnerRailThread),
-    [filteredComments],
-  );
-
-  const linkById = useMemo(
-    () => new Map(payload.links.map((l) => [l.id, l])),
-    [payload.links],
+    () =>
+      filteredComments.map((c) =>
+        toOwnerRailThread(c, linkById.get(c.shareLinkId)?.revokedAt !== null),
+      ),
+    [filteredComments, linkById],
   );
 
   const totalOpen = useMemo(
@@ -286,6 +370,7 @@ export function FeedbackPageClient({
             <button
               key={tab.id}
               type="button"
+              aria-pressed={statusFilter === tab.id}
               data-testid={`status-filter-${tab.id}`}
               onClick={() => setStatusFilter(tab.id)}
               className={cn(
@@ -310,6 +395,7 @@ export function FeedbackPageClient({
         <div className="space-y-1">
           <button
             type="button"
+            aria-pressed={selectedAuthorId === "all"}
             data-testid="participant-filter-all"
             onClick={() => {
               setSelectedAuthorId("all");
@@ -335,7 +421,9 @@ export function FeedbackPageClient({
               <button
                 key={p.authorId}
                 type="button"
-                data-testid={`participant-filter-${p.authorName}`}
+                aria-pressed={isSelected}
+                data-testid={`participant-filter-${p.authorId}`}
+                data-participant-name={p.authorName}
                 data-author-id={p.authorId}
                 onClick={() => {
                   setSelectedAuthorId(p.authorId);
@@ -374,6 +462,7 @@ export function FeedbackPageClient({
         <div className="space-y-1">
           <button
             type="button"
+            aria-pressed={selectedLinkId === "all"}
             data-testid="snapshot-filter-all"
             onClick={() => handleSelectLink("all")}
             className={cn(
@@ -396,6 +485,7 @@ export function FeedbackPageClient({
               <button
                 key={link.id}
                 type="button"
+                aria-pressed={isSelected}
                 data-testid={`snapshot-filter-${link.id}`}
                 onClick={() => handleSelectLink(link.id)}
                 className={cn(
@@ -406,14 +496,20 @@ export function FeedbackPageClient({
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate text-xs font-medium">
+                  <span
+                    suppressHydrationWarning
+                    className="truncate text-xs font-medium"
+                  >
                     {link.label || formatDate(link.createdAt)}
                   </span>
                   <span className="shrink-0 tabular-nums text-[11px]">
                     {link.openCount}
                   </span>
                 </div>
-                <span className="text-[10px] text-muted-foreground">
+                <span
+                  suppressHydrationWarning
+                  className="text-[10px] text-muted-foreground"
+                >
                   {formatDate(link.createdAt)}
                   {isRevoked ? " · Revoked" : ""}
                 </span>
@@ -495,6 +591,24 @@ export function FeedbackPageClient({
         </div>
       </header>
 
+      {actionError && (
+        <div
+          role="alert"
+          data-testid="owner-feedback-error"
+          className="flex items-center justify-center gap-2 border-b border-[#F5C6D2] bg-[#FDEBF0] px-4 py-1.5 text-xs text-[#A83353]"
+        >
+          <span>{actionError}</span>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            aria-label="Dismiss error"
+            className="cursor-pointer rounded p-0.5 hover:bg-white/60"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
+
       {/* Body */}
       <div className="relative flex min-h-0 flex-1">
         {/* Filter sidebar */}
@@ -562,7 +676,10 @@ export function FeedbackPageClient({
                   <Lock className="size-3.5" />
                   <span>
                     Snapshot:{" "}
-                    <strong className="font-medium text-foreground">
+                    <strong
+                      suppressHydrationWarning
+                      className="font-medium text-foreground"
+                    >
                       {payload.selectedSnapshot.label ||
                         formatDate(payload.selectedSnapshot.createdAt)}
                     </strong>
@@ -622,11 +739,14 @@ export function FeedbackPageClient({
               ) : (
                 filteredComments.map((comment) => {
                   const link = linkById.get(comment.shareLinkId);
-                  const thread = toOwnerRailThread(comment);
+                  const thread = toOwnerRailThread(
+                    comment,
+                    link?.revokedAt !== null,
+                  );
                   return (
                     <div key={comment.id} className="space-y-1.5">
                       <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
-                        <span>
+                        <span suppressHydrationWarning>
                           {link?.label ||
                             (link
                               ? `Snapshot · ${formatDate(link.createdAt)}`

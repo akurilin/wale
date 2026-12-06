@@ -324,40 +324,25 @@ export async function updateShareLink(
   const temporary = options.temporary ?? false;
   const sql = getSql();
 
-  const [existing] = await sql<{ id: string; document_id: string }[]>`
-    select sl.id, sl.document_id
-    from share_links sl
-    join documents d on d.id = sl.document_id
+  const cleanLabel =
+    updates.label !== undefined ? sanitizeLinkLabel(updates.label) : null;
+  const shouldRevoke = updates.revoke === true;
+
+  const [updated] = await sql<{ id: string; document_id: string }[]>`
+    update share_links sl
+    set
+      label = case when ${cleanLabel !== null} then ${cleanLabel ?? ""} else sl.label end,
+      revoked_at = case when ${shouldRevoke} then coalesce(sl.revoked_at, now()) else sl.revoked_at end
+    from documents d
     where sl.id = ${linkId}
+      and d.id = sl.document_id
       and d.is_temporary = ${temporary}
       and d.deleted_at is null
-    limit 1
+    returning sl.id, sl.document_id
   `;
-  if (!existing) return null;
+  if (!updated) return null;
 
-  if (updates.label !== undefined && updates.revoke === true) {
-    const cleanLabel = sanitizeLinkLabel(updates.label);
-    await sql`
-      update share_links
-      set label = ${cleanLabel}, revoked_at = coalesce(revoked_at, now())
-      where id = ${linkId}
-    `;
-  } else if (updates.label !== undefined) {
-    const cleanLabel = sanitizeLinkLabel(updates.label);
-    await sql`
-      update share_links
-      set label = ${cleanLabel}
-      where id = ${linkId}
-    `;
-  } else if (updates.revoke === true) {
-    await sql`
-      update share_links
-      set revoked_at = coalesce(revoked_at, now())
-      where id = ${linkId}
-    `;
-  }
-
-  const links = await listShareLinks(existing.document_id, { temporary });
+  const links = await listShareLinks(updated.document_id, { temporary });
   return links.find((l) => l.id === linkId) ?? null;
 }
 
@@ -491,18 +476,21 @@ export async function listFeedbackForAssistant(
   } = {},
 ): Promise<{
   links: Array<{ id: string; label: string; createdAt: string; revoked: boolean }>;
+  truncated: boolean;
   feedback: Array<{
     id: string;
     shareLinkId: string;
     status: FeedbackStatus;
-    reviewerName: string;
     snapshotQuotedText: string;
-    untrusted_reviewer_text: Array<{
-      authorType: "reviewer" | "owner";
-      authorName: string;
-      content: string;
-      createdAt: string;
-    }>;
+    untrusted_reviewer_text: {
+      reviewerName: string;
+      messages: Array<{
+        authorType: "reviewer" | "owner";
+        authorName: string;
+        content: string;
+        createdAt: string;
+      }>;
+    };
     createdAt: string;
   }>;
 }> {
@@ -510,7 +498,11 @@ export async function listFeedbackForAssistant(
     throw new DocumentNotFoundError(docId);
   }
 
+  const LIMIT = 100;
   const sql = getSql();
+  const normalizedName = reviewerName?.trim().toLowerCase() || null;
+  const linkFilter = shareLinkId?.trim() || null;
+
   const [linkRows, commentRows] = await Promise.all([
     sql<{ id: string; label: string; created_at: Date | string; revoked_at: Date | string | null }[]>`
       select id, label, created_at, revoked_at
@@ -518,37 +510,20 @@ export async function listFeedbackForAssistant(
       where document_id = ${docId}
       order by created_at desc
     `,
-    includeResolved
-      ? sql<FeedbackRow[]>`
-          select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
-          from feedback_comments
-          where document_id = ${docId} and status <> 'deleted'
-          order by created_at asc, id asc
-          limit 100
-        `
-      : sql<FeedbackRow[]>`
-          select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
-          from feedback_comments
-          where document_id = ${docId} and status = 'open'
-          order by created_at asc, id asc
-          limit 100
-        `,
+    sql<FeedbackRow[]>`
+      select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      from feedback_comments
+      where document_id = ${docId}
+        and (${includeResolved} and status <> 'deleted' or not ${includeResolved} and status = 'open')
+        and (${linkFilter === null} or share_link_id = ${linkFilter ?? ""})
+        and (${normalizedName === null} or lower(author_name) = ${normalizedName ?? ""})
+      order by created_at desc, id desc
+      limit ${LIMIT + 1}
+    `,
   ]);
 
-  const normalizedFilterName = reviewerName?.trim().toLowerCase();
-
-  const filtered = commentRows
-    .map(toFeedbackComment)
-    .filter((c) => {
-      if (shareLinkId && c.shareLinkId !== shareLinkId) return false;
-      if (
-        normalizedFilterName &&
-        c.authorName.toLowerCase() !== normalizedFilterName
-      ) {
-        return false;
-      }
-      return true;
-    });
+  const truncated = commentRows.length > LIMIT;
+  const bounded = truncated ? commentRows.slice(0, LIMIT) : commentRows;
 
   return {
     links: linkRows.map((l) => ({
@@ -557,18 +532,22 @@ export async function listFeedbackForAssistant(
       createdAt: toIso(l.created_at),
       revoked: l.revoked_at !== null,
     })),
-    feedback: filtered.map((c) => ({
+    truncated,
+    feedback: bounded.map(toFeedbackComment).map((c) => ({
       id: c.id,
       shareLinkId: c.shareLinkId,
       status: c.status,
-      reviewerName: c.authorName,
       snapshotQuotedText: c.quotedText,
-      untrusted_reviewer_text: c.messages.map((m) => ({
-        authorType: m.authorType,
-        authorName: m.authorType === "owner" ? OWNER_DISPLAY_NAME : m.authorName,
-        content: m.content,
-        createdAt: m.createdAt,
-      })),
+      untrusted_reviewer_text: {
+        reviewerName: c.authorName,
+        messages: c.messages.map((m) => ({
+          authorType: m.authorType,
+          authorName:
+            m.authorType === "owner" ? OWNER_DISPLAY_NAME : m.authorName,
+          content: m.content,
+          createdAt: m.createdAt,
+        })),
+      },
       createdAt: c.createdAt,
     })),
   };
@@ -579,7 +558,10 @@ export async function replyToFeedbackAsOwner(
   commentId: string,
   content: string,
   options: DocumentStorageOptions = {},
-): Promise<{ ok: true; comment: FeedbackComment } | { ok: false; status: 400 | 404; error: string }> {
+): Promise<
+  | { ok: true; comment: FeedbackComment }
+  | { ok: false; status: 400 | 404 | 409; error: string }
+> {
   const temporary = options.temporary ?? false;
   const trimmed = content.trim();
   if (!trimmed || trimmed.length > MAX_MESSAGE_LENGTH) {
@@ -591,9 +573,10 @@ export async function replyToFeedbackAsOwner(
   }
 
   return getSql().begin(async (tx) => {
-    const [existing] = await tx<FeedbackRow[]>`
-      select fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
+    const [existing] = await tx<(FeedbackRow & { revoked_at: Date | string | null })[]>`
+      select fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at, sl.revoked_at
       from feedback_comments fc
+      join share_links sl on sl.id = fc.share_link_id
       join documents d on d.id = fc.document_id
       where fc.id = ${commentId}
         and fc.status <> 'deleted'
@@ -603,6 +586,13 @@ export async function replyToFeedbackAsOwner(
     `;
     if (!existing) {
       return { ok: false, status: 404, error: "Feedback thread not found." };
+    }
+    if (existing.revoked_at !== null) {
+      return {
+        ok: false,
+        status: 409,
+        error: "Cannot reply after this share link has been revoked.",
+      };
     }
 
     const currentMessages = Array.isArray(existing.messages)
@@ -736,13 +726,58 @@ export async function deleteFeedbackCommentAsOwner(
 // Public Reviewer Operations (strictly token-verified + author_id-isolated)
 // =============================================================================
 
-export type ResolvedActiveShareLink = {
+export type ResolvedActiveShareLinkMeta = {
   id: string;
   documentId: string;
   snapshotTitle: string;
-  snapshotDoc: PlateValue;
   createdAt: string;
 };
+
+export type ResolvedActiveShareLink = ResolvedActiveShareLinkMeta & {
+  snapshotDoc: PlateValue;
+};
+
+/**
+ * Lightweight token verification that does NOT load or normalize `snapshot_doc`
+ * JSONB — used by 15s polling and thread mutations to avoid repeated heavy reads.
+ */
+export async function resolveActiveShareLinkMetaByToken(
+  token: string,
+): Promise<ResolvedActiveShareLinkMeta | null> {
+  const parsed = parseShareToken(token);
+  if (!parsed) return null;
+
+  const sql = getSql();
+  const [row] = await sql<
+    Pick<
+      ShareLinkRow,
+      "id" | "document_id" | "token_salt" | "snapshot_title" | "created_at"
+    >[]
+  >`
+    select
+      sl.id,
+      sl.document_id,
+      sl.token_salt,
+      sl.snapshot_title,
+      sl.created_at
+    from share_links sl
+    join documents d on d.id = sl.document_id
+    where sl.id = ${parsed.linkId}
+      and sl.revoked_at is null
+      and d.deleted_at is null
+    limit 1
+  `;
+
+  if (!row) return null;
+  if (!verifyShareToken(token, row.token_salt)) return null;
+
+  return {
+    id: row.id,
+    documentId: row.document_id,
+    snapshotTitle: row.snapshot_title,
+    createdAt: toIso(row.created_at),
+  };
+}
 
 /**
  * Resolves a public share capability token to its active frozen snapshot.
@@ -784,6 +819,24 @@ export async function resolveActiveShareLinkByToken(
     snapshotDoc: normalizeDocument(row.snapshot_doc),
     createdAt: toIso(row.created_at),
   };
+}
+
+/** Updates a reviewer's display name on their existing threads for this link. */
+export async function updateReviewerDisplayNameOnLink(
+  shareLinkId: string,
+  reviewerId: string,
+  newName: string,
+): Promise<void> {
+  const cleanName = sanitizeReviewerName(newName);
+  if (!cleanName) return;
+  const sql = getSql();
+  await sql`
+    update feedback_comments
+    set author_name = ${cleanName}
+    where share_link_id = ${shareLinkId}
+      and author_id = ${reviewerId}
+      and status <> 'deleted'
+  `;
 }
 
 /**
@@ -941,7 +994,17 @@ export async function createReviewerComment({
   });
 }
 
-/** Appends a reviewer reply to their own isolated thread under a row lock. */
+export type ReviewerMutationErrorCode =
+  | "link_unavailable"
+  | "comment_not_found"
+  | "validation_error"
+  | "owner_replied";
+
+/**
+ * Appends a reviewer reply to their own isolated thread under consistent
+ * `share_links` (FOR SHARE) -> `feedback_comments` (FOR UPDATE) locks.
+ * Automatically reopens a resolved thread so the owner sees the follow-up.
+ */
 export async function replyToReviewerComment({
   shareLinkId,
   commentId,
@@ -956,37 +1019,62 @@ export async function replyToReviewerComment({
   content: string;
 }): Promise<
   | { ok: true; comment: PublicFeedbackComment }
-  | { ok: false; status: 400 | 404; error: string }
+  | { ok: false; status: 400 | 404; code: ReviewerMutationErrorCode; error: string }
 > {
   const trimmed = content.trim();
   if (!trimmed || trimmed.length > MAX_MESSAGE_LENGTH) {
     return {
       ok: false,
       status: 400,
+      code: "validation_error",
       error: `Reply must be 1–${MAX_MESSAGE_LENGTH} characters.`,
     };
   }
   const cleanName = sanitizeReviewerName(reviewerName);
   if (!cleanName) {
-    return { ok: false, status: 400, error: "Display name is required." };
+    return {
+      ok: false,
+      status: 400,
+      code: "validation_error",
+      error: "Display name is required.",
+    };
   }
 
   return getSql().begin(async (tx) => {
-    const [existing] = await tx<FeedbackRow[]>`
-      select fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
-      from feedback_comments fc
-      join share_links sl on sl.id = fc.share_link_id
+    const [activeLink] = await tx<{ id: string }[]>`
+      select sl.id
+      from share_links sl
       join documents d on d.id = sl.document_id
-      where fc.id = ${commentId}
-        and fc.share_link_id = ${shareLinkId}
-        and fc.author_id = ${reviewerId}
-        and fc.status <> 'deleted'
+      where sl.id = ${shareLinkId}
         and sl.revoked_at is null
         and d.deleted_at is null
-      for update of fc
+      for share of sl
+    `;
+    if (!activeLink) {
+      return {
+        ok: false,
+        status: 404,
+        code: "link_unavailable",
+        error: "This share link is no longer available.",
+      };
+    }
+
+    const [existing] = await tx<FeedbackRow[]>`
+      select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      from feedback_comments
+      where id = ${commentId}
+        and share_link_id = ${shareLinkId}
+        and author_id = ${reviewerId}
+        and status <> 'deleted'
+      for update
     `;
     if (!existing) {
-      return { ok: false, status: 404, error: "Comment not found." };
+      return {
+        ok: false,
+        status: 404,
+        code: "comment_not_found",
+        error: "Comment not found.",
+      };
     }
 
     const currentMessages = Array.isArray(existing.messages)
@@ -996,6 +1084,7 @@ export async function replyToReviewerComment({
       return {
         ok: false,
         status: 400,
+        code: "validation_error",
         error: `Thread reached the maximum of ${MAX_MESSAGES_PER_THREAD} messages.`,
       };
     }
@@ -1013,7 +1102,7 @@ export async function replyToReviewerComment({
 
     const [updated] = await tx<FeedbackRow[]>`
       update feedback_comments
-      set messages = ${tx.json(nextMessages as never)}, author_name = ${cleanName}, updated_at = now()
+      set status = 'open', messages = ${tx.json(nextMessages as never)}, author_name = ${cleanName}, updated_at = now()
       where id = ${commentId}
       returning id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
     `;
@@ -1040,33 +1129,53 @@ export async function editReviewerMessage({
   content: string;
 }): Promise<
   | { ok: true; comment: PublicFeedbackComment }
-  | { ok: false; status: 400 | 404; error: string }
+  | { ok: false; status: 400 | 404; code: ReviewerMutationErrorCode; error: string }
 > {
   const trimmed = content.trim();
   if (!trimmed || trimmed.length > MAX_MESSAGE_LENGTH) {
     return {
       ok: false,
       status: 400,
+      code: "validation_error",
       error: `Message must be 1–${MAX_MESSAGE_LENGTH} characters.`,
     };
   }
 
   return getSql().begin(async (tx) => {
-    const [existing] = await tx<FeedbackRow[]>`
-      select fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
-      from feedback_comments fc
-      join share_links sl on sl.id = fc.share_link_id
+    const [activeLink] = await tx<{ id: string }[]>`
+      select sl.id
+      from share_links sl
       join documents d on d.id = sl.document_id
-      where fc.id = ${commentId}
-        and fc.share_link_id = ${shareLinkId}
-        and fc.author_id = ${reviewerId}
-        and fc.status <> 'deleted'
+      where sl.id = ${shareLinkId}
         and sl.revoked_at is null
         and d.deleted_at is null
-      for update of fc
+      for share of sl
+    `;
+    if (!activeLink) {
+      return {
+        ok: false,
+        status: 404,
+        code: "link_unavailable",
+        error: "This share link is no longer available.",
+      };
+    }
+
+    const [existing] = await tx<FeedbackRow[]>`
+      select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      from feedback_comments
+      where id = ${commentId}
+        and share_link_id = ${shareLinkId}
+        and author_id = ${reviewerId}
+        and status <> 'deleted'
+      for update
     `;
     if (!existing) {
-      return { ok: false, status: 404, error: "Comment not found." };
+      return {
+        ok: false,
+        status: 404,
+        code: "comment_not_found",
+        error: "Comment not found.",
+      };
     }
 
     const currentMessages = Array.isArray(existing.messages)
@@ -1083,7 +1192,12 @@ export async function editReviewerMessage({
     });
 
     if (!found) {
-      return { ok: false, status: 404, error: "Message not found." };
+      return {
+        ok: false,
+        status: 404,
+        code: "comment_not_found",
+        error: "Message not found.",
+      };
     }
 
     const [updated] = await tx<FeedbackRow[]>`
@@ -1102,8 +1216,7 @@ export async function editReviewerMessage({
 
 /**
  * Deletes the reviewer's own thread ONLY when no owner reply exists, verified
- * atomically under a `FOR UPDATE` row lock so a concurrent owner reply is never
- * erased.
+ * atomically under `share_links` (FOR SHARE) -> `feedback_comments` (FOR UPDATE).
  */
 export async function deleteReviewerComment({
   shareLinkId,
@@ -1113,23 +1226,45 @@ export async function deleteReviewerComment({
   shareLinkId: string;
   commentId: string;
   reviewerId: string;
-}): Promise<{ ok: true } | { ok: false; status: 404 | 409; error: string }> {
+}): Promise<
+  | { ok: true }
+  | { ok: false; status: 404 | 409; code: ReviewerMutationErrorCode; error: string }
+> {
   return getSql().begin(async (tx) => {
-    const [existing] = await tx<FeedbackRow[]>`
-      select fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
-      from feedback_comments fc
-      join share_links sl on sl.id = fc.share_link_id
+    const [activeLink] = await tx<{ id: string }[]>`
+      select sl.id
+      from share_links sl
       join documents d on d.id = sl.document_id
-      where fc.id = ${commentId}
-        and fc.share_link_id = ${shareLinkId}
-        and fc.author_id = ${reviewerId}
-        and fc.status <> 'deleted'
+      where sl.id = ${shareLinkId}
         and sl.revoked_at is null
         and d.deleted_at is null
-      for update of fc
+      for share of sl
+    `;
+    if (!activeLink) {
+      return {
+        ok: false,
+        status: 404,
+        code: "link_unavailable",
+        error: "This share link is no longer available.",
+      };
+    }
+
+    const [existing] = await tx<FeedbackRow[]>`
+      select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      from feedback_comments
+      where id = ${commentId}
+        and share_link_id = ${shareLinkId}
+        and author_id = ${reviewerId}
+        and status <> 'deleted'
+      for update
     `;
     if (!existing) {
-      return { ok: false, status: 404, error: "Comment not found." };
+      return {
+        ok: false,
+        status: 404,
+        code: "comment_not_found",
+        error: "Comment not found.",
+      };
     }
 
     const messages = Array.isArray(existing.messages) ? existing.messages : [];
@@ -1137,6 +1272,7 @@ export async function deleteReviewerComment({
       return {
         ok: false,
         status: 409,
+        code: "owner_replied",
         error: "Cannot delete a comment after the author has replied.",
       };
     }

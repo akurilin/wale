@@ -29,7 +29,10 @@ export const PATCH = withShareToken<{ token: string; commentId: string }>(
     }
 
     if (!isValidFeedbackCommentId(params.commentId)) {
-      return shareJson({ error: "Comment not found." }, { status: 404 });
+      return shareJson(
+        { error: "Comment not found.", code: "comment_not_found" },
+        { status: 404 },
+      );
     }
 
     let rawBody: unknown;
@@ -64,7 +67,10 @@ export const PATCH = withShareToken<{ token: string; commentId: string }>(
             });
 
       if (!result.ok) {
-        return shareJson({ error: result.error }, { status: result.status });
+        return shareJson(
+          { error: result.error, code: result.code },
+          { status: result.status },
+        );
       }
 
       return shareJson({ comment: result.comment });
@@ -88,7 +94,10 @@ export const DELETE = withShareToken<{ token: string; commentId: string }>(
     }
 
     if (!isValidFeedbackCommentId(params.commentId)) {
-      return shareJson({ error: "Comment not found." }, { status: 404 });
+      return shareJson(
+        { error: "Comment not found.", code: "comment_not_found" },
+        { status: 404 },
+      );
     }
 
     try {
@@ -99,7 +108,10 @@ export const DELETE = withShareToken<{ token: string; commentId: string }>(
       });
 
       if (!result.ok) {
-        return shareJson({ error: result.error }, { status: result.status });
+        return shareJson(
+          { error: result.error, code: result.code },
+          { status: result.status },
+        );
       }
 
       return shareJson({ ok: true });

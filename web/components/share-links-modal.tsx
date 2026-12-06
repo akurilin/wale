@@ -51,6 +51,7 @@ export function ShareLinksModal({
   const [loading, setLoading] = useState(true);
   const [label, setLabel] = useState("");
   const [creating, setCreating] = useState(false);
+  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -152,6 +153,7 @@ export function ShareLinksModal({
       setLinks((prev) =>
         prev.map((l) => (l.id === body.link.id ? body.link : l)),
       );
+      setConfirmRevokeId(null);
     } catch {
       setError("Failed to revoke share link.");
     } finally {
@@ -206,6 +208,7 @@ export function ShareLinksModal({
             <div className="flex items-center gap-2">
               <input
                 type="text"
+                autoFocus
                 data-testid="share-link-label-input"
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
@@ -275,7 +278,10 @@ export function ShareLinksModal({
                             {isRevoked ? "Revoked" : "Active"}
                           </span>
                         </div>
-                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                        <p
+                          suppressHydrationWarning
+                          className="mt-0.5 text-[11px] text-muted-foreground"
+                        >
                           {formatTimestamp(link.createdAt)} ·{" "}
                           {link.participantCount}{" "}
                           {link.participantCount === 1
@@ -309,17 +315,40 @@ export function ShareLinksModal({
                                 </>
                               )}
                             </button>
-                            <button
-                              type="button"
-                              data-testid={`revoke-share-link-${link.id}`}
-                              disabled={revokingId === link.id}
-                              onClick={() => void handleRevoke(link.id)}
-                              title="Revoke public access (preserves collected comments)"
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466] disabled:opacity-50"
-                            >
-                              <Ban className="size-3" />
-                              Revoke
-                            </button>
+                            {confirmRevokeId === link.id ? (
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  data-testid={`revoke-share-link-confirm-${link.id}`}
+                                  disabled={revokingId === link.id}
+                                  onClick={() => void handleRevoke(link.id)}
+                                  className="cursor-pointer rounded-md bg-[#D44466] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#B83252] disabled:opacity-50"
+                                >
+                                  {revokingId === link.id
+                                    ? "Revoking…"
+                                    : "Confirm revoke"}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRevokeId(null)}
+                                  className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                data-testid={`revoke-share-link-${link.id}`}
+                                disabled={revokingId === link.id}
+                                onClick={() => setConfirmRevokeId(link.id)}
+                                title="Revoke public access (preserves collected comments)"
+                                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466] disabled:opacity-50"
+                              >
+                                <Ban className="size-3" />
+                                Revoke
+                              </button>
+                            )}
                           </>
                         )}
                       </div>

@@ -51,9 +51,8 @@ export function proxy(request: NextRequest) {
     const response = NextResponse.next();
     response.headers.set("cache-control", "private, no-store");
     response.headers.set("x-robots-tag", "noindex, nofollow");
-    // Use `same-origin` (NOT `no-referrer`) so same-origin POST/PATCH/DELETE
-    // still send the `Origin` header required by `isAllowedMutationOrigin`,
-    // while cross-origin links never leak the secret share token.
+    // Use `same-origin` (NOT `no-referrer`) so cross-origin links never leak
+    // the secret share token while same-origin requests keep standard Origin/Referer.
     response.headers.set("referrer-policy", "same-origin");
     return response;
   }

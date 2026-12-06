@@ -11,25 +11,62 @@ import {
 } from "./types";
 
 export type CapturedFeedbackSelection = {
+  kind: "ok";
   segments: FeedbackAnchorSegmentInput[];
   quotedText: string;
   rect: DOMRect;
 };
+
+export type OversizedFeedbackSelection = {
+  kind: "too_long";
+  reason: string;
+  rect: DOMRect;
+};
+
+export type FeedbackSelectionCapture =
+  | CapturedFeedbackSelection
+  | OversizedFeedbackSelection;
 
 function isNodeInside(root: Node, target: Node | null): boolean {
   if (!target) return false;
   return root === target || root.contains(target);
 }
 
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+function snapOffsetToCodePoint(
+  text: string,
+  offset: number,
+  direction: "start" | "end",
+): number {
+  const clamped = Math.max(0, Math.min(offset, text.length));
+  if (
+    clamped > 0 &&
+    clamped < text.length &&
+    isHighSurrogate(text.charCodeAt(clamped - 1)) &&
+    isLowSurrogate(text.charCodeAt(clamped))
+  ) {
+    return direction === "start" ? clamped - 1 : clamped + 1;
+  }
+  return clamped;
+}
+
 /**
  * Resolves the active non-collapsed selection inside a read-only Plate editor
  * into ordered top-level block UTF-16 anchor segments (handling backward
- * selections, nested links, blockquote paragraphs, and void `<hr>` blocks)
- * plus the DOM bounding rect for positioning a floating comment pill.
+ * selections, nested links, blockquote paragraphs, surrogate pairs, and void
+ * `<hr>` blocks) plus the DOM bounding rect for positioning a floating pill.
+ * Explicitly reports oversized selections instead of truncating silently.
  */
 export function captureReadOnlySelection(
   editor: PlateEditor,
-): CapturedFeedbackSelection | null {
+): FeedbackSelectionCapture | null {
   let editorEl: HTMLElement | null = null;
   try {
     const domNode = editor.api.toDOMNode(editor);
@@ -52,8 +89,11 @@ export function captureReadOnlySelection(
     return null;
   }
 
-  // Prefer Slate's own DOM-to-Slate range translation so zero-width characters
-  // around inline links and nested blockquote paragraphs map accurately.
+  const rect = domRange.getBoundingClientRect();
+  if (rect.width === 0 && rect.height === 0) {
+    return null;
+  }
+
   let slateRange: TRange | null = null;
   try {
     const converted = editor.api.toSlateRange(domRange, {
@@ -67,7 +107,11 @@ export function captureReadOnlySelection(
     slateRange = null;
   }
 
-  if (!slateRange && editor.selection && !RangeApi.isCollapsed(editor.selection)) {
+  if (
+    !slateRange &&
+    editor.selection &&
+    !RangeApi.isCollapsed(editor.selection)
+  ) {
     slateRange = editor.selection;
   }
   if (!slateRange) return null;
@@ -106,14 +150,25 @@ export function captureReadOnlySelection(
     const rawStart = idx === startBlockIdx ? startCaptured.offset : 0;
     const rawEnd = idx === endBlockIdx ? endCaptured.offset : blockText.length;
 
-    const start = Math.max(0, Math.min(rawStart, blockText.length));
-    const end = Math.max(0, Math.min(rawEnd, blockText.length));
+    const start = snapOffsetToCodePoint(blockText, rawStart, "start");
+    const end = snapOffsetToCodePoint(blockText, rawEnd, "end");
     if (end <= start) continue;
 
     const slice = blockText.slice(start, end);
     totalChars += slice.length;
-    if (totalChars > MAX_QUOTED_CHARS || segments.length >= MAX_ANCHOR_SEGMENTS) {
-      break;
+    if (totalChars > MAX_QUOTED_CHARS) {
+      return {
+        kind: "too_long",
+        reason: `Select a shorter passage to comment (max ${MAX_QUOTED_CHARS.toLocaleString()} chars)`,
+        rect,
+      };
+    }
+    if (segments.length >= MAX_ANCHOR_SEGMENTS) {
+      return {
+        kind: "too_long",
+        reason: `Select fewer paragraphs to comment (max ${MAX_ANCHOR_SEGMENTS})`,
+        rect,
+      };
     }
 
     segments.push({ blockId: block.id, start, end });
@@ -125,10 +180,5 @@ export function captureReadOnlySelection(
     return null;
   }
 
-  const rect = domRange.getBoundingClientRect();
-  if (rect.width === 0 && rect.height === 0) {
-    return null;
-  }
-
-  return { segments, quotedText, rect };
+  return { kind: "ok", segments, quotedText, rect };
 }

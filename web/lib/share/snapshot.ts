@@ -40,6 +40,37 @@ const ALLOWED_LEAF_MARKS = [
 
 const CONTEXT_CHARS = 32;
 
+function isHighSurrogate(code: number): boolean {
+  return code >= 0xd800 && code <= 0xdbff;
+}
+
+function isLowSurrogate(code: number): boolean {
+  return code >= 0xdc00 && code <= 0xdfff;
+}
+
+/** Returns true if `offset` falls strictly between a UTF-16 surrogate pair. */
+function splitsSurrogatePair(text: string, offset: number): boolean {
+  if (offset <= 0 || offset >= text.length) return false;
+  return (
+    isHighSurrogate(text.charCodeAt(offset - 1)) &&
+    isLowSurrogate(text.charCodeAt(offset))
+  );
+}
+
+/** Slices `[start, end)` snapping boundaries to whole Unicode code points so Postgres `jsonb` never sees unpaired surrogates. */
+function sliceWholeCodePoints(text: string, start: number, end: number): string {
+  let safeStart = Math.max(0, Math.min(start, text.length));
+  let safeEnd = Math.max(safeStart, Math.min(end, text.length));
+  if (splitsSurrogatePair(text, safeStart)) {
+    safeStart += 1;
+  }
+  if (splitsSurrogatePair(text, safeEnd)) {
+    safeEnd -= 1;
+  }
+  if (safeEnd <= safeStart) return "";
+  return text.slice(safeStart, safeEnd);
+}
+
 function sanitizeLeaf(node: PlateLeaf): PlateLeaf {
   const clean: PlateLeaf = { text: node.text };
   for (const mark of ALLOWED_LEAF_MARKS) {
@@ -256,6 +287,16 @@ export function validateAndBuildAnchor(
       };
     }
 
+    if (
+      splitsSurrogatePair(blockText, raw.start) ||
+      splitsSurrogatePair(blockText, raw.end)
+    ) {
+      return {
+        ok: false,
+        error: "Selection boundary splits a Unicode character.",
+      };
+    }
+
     const text = blockText.slice(raw.start, raw.end);
     totalQuotedChars += text.length;
     if (totalQuotedChars > MAX_QUOTED_CHARS) {
@@ -290,11 +331,13 @@ export function validateAndBuildAnchor(
 
   const first = segments[0];
   const last = segments[segments.length - 1];
-  const prefix = firstBlockText.slice(
+  const prefix = sliceWholeCodePoints(
+    firstBlockText,
     Math.max(0, first.start - CONTEXT_CHARS),
     first.start,
   );
-  const suffix = lastBlockText.slice(
+  const suffix = sliceWholeCodePoints(
+    lastBlockText,
     last.end,
     Math.min(lastBlockText.length, last.end + CONTEXT_CHARS),
   );

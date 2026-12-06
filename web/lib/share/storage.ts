@@ -14,7 +14,6 @@ import { DocumentNotFoundError } from "@/lib/document/errors";
 import { normalizeDocument, type PlateValue } from "@/lib/document/plate-doc";
 import {
   documentExists,
-  type DocumentStorageOptions,
   getDocumentRevision,
   withLockedDocument,
 } from "@/lib/document/storage";
@@ -198,7 +197,7 @@ function toPublicFeedbackComment(
 }
 
 // =============================================================================
-// Owner Operations (authenticated, namespace-scoped via `temporary`)
+// Owner Operations (authenticated)
 // =============================================================================
 
 export type CreateShareLinkResult =
@@ -214,16 +213,14 @@ export async function createShareLink({
   docId,
   label,
   expectedRevision,
-  temporary = false,
 }: {
   docId: string;
   label?: string;
   expectedRevision?: string;
-  temporary?: boolean;
 }): Promise<CreateShareLinkResult> {
   return withLockedDocument<CreateShareLinkResult>(
     docId,
-    { temporary },
+    {},
     async ({ doc, title, tx }) => {
       const currentRevision = getDocumentRevision(doc);
       if (
@@ -282,12 +279,8 @@ export async function createShareLink({
 }
 
 /** Lists all share links for a document (newest first) with comment/reviewer counts. */
-export async function listShareLinks(
-  docId: string,
-  options: DocumentStorageOptions = {},
-): Promise<ShareLinkSummary[]> {
-  const temporary = options.temporary ?? false;
-  if (!(await documentExists(docId, { temporary }))) {
+export async function listShareLinks(docId: string): Promise<ShareLinkSummary[]> {
+  if (!(await documentExists(docId))) {
     throw new DocumentNotFoundError(docId);
   }
 
@@ -319,9 +312,7 @@ export async function listShareLinks(
 export async function updateShareLink(
   linkId: string,
   updates: { label?: string; revoke?: boolean },
-  options: DocumentStorageOptions = {},
 ): Promise<ShareLinkSummary | null> {
-  const temporary = options.temporary ?? false;
   const sql = getSql();
 
   const cleanLabel =
@@ -336,13 +327,13 @@ export async function updateShareLink(
     from documents d
     where sl.id = ${linkId}
       and d.id = sl.document_id
-      and d.is_temporary = ${temporary}
+      and d.is_temporary = false
       and d.deleted_at is null
     returning sl.id, sl.document_id
   `;
   if (!updated) return null;
 
-  const links = await listShareLinks(updated.document_id, { temporary });
+  const links = await listShareLinks(updated.document_id);
   return links.find((l) => l.id === linkId) ?? null;
 }
 
@@ -350,11 +341,7 @@ export async function updateShareLink(
  * Permanently deletes a share link and cascades deletion of its frozen snapshot
  * and associated feedback comments.
  */
-export async function deleteShareLink(
-  linkId: string,
-  options: DocumentStorageOptions = {},
-): Promise<boolean> {
-  const temporary = options.temporary ?? false;
+export async function deleteShareLink(linkId: string): Promise<boolean> {
   const sql = getSql();
 
   const rows = await sql`
@@ -362,7 +349,7 @@ export async function deleteShareLink(
     using documents d
     where sl.id = ${linkId}
       and d.id = sl.document_id
-      and d.is_temporary = ${temporary}
+      and d.is_temporary = false
       and d.deleted_at is null
     returning sl.id
   `;
@@ -371,11 +358,7 @@ export async function deleteShareLink(
 }
 
 /** Fast count of open external feedback threads on a document (for top-bar badge). */
-export async function countOpenFeedbackForDocument(
-  docId: string,
-  options: DocumentStorageOptions = {},
-): Promise<number> {
-  const temporary = options.temporary ?? false;
+export async function countOpenFeedbackForDocument(docId: string): Promise<number> {
   const sql = getSql();
   const [row] = await sql<{ count: string | number }[]>`
     select count(*) as count
@@ -383,7 +366,7 @@ export async function countOpenFeedbackForDocument(
     join documents d on d.id = fc.document_id
     where fc.document_id = ${docId}
       and fc.status = 'open'
-      and d.is_temporary = ${temporary}
+      and d.is_temporary = false
       and d.deleted_at is null
   `;
   return Number(row?.count ?? 0);
@@ -396,20 +379,19 @@ export async function countOpenFeedbackForDocument(
  */
 export async function readDocumentFeedbackPayload(
   docId: string,
-  options: DocumentStorageOptions & { selectedLinkId?: string | null } = {},
+  options: { selectedLinkId?: string | null } = {},
 ): Promise<DocumentFeedbackPayload | null> {
-  const temporary = options.temporary ?? false;
   const sql = getSql();
 
   const [docRow] = await sql<{ id: string; title: string }[]>`
     select id, title from documents
-    where id = ${docId} and is_temporary = ${temporary} and deleted_at is null
+    where id = ${docId} and is_temporary = false and deleted_at is null
     limit 1
   `;
   if (!docRow) return null;
 
   const [links, commentRows] = await Promise.all([
-    listShareLinks(docId, { temporary }),
+    listShareLinks(docId),
     sql<FeedbackRow[]>`
       select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
       from feedback_comments
@@ -489,11 +471,10 @@ export async function readDocumentFeedbackPayload(
 export async function listFeedbackForAssistant(
   docId: string,
   {
-    temporary = false,
     includeResolved = false,
     reviewerName,
     shareLinkId,
-  }: DocumentStorageOptions & {
+  }: {
     includeResolved?: boolean;
     reviewerName?: string;
     shareLinkId?: string;
@@ -518,7 +499,7 @@ export async function listFeedbackForAssistant(
     createdAt: string;
   }>;
 }> {
-  if (!(await documentExists(docId, { temporary }))) {
+  if (!(await documentExists(docId))) {
     throw new DocumentNotFoundError(docId);
   }
 
@@ -581,12 +562,10 @@ export async function listFeedbackForAssistant(
 export async function replyToFeedbackAsOwner(
   commentId: string,
   content: string,
-  options: DocumentStorageOptions = {},
 ): Promise<
   | { ok: true; comment: FeedbackComment }
   | { ok: false; status: 400 | 404 | 409; error: string }
 > {
-  const temporary = options.temporary ?? false;
   const trimmed = content.trim();
   if (!trimmed || trimmed.length > MAX_MESSAGE_LENGTH) {
     return {
@@ -604,7 +583,7 @@ export async function replyToFeedbackAsOwner(
       join documents d on d.id = fc.document_id
       where fc.id = ${commentId}
         and fc.status <> 'deleted'
-        and d.is_temporary = ${temporary}
+        and d.is_temporary = false
         and d.deleted_at is null
       for update of fc
     `;
@@ -657,9 +636,7 @@ export async function editOwnerFeedbackReply(
   commentId: string,
   messageId: string,
   content: string,
-  options: DocumentStorageOptions = {},
 ): Promise<FeedbackComment | null> {
-  const temporary = options.temporary ?? false;
   const trimmed = content.trim();
   if (!trimmed || trimmed.length > MAX_MESSAGE_LENGTH) return null;
 
@@ -670,7 +647,7 @@ export async function editOwnerFeedbackReply(
       join documents d on d.id = fc.document_id
       where fc.id = ${commentId}
         and fc.status <> 'deleted'
-        and d.is_temporary = ${temporary}
+        and d.is_temporary = false
         and d.deleted_at is null
       for update of fc
     `;
@@ -705,9 +682,7 @@ export async function editOwnerFeedbackReply(
 export async function updateFeedbackStatus(
   commentId: string,
   status: "open" | "resolved",
-  options: DocumentStorageOptions = {},
 ): Promise<FeedbackComment | null> {
-  const temporary = options.temporary ?? false;
   const sql = getSql();
 
   const [updated] = await sql<FeedbackRow[]>`
@@ -717,7 +692,7 @@ export async function updateFeedbackStatus(
     where fc.id = ${commentId}
       and fc.status <> 'deleted'
       and d.id = fc.document_id
-      and d.is_temporary = ${temporary}
+      and d.is_temporary = false
       and d.deleted_at is null
     returning fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
   `;
@@ -726,11 +701,7 @@ export async function updateFeedbackStatus(
 }
 
 /** Permanently deletes a feedback thread as the owner. */
-export async function deleteFeedbackCommentAsOwner(
-  commentId: string,
-  options: DocumentStorageOptions = {},
-): Promise<boolean> {
-  const temporary = options.temporary ?? false;
+export async function deleteFeedbackCommentAsOwner(commentId: string): Promise<boolean> {
   const sql = getSql();
 
   const rows = await sql`
@@ -738,7 +709,7 @@ export async function deleteFeedbackCommentAsOwner(
     using documents d
     where fc.id = ${commentId}
       and d.id = fc.document_id
-      and d.is_temporary = ${temporary}
+      and d.is_temporary = false
       and d.deleted_at is null
     returning fc.id
   `;
@@ -765,9 +736,7 @@ export type ResolvedActiveShareLink = ResolvedActiveShareLinkMeta & {
  * Lightweight token verification that does NOT load or normalize `snapshot_doc`
  * JSONB — used by 15s polling and thread mutations to avoid repeated heavy reads.
  */
-export async function resolveActiveShareLinkMetaByToken(
-  token: string,
-): Promise<ResolvedActiveShareLinkMeta | null> {
+export async function resolveActiveShareLinkMetaByToken(token: string): Promise<ResolvedActiveShareLinkMeta | null> {
   const parsed = parseShareToken(token);
   if (!parsed) return null;
 
@@ -788,6 +757,7 @@ export async function resolveActiveShareLinkMetaByToken(
     join documents d on d.id = sl.document_id
     where sl.id = ${parsed.linkId}
       and sl.revoked_at is null
+      and d.is_temporary = false
       and d.deleted_at is null
     limit 1
   `;
@@ -807,9 +777,7 @@ export async function resolveActiveShareLinkMetaByToken(
  * Resolves a public share capability token to its active frozen snapshot.
  * Returns `null` if malformed, MAC invalid, revoked, or parent document deleted.
  */
-export async function resolveActiveShareLinkByToken(
-  token: string,
-): Promise<ResolvedActiveShareLink | null> {
+export async function resolveActiveShareLinkByToken(token: string): Promise<ResolvedActiveShareLink | null> {
   const parsed = parseShareToken(token);
   if (!parsed) return null;
 
@@ -829,6 +797,7 @@ export async function resolveActiveShareLinkByToken(
     join documents d on d.id = sl.document_id
     where sl.id = ${parsed.linkId}
       and sl.revoked_at is null
+      and d.is_temporary = false
       and d.deleted_at is null
     limit 1
   `;

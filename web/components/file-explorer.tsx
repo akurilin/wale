@@ -17,14 +17,12 @@ import type { DocumentSummary } from "@/lib/document/storage";
  */
 export function FileExplorer({
   activeDocId,
-  useTempStorage,
   onSelectDoc,
   onRenameActive,
   onBeforeDeleteActive,
   onDeletedActive,
 }: {
   activeDocId: string | null;
-  useTempStorage: boolean;
   onSelectDoc: (docId: string | null) => void;
   onRenameActive?: (newTitle: string) => void;
   onBeforeDeleteActive?: () => Promise<void>;
@@ -36,10 +34,8 @@ export function FileExplorer({
   const renameInputRef = useRef<HTMLInputElement>(null);
 
   const fetchDocs = useCallback(async () => {
-    const params = new URLSearchParams();
-    if (useTempStorage) params.set("tmp", "true");
     try {
-      const res = await fetch(`/api/files?${params.toString()}`);
+      const res = await fetch("/api/files");
       if (res.ok) {
         const body = (await res.json()) as { files: DocumentSummary[] };
         setDocs(body.files);
@@ -47,13 +43,11 @@ export function FileExplorer({
     } catch {
       // Silently skip failed fetches
     }
-  }, [useTempStorage]);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    const params = new URLSearchParams();
-    if (useTempStorage) params.set("tmp", "true");
-    fetch(`/api/files?${params.toString()}`)
+    fetch("/api/files")
       .then((res) => (res.ok ? res.json() : null))
       .then((body: { files: DocumentSummary[] } | null) => {
         if (!cancelled && body?.files) setDocs(body.files);
@@ -62,7 +56,7 @@ export function FileExplorer({
     return () => {
       cancelled = true;
     };
-  }, [useTempStorage]);
+  }, []);
 
   useEffect(() => {
     if (renamingId && renameInputRef.current) {
@@ -72,10 +66,8 @@ export function FileExplorer({
   }, [renamingId]);
 
   const handleCreate = async () => {
-    const params = new URLSearchParams();
-    if (useTempStorage) params.set("tmp", "true");
     try {
-      const res = await fetch(`/api/files?${params.toString()}`, {
+      const res = await fetch("/api/files", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({}),
@@ -100,9 +92,8 @@ export function FileExplorer({
     }
 
     const params = new URLSearchParams({ id: doc.id });
-    if (useTempStorage) params.set("tmp", "true");
     try {
-      const res = await fetch(`/api/files?${params.toString()}`, {
+      const res = await fetch(`/api/files?${params}`, {
         method: "DELETE",
       });
       if (res.ok) {
@@ -153,11 +144,8 @@ export function FileExplorer({
     }
     cancelRename();
 
-    const params = new URLSearchParams();
-    if (useTempStorage) params.set("tmp", "true");
-
     try {
-      const res = await fetch(`/api/files?${params.toString()}`, {
+      const res = await fetch("/api/files", {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: targetId, title: trimmed }),
@@ -268,7 +256,7 @@ export function FileExplorer({
       </div>
       <div className="border-t border-border px-3 py-2">
         <a
-          href={useTempStorage ? "/api/export?tmp=true" : "/api/export"}
+          href="/api/export"
           download
           data-testid="export-all-button"
           className="inline-flex w-full cursor-pointer items-center justify-center gap-1.5 rounded px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground"

@@ -27,20 +27,17 @@ function formatTokens(n: number): string {
  */
 export function TokenUsage({
   docId,
-  useTempStorage,
   initialUsage,
   usageVersion,
 }: {
   initialUsage: DocumentMeta["usage"];
   usageVersion: number;
   docId: string;
-  useTempStorage: boolean;
 }) {
   const [usage, setUsage] = useState(initialUsage);
 
   useEffect(() => {
     const params = new URLSearchParams({ id: docId });
-    if (useTempStorage) params.set("tmp", "true");
     const url = `/api/document/usage?${params.toString()}`;
 
     let cancelled = false;
@@ -66,7 +63,7 @@ export function TokenUsage({
       document.removeEventListener("visibilitychange", refresh);
       window.removeEventListener("focus", refresh);
     };
-  }, [docId, useTempStorage, usageVersion]);
+  }, [docId, usageVersion]);
 
   if (!usage || Object.keys(usage).length === 0) return null;
 

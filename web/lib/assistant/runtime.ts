@@ -100,7 +100,6 @@ export async function recordDocumentUsage({
   try {
     await updateDocumentMeta(
       document.id,
-      { temporary: document.temporary },
       (meta) => {
         const existing = meta.usage[modelId];
         const nextPeak = Math.max(

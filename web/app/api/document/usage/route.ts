@@ -19,13 +19,12 @@ const INVALID_ID = NextResponse.json(
 /** Keep the usage poll small even when an article has extensive notes. */
 export const GET = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
-  const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
   if (!id || !isValidDocumentId(id)) {
     return INVALID_ID;
   }
 
   try {
-    const meta = await readDocumentMeta(id, { temporary: useTempStorage });
+    const meta = await readDocumentMeta(id);
     return NextResponse.json({
       usage: meta.usage,
       selectedModel: meta.selectedModel,
@@ -45,7 +44,6 @@ export const GET = withAuth(async (req: NextRequest) => {
 /** Updates metadata fields on a document envelope. */
 export const PUT = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
-  const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
   if (!id || !isValidDocumentId(id)) {
     return INVALID_ID;
   }
@@ -58,7 +56,7 @@ export const PUT = withAuth(async (req: NextRequest) => {
   }
 
   try {
-    await updateDocumentMeta(id, { temporary: useTempStorage }, (meta) => {
+    await updateDocumentMeta(id, (meta) => {
       if (body.selectedModel !== undefined) {
         meta.selectedModel = body.selectedModel || undefined;
       }

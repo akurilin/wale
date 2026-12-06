@@ -248,18 +248,14 @@ export function buildDocumentTools(
         "Read the current document's blocks with their stable IDs, types (p, h1, h2, h3, blockquote, code_block, hr, etc.), plain text, and any existing hyperlinks.",
       inputSchema: readDocumentInputSchema,
       execute: async () =>
-        readDocumentForAssistant(document.id, {
-          temporary: document.temporary,
-        }),
+        readDocumentForAssistant(document.id),
     }),
     edit_document: tool({
       description:
         "Apply atomic semantic document operations. Only call this tool when the user explicitly asks you to edit or modify the document—never for general discussion, questions, or feedback. Prefer replace_substring for surgical edits (grammar, typos, phrasing, or single-sentence fixes) over replace_text (reserved for full-block rewrites). Also supports set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), set_link, remove_link, insert_block, delete_block, and split_block (split a block on blank lines or at an offset).",
       inputSchema: editDocumentInputSchema,
       execute: async (input) => {
-        const outcome = await editDocument(document.id, input, {
-          temporary: document.temporary,
-        });
+        const outcome = await editDocument(document.id, input);
         if (outcome.ok) {
           options?.onDocumentEdited?.();
         }
@@ -272,7 +268,6 @@ export function buildDocumentTools(
       inputSchema: readCommentsInputSchema,
       execute: async ({ includeResolved }) =>
         readCommentsForAssistant(document.id, {
-          temporary: document.temporary,
           includeResolved,
         }),
     }),
@@ -282,7 +277,6 @@ export function buildDocumentTools(
       inputSchema: readFeedbackInputSchema,
       execute: async ({ includeResolved, reviewerName, shareLinkId }) =>
         listFeedbackForAssistant(document.id, {
-          temporary: document.temporary,
           includeResolved,
           reviewerName,
           shareLinkId,
@@ -293,36 +287,28 @@ export function buildDocumentTools(
         "Create a new Google Docs-style inline margin comment highlighted on an exact quoted substring within a block. Appears in the margin rail just like a user comment.",
       inputSchema: addCommentInputSchema,
       execute: async (input) =>
-        addCommentForAssistant(document.id, input, {
-          temporary: document.temporary,
-        }),
+        addCommentForAssistant(document.id, input),
     }),
     reply_to_comment: tool({
       description:
         "Reply to an existing inline margin comment thread on the current document by commentId.",
       inputSchema: replyToCommentInputSchema,
       execute: async ({ commentId, message }) =>
-        replyToCommentForAssistant(document.id, commentId, message, {
-          temporary: document.temporary,
-        }),
+        replyToCommentForAssistant(document.id, commentId, message),
     }),
     resolve_comment: tool({
       description:
         "Resolve an inline margin comment thread and remove its highlight mark from the document (works for both anchored and unanchored comments).",
       inputSchema: commentIdInputSchema,
       execute: async ({ commentId }) =>
-        resolveCommentForAssistant(document.id, commentId, {
-          temporary: document.temporary,
-        }),
+        resolveCommentForAssistant(document.id, commentId),
     }),
     delete_comment: tool({
       description:
         "Permanently delete an inline margin comment thread and remove its highlight mark from the document (works for both anchored and unanchored comments).",
       inputSchema: commentIdInputSchema,
       execute: async ({ commentId }) =>
-        deleteCommentForAssistant(document.id, commentId, {
-          temporary: document.temporary,
-        }),
+        deleteCommentForAssistant(document.id, commentId),
     }),
   };
 }

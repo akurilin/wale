@@ -38,7 +38,6 @@ import {
 
 export type RunCommentAssistantInput = {
   commentId: string;
-  temporary?: boolean;
   highlightedText?: string;
   model?: string;
 };
@@ -74,16 +73,15 @@ export type RunCommentAssistantResult =
  */
 export async function runCommentAssistant({
   commentId,
-  temporary = false,
   highlightedText: requestedHighlight,
   model: requestedModel,
 }: RunCommentAssistantInput): Promise<RunCommentAssistantResult> {
-  const comment = await readComment(commentId, { temporary });
+  const comment = await readComment(commentId);
   if (!comment) {
     return { ok: false, status: 404, error: "Comment not found." };
   }
 
-  const record = await readDocumentRecord(comment.documentId, { temporary });
+  const record = await readDocumentRecord(comment.documentId);
   if (!record) {
     return { ok: false, status: 404, error: "Document not found." };
   }
@@ -97,7 +95,7 @@ export async function runCommentAssistant({
       ? requestedHighlight
       : comment.quotedText;
 
-  const settings = await readAppSettings({ temporary }).catch(
+  const settings = await readAppSettings().catch(
     () => DEFAULT_APP_SETTINGS,
   );
   const resolvedTier = resolveDocumentModelTier(record.meta, settings);
@@ -119,7 +117,7 @@ export async function runCommentAssistant({
   let documentEdited = false;
 
   const { read_document, edit_document } = buildDocumentTools(
-    { id: comment.documentId, temporary },
+    { id: comment.documentId },
     {
       onDocumentEdited: () => {
         documentEdited = true;
@@ -236,7 +234,7 @@ export async function runCommentAssistant({
       initialInstructions: instructions,
     }),
     onEnd: createUsageRecorder({
-      document: { id: comment.documentId, temporary },
+      document: { id: comment.documentId },
       modelId,
     }),
   });
@@ -257,7 +255,6 @@ export async function runCommentAssistant({
       content: replyText,
       ...(effectiveAppliedEdit ? { edit: effectiveAppliedEdit } : {}),
     },
-    { temporary },
   );
 
   if (!updatedComment) {

@@ -50,7 +50,6 @@ const AssistantSession = ({
   visible,
   editor,
   docId,
-  useTempStorage,
   initialSession,
   initialComposerText,
   selectionText,
@@ -73,7 +72,6 @@ const AssistantSession = ({
   visible: boolean;
   editor: PlateEditor;
   docId: string;
-  useTempStorage: boolean;
   initialSession: PersistedChatSession;
   initialComposerText?: string;
   selectionText?: string;
@@ -134,7 +132,6 @@ const AssistantSession = ({
             modelTier: modelTierRef.current,
             document: {
               id: docId,
-              temporary: useTempStorage,
             },
             ...(currentSelection
               ? {
@@ -215,7 +212,6 @@ const AssistantSession = ({
 export const Assistant = ({
   editor,
   docId,
-  useTempStorage,
   initialChatSessions,
   initialSettings,
   initialModelTier,
@@ -230,7 +226,6 @@ export const Assistant = ({
 }: {
   editor: PlateEditor;
   docId: string;
-  useTempStorage: boolean;
   initialChatSessions: PersistedChatSessions;
   initialSettings: AppSettings;
   initialModelTier: AssistantModelTier;
@@ -267,7 +262,6 @@ export const Assistant = ({
     clearSession,
   } = useMultiSessionPersistence({
     docId,
-    useTempStorage,
     initialChatSessions,
   });
 
@@ -279,7 +273,7 @@ export const Assistant = ({
   useEffect(() => {
     const refreshSettings = () => {
       if (document.visibilityState !== "visible") return;
-      const url = useTempStorage ? "/api/settings?tmp=true" : "/api/settings";
+      const url = "/api/settings";
       fetch(url, { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((data: { settings?: AppSettings } | null) => {
@@ -294,7 +288,7 @@ export const Assistant = ({
       document.removeEventListener("visibilitychange", refreshSettings);
       window.removeEventListener("focus", refreshSettings);
     };
-  }, [useTempStorage]);
+  }, []);
 
   const activeModelId = getModelIdForTier(modelTier, settings);
   const activeThread = getActiveChatThread(sessionsState);
@@ -305,7 +299,6 @@ export const Assistant = ({
       const nextModelId = getModelIdForTier(tier, settings);
 
       const params = new URLSearchParams({ id: docId });
-      if (useTempStorage) params.set("tmp", "true");
 
       fetch(`/api/document/usage?${params.toString()}`, {
         method: "PUT",
@@ -316,7 +309,7 @@ export const Assistant = ({
         }),
       }).catch(() => {});
     },
-    [docId, settings, useTempStorage],
+    [docId, settings],
   );
 
   const registerRuntime = useCallback(
@@ -447,7 +440,6 @@ export const Assistant = ({
             visible={isActive}
             editor={editor}
             docId={docId}
-            useTempStorage={useTempStorage}
             initialSession={thread.session}
             initialComposerText={draftsBySessionIdRef.current.get(thread.id)}
             selectionText={selectionText}

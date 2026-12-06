@@ -11,7 +11,6 @@ import { NextResponse } from "next/server";
 export const GET = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const docId = searchParams.get("docId");
-  const temporary = searchParams.get("tmp") === "true";
   const includeResolved = searchParams.get("includeResolved") === "true";
 
   if (!docId || !isValidDocumentId(docId)) {
@@ -19,7 +18,7 @@ export const GET = withAuth(async (req: Request) => {
   }
 
   try {
-    const comments = await listComments(docId, { temporary, includeResolved });
+    const comments = await listComments(docId, { includeResolved });
     return NextResponse.json(
       { comments },
       { headers: { "cache-control": "no-store" } },
@@ -37,9 +36,6 @@ export const GET = withAuth(async (req: Request) => {
 
 /** Creates a new comment thread anchored to a passage in a document. */
 export const POST = withAuth(async (req: Request) => {
-  const { searchParams } = new URL(req.url);
-  const temporary = searchParams.get("tmp") === "true";
-
   let body: {
     id?: string;
     docId?: string;
@@ -69,7 +65,6 @@ export const POST = withAuth(async (req: Request) => {
       docId: body.docId,
       quotedText: body.quotedText ?? "",
       initialMessage: body.initialMessage,
-      temporary,
     });
     return NextResponse.json({ comment }, { status: 201 });
   } catch (error: unknown) {

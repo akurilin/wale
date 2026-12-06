@@ -50,14 +50,6 @@ export type DocumentRevision = DocumentRevisionSummary & {
   doc: PlateValue;
 };
 
-export type DocumentStorageOptions = {
-  /**
-   * Targets the scratch namespace used by tests and `?tmp=true` URLs instead
-   * of the real workspace. Both live in the same `documents` table.
-   */
-  temporary?: boolean;
-};
-
 export type DocumentSummary = {
   id: string;
   title: string;
@@ -89,10 +81,6 @@ export function generateDocumentId(): string {
 /** Returns true when `id` is a safe, well-formed document identifier. */
 export function isValidDocumentId(id: string): boolean {
   return VALID_ID_RE.test(id);
-}
-
-function isTemporary({ temporary = false }: DocumentStorageOptions): boolean {
-  return temporary;
 }
 
 function normalizeTitle(title?: string): string {
@@ -273,12 +261,11 @@ async function recordConflictDraftRevision(
 async function loadColumn<K extends "doc" | "meta" | "messages">(
   column: K,
   id: string,
-  options: DocumentStorageOptions,
 ): Promise<DocumentRow[K]> {
   const sql = getSql();
   const [row] = await sql<Pick<DocumentRow, K>[]>`
     select ${sql(column)} from documents
-    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
+    where id = ${id} and is_temporary = false and deleted_at is null
     limit 1
   `;
   if (!row) throw new DocumentNotFoundError(id);
@@ -290,43 +277,35 @@ export async function createDocument({
   id = generateDocumentId(),
   title,
   content,
-  temporary = false,
 }: {
   id?: string;
   title?: string;
   content?: unknown;
-  temporary?: boolean;
 } = {}): Promise<DocumentSummary> {
   const sql = getSql();
   const doc = content ? normalizeDocument(content) : createEmptyDocument();
   const cleanTitle = normalizeTitle(title);
 
   const [row] = await sql<DocumentSummary[]>`
-    insert into documents (id, is_temporary, title, doc)
-    values (${id}, ${temporary}, ${cleanTitle}, ${sql.json(doc as never)})
+    insert into documents (id, title, doc)
+    values (${id}, ${cleanTitle}, ${sql.json(doc as never)})
     returning id, title
   `;
   return row;
 }
 
-/** Checks whether a document exists in the requested namespace. */
-export async function documentExists(
-  id: string,
-  options: DocumentStorageOptions = {},
-): Promise<boolean> {
+/** Checks whether a document exists. */
+export async function documentExists(id: string): Promise<boolean> {
   const sql = getSql();
   const rows = await sql`
     select 1 from documents
-    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
+    where id = ${id} and is_temporary = false and deleted_at is null
   `;
   return rows.length > 0;
 }
 
 /** Loads a document's ID, title, Plate value, metadata, and persisted chat session in one query. */
-export async function readDocumentRecord(
-  id: string,
-  options: DocumentStorageOptions = {},
-): Promise<{
+export async function readDocumentRecord(id: string): Promise<{
   id: string;
   title: string;
   value: PlateValue;
@@ -340,7 +319,7 @@ export async function readDocumentRecord(
     Pick<DocumentRow, "id" | "title" | "doc" | "meta" | "messages">[]
   >`
     select id, title, doc, meta, messages from documents
-    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
+    where id = ${id} and is_temporary = false and deleted_at is null
     limit 1
   `;
   if (!row) return null;
@@ -358,37 +337,27 @@ export async function readDocumentRecord(
 }
 
 /** Returns a document's normalized Plate value. */
-export async function readDocumentValue(
-  id: string,
-  options: DocumentStorageOptions = {},
-): Promise<PlateValue> {
-  const doc = await loadColumn("doc", id, options);
+export async function readDocumentValue(id: string): Promise<PlateValue> {
+  const doc = await loadColumn("doc", id);
   return normalizeDocument(doc);
 }
 
 /** Returns a document's Plate JSON as a pretty-printed string. */
-export async function readDocument(
-  id: string,
-  options: DocumentStorageOptions = {},
-): Promise<string> {
-  return serializeDoc(await readDocumentValue(id, options));
+export async function readDocument(id: string): Promise<string> {
+  return serializeDoc(await readDocumentValue(id));
 }
 
 /** Returns a document's metadata (token usage, selected model). */
-export async function readDocumentMeta(
-  id: string,
-  options: DocumentStorageOptions = {},
-): Promise<DocumentMeta> {
-  return loadColumn("meta", id, options);
+export async function readDocumentMeta(id: string): Promise<DocumentMeta> {
+  return loadColumn("meta", id);
 }
 
 /** Append to History only. A snapshot must never update the live article. */
 export async function archiveConflictDraft(
   id: string,
   draft: unknown,
-  options: DocumentStorageOptions,
 ) {
-  await withLockedDocument(id, options, async ({ title, tx }) => {
+  await withLockedDocument(id, {}, async ({ title, tx }) => {
     await recordConflictDraftRevision(tx, {
       documentId: id,
       title,
@@ -417,7 +386,7 @@ export type WriteDocumentResult =
 export async function writeDocument(
   id: string,
   content: unknown,
-  options: DocumentStorageOptions & {
+  options: {
     revisionReason?: RevisionReason;
     expectedRevision?: string;
     applyComments?: (tx: DbTransaction) => Promise<void>;
@@ -480,19 +449,18 @@ export type DbTransaction = TransactionSql;
  */
 export async function withLockedDocument<T>(
   id: string,
-  options: DocumentStorageOptions & { revisionReason?: RevisionReason },
+  options: { revisionReason?: RevisionReason },
   fn: (ctx: {
     doc: PlateValue;
     title: string;
     tx: DbTransaction;
   }) => Promise<{ nextDoc?: PlateValue; result: T }>,
 ): Promise<T> {
-  const temporary = isTemporary(options);
   const revisionReason = options.revisionReason ?? "autosave";
   return getSql().begin(async (tx) => {
     const [row] = await tx<Pick<DocumentRow, "title" | "doc">[]>`
       select title, doc from documents
-      where id = ${id} and is_temporary = ${temporary} and deleted_at is null
+      where id = ${id} and is_temporary = false and deleted_at is null
       for update
     `;
     if (!row) throw new DocumentNotFoundError(id);
@@ -512,7 +480,7 @@ export async function withLockedDocument<T>(
       await tx`
         update documents
         set doc = ${tx.json(normalized as never)}, updated_at = now()
-        where id = ${id} and is_temporary = ${temporary} and deleted_at is null
+        where id = ${id} and is_temporary = false and deleted_at is null
       `;
     }
 
@@ -526,14 +494,12 @@ export async function withLockedDocument<T>(
  */
 export async function updateDocumentMeta(
   id: string,
-  options: DocumentStorageOptions = {},
   updater: (meta: DocumentMeta) => void,
 ): Promise<void> {
-  const temporary = isTemporary(options);
   await getSql().begin(async (tx) => {
     const [row] = await tx<Pick<DocumentRow, "meta">[]>`
       select meta from documents
-      where id = ${id} and is_temporary = ${temporary} and deleted_at is null
+      where id = ${id} and is_temporary = false and deleted_at is null
       for update
     `;
     if (!row) throw new DocumentNotFoundError(id);
@@ -544,19 +510,17 @@ export async function updateDocumentMeta(
     await tx`
       update documents
       set meta = ${tx.json(meta as never)}, updated_at = now()
-      where id = ${id} and is_temporary = ${temporary} and deleted_at is null
+      where id = ${id} and is_temporary = false and deleted_at is null
     `;
   });
 }
 
 /** Returns every active document's ID and title in creation order. */
-export async function listDocuments(
-  options: DocumentStorageOptions = {},
-): Promise<DocumentSummary[]> {
+export async function listDocuments(): Promise<DocumentSummary[]> {
   const sql = getSql();
   return sql<DocumentSummary[]>`
     select id, title from documents
-    where is_temporary = ${isTemporary(options)} and deleted_at is null
+    where is_temporary = false and deleted_at is null
     order by created_at asc, id asc
   `;
 }
@@ -565,14 +529,13 @@ export async function listDocuments(
 export async function renameDocument(
   id: string,
   newTitle: string,
-  options: DocumentStorageOptions = {},
 ): Promise<DocumentSummary> {
   const sql = getSql();
   const cleanTitle = normalizeTitle(newTitle);
   const [row] = await sql<DocumentSummary[]>`
     update documents
     set title = ${cleanTitle}, updated_at = now()
-    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
+    where id = ${id} and is_temporary = false and deleted_at is null
     returning id, title
   `;
   if (!row) throw new DocumentNotFoundError(id);
@@ -584,35 +547,26 @@ export async function renameDocument(
  * revisions, and comment rows intact for recovery. Throws DocumentNotFoundError
  * if missing or already deleted.
  */
-export async function deleteDocument(
-  id: string,
-  options: DocumentStorageOptions = {},
-): Promise<void> {
+export async function deleteDocument(id: string): Promise<void> {
   const sql = getSql();
   const rows = await sql`
     update documents
     set deleted_at = now(), updated_at = now()
-    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
+    where id = ${id} and is_temporary = false and deleted_at is null
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
 }
 
 /** Returns all persisted AI chat sessions for a document. */
-export async function readDocumentChatSessions(
-  id: string,
-  options: DocumentStorageOptions = {},
-): Promise<PersistedChatSessions> {
-  const messages = await loadColumn("messages", id, options);
+export async function readDocumentChatSessions(id: string): Promise<PersistedChatSessions> {
+  const messages = await loadColumn("messages", id);
   return normalizePersistedChatSessions(messages);
 }
 
 /** Returns a document's active persisted AI chat session. */
-export async function readDocumentChatSession(
-  id: string,
-  options: DocumentStorageOptions = {},
-): Promise<PersistedChatSession> {
-  const sessions = await readDocumentChatSessions(id, options);
+export async function readDocumentChatSession(id: string): Promise<PersistedChatSession> {
+  const sessions = await readDocumentChatSessions(id);
   return getActiveChatSession(sessions);
 }
 
@@ -620,14 +574,13 @@ export async function readDocumentChatSession(
 export async function writeDocumentChatSessions(
   id: string,
   sessions: PersistedChatSessions,
-  options: DocumentStorageOptions = {},
 ): Promise<void> {
   const sql = getSql();
   const payload = serializeChatSessionsForDb(sessions);
   const rows = await sql`
     update documents
     set messages = ${sql.json(payload as never)}, updated_at = now()
-    where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
+    where id = ${id} and is_temporary = false and deleted_at is null
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
@@ -637,21 +590,19 @@ export async function writeDocumentChatSessions(
 export async function writeDocumentChatSession(
   id: string,
   session: PersistedChatSession,
-  options: DocumentStorageOptions = {},
 ): Promise<void> {
   await writeDocumentChatSessions(
     id,
     normalizePersistedChatSessions(session),
-    options,
   );
 }
 
 /** Lists recent saved revisions for an active document (newest first). */
 export async function listDocumentRevisions(
   id: string,
-  options: DocumentStorageOptions & { limit?: number } = {},
+  options: { limit?: number } = {},
 ): Promise<DocumentRevisionSummary[]> {
-  if (!(await documentExists(id, options))) {
+  if (!(await documentExists(id))) {
     throw new DocumentNotFoundError(id);
   }
   const sql = getSql();
@@ -670,9 +621,8 @@ export async function listDocumentRevisions(
 export async function readDocumentRevision(
   id: string,
   revisionId: number,
-  options: DocumentStorageOptions = {},
 ): Promise<DocumentRevision | null> {
-  if (!(await documentExists(id, options))) {
+  if (!(await documentExists(id))) {
     throw new DocumentNotFoundError(id);
   }
   const sql = getSql();
@@ -697,11 +647,10 @@ export async function readDocumentRevision(
 export async function restoreDocumentRevision(
   id: string,
   revisionId: number,
-  options: DocumentStorageOptions = {},
 ): Promise<PlateValue | null> {
   return withLockedDocument<PlateValue | null>(
     id,
-    { ...options, revisionReason: "restore" },
+    { revisionReason: "restore" },
     async ({ tx }) => {
       const [row] = await tx<Pick<RevisionRow, "doc">[]>`
         select doc from document_revisions
@@ -739,18 +688,15 @@ export type ExportableDocument = {
 };
 
 /** Loads all active documents and their non-deleted comments for backup export. */
-export async function listDocumentsForExport(
-  options: DocumentStorageOptions = {},
-): Promise<ExportableDocument[]> {
+export async function listDocumentsForExport(): Promise<ExportableDocument[]> {
   const sql = getSql();
-  const temporary = isTemporary(options);
 
   const docRows = await sql<
     (DocumentRow & { created_at: Date | string; updated_at: Date | string })[]
   >`
     select id, title, doc, meta, messages, created_at, updated_at
     from documents
-    where is_temporary = ${temporary} and deleted_at is null
+    where is_temporary = false and deleted_at is null
     order by created_at asc, id asc
   `;
 
@@ -770,7 +716,7 @@ export async function listDocumentsForExport(
     select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
     from document_comments c
     join documents d on d.id = c.document_id
-    where d.is_temporary = ${temporary}
+    where d.is_temporary = false
       and d.deleted_at is null
       and c.status <> 'deleted'
     order by c.created_at asc, c.id asc
@@ -803,15 +749,6 @@ export async function listDocumentsForExport(
 }
 
 /** Clears all persisted AI chat sessions for a document back to an empty state. */
-export async function clearDocumentChatSession(
-  id: string,
-  options: DocumentStorageOptions = {},
-): Promise<void> {
-  await writeDocumentChatSessions(id, createEmptyChatSessions(), options);
-}
-
-/** Deletes every document in the scratch namespace. */
-export async function clearTemporaryDocuments(): Promise<void> {
-  const sql = getSql();
-  await sql`delete from documents where is_temporary = true`;
+export async function clearDocumentChatSession(id: string): Promise<void> {
+  await writeDocumentChatSessions(id, createEmptyChatSessions());
 }

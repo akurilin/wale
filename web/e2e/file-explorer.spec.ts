@@ -1,13 +1,13 @@
 import { test, expect } from "@playwright/test";
 import {
   createParagraphDocument,
-  resetTemporaryDocuments,
+  resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
 
 test.describe("File Explorer", () => {
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test("displays documents, switches between them, and creates new ones with random IDs", async ({
@@ -16,7 +16,7 @@ test.describe("File Explorer", () => {
     const d1 = await seedDocument(createParagraphDocument("First"), "Morning Pages");
     const d2 = await seedDocument(createParagraphDocument("Second"), "Essay Outline");
 
-    await page.goto(`/d/${d1.id}?tmp=true`);
+    await page.goto(`/d/${d1.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const explorer = page.getByTestId("file-explorer");
@@ -28,7 +28,7 @@ test.describe("File Explorer", () => {
 
     // Switch to the second document
     await explorer.getByText("Essay Outline").click();
-    await page.waitForURL(`**/d/${d2.id}?tmp=true`);
+    await page.waitForURL(`**/d/${d2.id}`);
 
     // Create a brand new document — URL gets a random ID, never `.json`
     await explorer.getByRole("button", { name: /new/i }).click();
@@ -44,7 +44,7 @@ test.describe("File Explorer", () => {
   }) => {
     const doc = await seedDocument(createParagraphDocument("Draft body"), "Untitled");
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const explorer = page.getByTestId("file-explorer");
@@ -71,7 +71,7 @@ test.describe("File Explorer", () => {
     const d1 = await seedDocument(createParagraphDocument("Keep"), "Keep Me");
     const d2 = await seedDocument(createParagraphDocument("Drop"), "Drop Me");
 
-    await page.goto(`/d/${d1.id}?tmp=true`);
+    await page.goto(`/d/${d1.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const explorer = page.getByTestId("file-explorer");

@@ -23,7 +23,6 @@ import {
   splitElementOnBlankLines,
 } from "./split-blocks";
 import {
-  type DocumentStorageOptions,
   getDocumentRevision,
   readDocumentValue,
   withLockedDocument,
@@ -1036,11 +1035,8 @@ function applyOperation(
 }
 
 /** Exposes a revision token and all top-level blocks with stable IDs. */
-export async function readDocumentForAssistant(
-  filename: string,
-  options: DocumentStorageOptions = {},
-): Promise<ReadDocumentForAssistantResult> {
-  const doc = await readDocumentValue(filename, options);
+export async function readDocumentForAssistant(filename: string): Promise<ReadDocumentForAssistantResult> {
+  const doc = await readDocumentValue(filename);
 
   return {
     revision: getRevision(doc),
@@ -1056,11 +1052,10 @@ export async function readDocumentForAssistant(
 export async function editDocument(
   filename: string,
   input: EditDocumentInput,
-  options: DocumentStorageOptions = {},
 ): Promise<EditDocumentResult> {
   return withLockedDocument<EditDocumentResult>(
     filename,
-    { ...options, revisionReason: "assistant" },
+    { revisionReason: "assistant" },
     async ({ doc }) => {
     const currentRevision = getRevision(doc);
 
@@ -1320,12 +1315,11 @@ export async function readCommentsForAssistant(
   docId: string,
   {
     includeResolved = false,
-    temporary = false,
-  }: DocumentStorageOptions & { includeResolved?: boolean } = {},
+  }: { includeResolved?: boolean } = {},
 ): Promise<ReadCommentsForAssistantResult> {
   const [doc, comments] = await Promise.all([
-    readDocumentValue(docId, { temporary }),
-    listComments(docId, { temporary, includeResolved }),
+    readDocumentValue(docId),
+    listComments(docId, { includeResolved }),
   ]);
 
   const anchors = extractCommentAnchors(doc);
@@ -1352,7 +1346,6 @@ export async function readCommentsForAssistant(
 export async function addCommentForAssistant(
   docId: string,
   input: AddCommentInput,
-  options: DocumentStorageOptions = {},
 ): Promise<AddCommentResult> {
   const commentText = input.comment.trim();
   if (!commentText) {
@@ -1361,7 +1354,7 @@ export async function addCommentForAssistant(
 
   return withLockedDocument<AddCommentResult>(
     docId,
-    options,
+    {},
     async ({ doc, tx }) => {
     const nextDoc = structuredClone(doc);
     const block = findBlock(nextDoc, input.blockId);
@@ -1410,7 +1403,6 @@ export async function addCommentForAssistant(
       quotedText: input.quotedText,
       initialMessage: commentText,
       role: "assistant",
-      temporary: options.temporary ?? false,
       tx,
     });
 
@@ -1438,7 +1430,6 @@ export async function replyToCommentForAssistant(
   docId: string,
   commentId: string,
   message: string,
-  options: DocumentStorageOptions = {},
 ): Promise<ReplyToCommentResult> {
   if (commentId.startsWith("rc_")) {
     return {
@@ -1452,7 +1443,7 @@ export async function replyToCommentForAssistant(
     return { ok: false, error: "Reply text cannot be empty." };
   }
 
-  const existing = await readComment(commentId, options);
+  const existing = await readComment(commentId);
   if (!existing || existing.documentId !== docId) {
     return {
       ok: false,
@@ -1463,7 +1454,6 @@ export async function replyToCommentForAssistant(
   const updated = await appendCommentMessage(
     commentId,
     { role: "assistant", content: trimmed },
-    options,
   );
   if (!updated) {
     return {
@@ -1482,7 +1472,6 @@ export async function replyToCommentForAssistant(
 export async function resolveCommentForAssistant(
   docId: string,
   commentId: string,
-  options: DocumentStorageOptions = {},
 ): Promise<ResolveCommentResult> {
   if (commentId.startsWith("rc_")) {
     return {
@@ -1493,10 +1482,9 @@ export async function resolveCommentForAssistant(
   }
   return withLockedDocument<ResolveCommentResult>(
     docId,
-    options,
+    {},
     async ({ doc, tx }) => {
     const updated = await updateCommentStatus(commentId, "resolved", {
-      ...options,
       docId,
       tx,
     });
@@ -1530,7 +1518,6 @@ export async function resolveCommentForAssistant(
 export async function deleteCommentForAssistant(
   docId: string,
   commentId: string,
-  options: DocumentStorageOptions = {},
 ): Promise<DeleteCommentResult> {
   if (commentId.startsWith("rc_")) {
     return {
@@ -1541,10 +1528,9 @@ export async function deleteCommentForAssistant(
   }
   return withLockedDocument<DeleteCommentResult>(
     docId,
-    options,
+    {},
     async ({ doc, tx }) => {
     const deleted = await deleteComment(commentId, {
-      ...options,
       docId,
       tx,
     });

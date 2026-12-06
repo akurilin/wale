@@ -29,27 +29,25 @@ export default async function SettingsPage({
   const fromDocParam = getSingleParam(params.from);
   const fromDocId =
     fromDocParam && isValidDocumentId(fromDocParam) ? fromDocParam : undefined;
-  const useTempStorage = getSingleParam(params.tmp) === "true";
 
   await requirePageAuth(
-    settingsPath({ from: fromDocId, tmp: useTempStorage }),
+    settingsPath({ from: fromDocId }),
   );
 
   const [initialSettings, initialModels] = await Promise.all([
-    readAppSettings({ temporary: useTempStorage }),
+    readAppSettings(),
     listToolCapableModels().catch(() => []),
   ]);
 
   const backHref = fromDocId
-    ? docPath(fromDocId, { tmp: useTempStorage })
-    : homePath({ tmp: useTempStorage });
+    ? docPath(fromDocId)
+    : homePath();
 
   return (
     <SettingsPageClient
       initialSettings={initialSettings}
       initialModels={initialModels}
       backHref={backHref}
-      useTempStorage={useTempStorage}
     />
   );
 }

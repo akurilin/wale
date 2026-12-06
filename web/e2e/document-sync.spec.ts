@@ -7,7 +7,7 @@ import {
   createParagraphDocument,
   getNodeText,
   readStoredDocument,
-  resetTemporaryDocuments,
+  resetTestDatabase,
   seedDocument,
   updateSeededDocument,
 } from "./helpers/storage";
@@ -22,7 +22,7 @@ async function getEditorValue(page: Page): Promise<PlateValue> {
 
 test.describe("Document Sync", () => {
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test("autosaves edits automatically without Cmd+S and flushes when switching documents", async ({
@@ -31,7 +31,7 @@ test.describe("Document Sync", () => {
     const d1 = await seedDocument(createEmptyDocument(), "Autosave Doc");
     const d2 = await seedDocument(createParagraphDocument("Doc B"), "Other Doc");
 
-    await page.goto(`/d/${d1.id}?tmp=true`);
+    await page.goto(`/d/${d1.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const editor = page.getByTestId("plate-editor");
@@ -49,7 +49,7 @@ test.describe("Document Sync", () => {
     // Type more and immediately switch files — should flush with no warning modal
     await page.keyboard.type(" Final thought.");
     await page.getByTestId("file-explorer").getByText("Other Doc").click();
-    await page.waitForURL(`**/d/${d2.id}?tmp=true`);
+    await page.waitForURL(`**/d/${d2.id}`);
 
     await expect(async () => {
       const stored = await readStoredDocument(d1.id);
@@ -61,7 +61,7 @@ test.describe("Document Sync", () => {
     page,
   }) => {
     const doc = await seedDocument(createEmptyDocument(), "Reload Test");
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await updateSeededDocument(
@@ -77,7 +77,7 @@ test.describe("Document Sync", () => {
 
   test("Cmd+S save does not trigger redundant reload", async ({ page }) => {
     const doc = await seedDocument(createEmptyDocument(), "No Loop Test");
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const editor = page.getByTestId("plate-editor");
@@ -100,7 +100,7 @@ test.describe("Document Sync", () => {
   test("nonexistent document id shows empty state instead of the editor", async ({
     page,
   }) => {
-    await page.goto("/d/missingdocid123?tmp=true");
+    await page.goto("/d/missingdocid123");
 
     await expect(page.getByTestId("plate-editor")).not.toBeVisible({
       timeout: 3000,
@@ -112,8 +112,8 @@ test.describe("Document Sync", () => {
   }) => {
     const doc = await seedDocument(createEmptyDocument(), "First Essay");
 
-    await page.goto("/?tmp=true");
-    await page.waitForURL(`**/d/${doc.id}?tmp=true`);
+    await page.goto("/");
+    await page.waitForURL(`**/d/${doc.id}`);
 
     expect(page.url()).toContain(`/d/${doc.id}`);
   });
@@ -125,16 +125,15 @@ test.describe("Document Sync", () => {
     const id = "selkeep00001";
     await sql`delete from documents where id = ${id}`;
     await sql`
-      insert into documents (id, is_temporary, title, doc)
+      insert into documents (id, title, doc)
       values (
         ${id},
-        true,
         'Legacy Missing ID',
         ${sql.json([{ type: "p", children: [{ text: "Paragraph missing an id field in Postgres." }] }])}
       )
     `;
 
-    await page.goto(`/d/${id}?tmp=true`);
+    await page.goto(`/d/${id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const paragraph = page.locator('[data-testid="plate-editor"] p').first();
@@ -152,7 +151,7 @@ test.describe("Document Sync", () => {
     // Wait for a real poll so this still tests selection when the interval changes.
     const poll = await page.waitForResponse(
       (res) => res.request().method() === "GET" &&
-        res.url().includes(`/api/document?id=${id}&`),
+        res.url().includes(`/api/document?id=${id}`),
     );
     await poll.finished();
     const NOT_MODIFIED = 304;
@@ -174,9 +173,9 @@ test.describe("Document Sync", () => {
 
     const tab2 = await context.newPage();
     try {
-      await page.goto(`/d/${doc.id}?tmp=true`);
+      await page.goto(`/d/${doc.id}`);
       await page.waitForFunction(() => !!window.waleEditor);
-      await tab2.goto(`/d/${doc.id}?tmp=true`);
+      await tab2.goto(`/d/${doc.id}`);
       await tab2.waitForFunction(() => !!window.waleEditor);
 
       // Edit in Tab 1 -> Tab 2 reflects it automatically without reload
@@ -221,7 +220,7 @@ test.describe("Document Sync", () => {
 
     // Direct PUT without If-Match must be rejected with 428
     const missingPrecondition = await request.put(
-      `/api/document?id=${doc.id}&tmp=true`,
+      `/api/document?id=${doc.id}`,
       {
         headers: { origin: "http://localhost:3100" },
         data: { content: createParagraphDocument("Unchecked write.") },
@@ -231,15 +230,15 @@ test.describe("Document Sync", () => {
 
     const tab2 = await context.newPage();
     try {
-      await page.goto(`/d/${doc.id}?tmp=true`);
+      await page.goto(`/d/${doc.id}`);
       await page.waitForFunction(() => !!window.waleEditor);
-      await tab2.goto(`/d/${doc.id}?tmp=true`);
+      await tab2.goto(`/d/${doc.id}`);
       await tab2.waitForFunction(() => !!window.waleEditor);
 
       // Simulate Tab 2 being backgrounded / unable to pull before typing
       let blockTab2Gets = true;
       let failBackup = true;
-      const historyUrl = `**/api/document/revisions?id=${doc.id}&tmp=true`;
+      const historyUrl = `**/api/document/revisions?id=${doc.id}`;
       await tab2.route(historyUrl, async (route) => {
         if (failBackup && route.request().method() === "POST") {
           await route.abort();
@@ -252,7 +251,7 @@ test.describe("Document Sync", () => {
       const pending = new Promise<void>((resolve) => {
         release = resolve;
       });
-      await tab2.route(`**/api/document?id=${doc.id}&tmp=true`, async (route) => {
+      await tab2.route(`**/api/document?id=${doc.id}`, async (route) => {
         if (route.request().method() === "PUT") await pending;
         if (route.request().method() === "GET" && blockTab2Gets) {
           await route.abort();
@@ -313,7 +312,7 @@ test.describe("Document Sync", () => {
       );
 
       const revRes = await request.get(
-        `/api/document/revisions?id=${doc.id}&tmp=true`,
+        `/api/document/revisions?id=${doc.id}`,
       );
       expect(revRes.ok()).toBe(true);
       const revJson = (await revRes.json()) as {
@@ -361,7 +360,7 @@ test.describe("Document Sync", () => {
 
       // And Tab 1's displaced version was also snapshotted in History
       const revRes2 = await request.get(
-        `/api/document/revisions?id=${doc.id}&tmp=true`,
+        `/api/document/revisions?id=${doc.id}`,
       );
       const revJson2 = (await revRes2.json()) as {
         revisions: Array<{ reason: string; preview: string }>;

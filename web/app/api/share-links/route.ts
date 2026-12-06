@@ -16,14 +16,13 @@ const createShareLinkSchema = z.object({
 export const GET = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const docId = searchParams.get("docId");
-  const temporary = searchParams.get("tmp") === "true";
 
   if (!docId || !isValidDocumentId(docId)) {
     return NextResponse.json({ error: "Invalid document id." }, { status: 400 });
   }
 
   try {
-    const links = await listShareLinks(docId, { temporary });
+    const links = await listShareLinks(docId);
     return NextResponse.json(
       { links },
       { headers: { "cache-control": "no-store" } },
@@ -41,8 +40,6 @@ export const GET = withAuth(async (req: Request) => {
 
 /** Creates a frozen read-only share snapshot for a document. */
 export const POST = withAuth(async (req: Request) => {
-  const { searchParams } = new URL(req.url);
-  const temporary = searchParams.get("tmp") === "true";
 
   let rawBody: unknown;
   try {
@@ -64,7 +61,6 @@ export const POST = withAuth(async (req: Request) => {
       docId: parsed.data.docId,
       label: parsed.data.label,
       expectedRevision: parsed.data.expectedRevision,
-      temporary,
     });
 
     if (!result.ok) {

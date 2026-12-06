@@ -3,13 +3,13 @@ import {
   createParagraphDocument,
   readStoredChatSession,
   readStoredChatSessions,
-  resetTemporaryDocuments,
+  resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
 
 test.describe("Chat Sessions", () => {
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test("persists per-file chat sessions in Postgres across reloads, follow-ups, and file switches", async ({
@@ -24,7 +24,7 @@ test.describe("Chat Sessions", () => {
       "Essay Two",
     );
 
-    await page.goto(`/d/${d1.id}?tmp=true`);
+    await page.goto(`/d/${d1.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const resetButton = page.getByTestId("reset-session-button");
@@ -67,7 +67,7 @@ test.describe("Chat Sessions", () => {
 
     // Switching to another file starts its own independent session
     await page.getByTestId("file-explorer").getByText("Essay Two").click();
-    await page.waitForURL(`**/d/${d2.id}?tmp=true`);
+    await page.waitForURL(`**/d/${d2.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await expect(page.locator('[data-role="user"]')).toHaveCount(0);
@@ -85,7 +85,7 @@ test.describe("Chat Sessions", () => {
 
     // Switching back to Essay One restores its two-turn session intact
     await page.getByTestId("file-explorer").getByText("Essay One").click();
-    await page.waitForURL(`**/d/${d1.id}?tmp=true`);
+    await page.waitForURL(`**/d/${d1.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await expect(page.locator('[data-role="user"]')).toContainText([
@@ -103,7 +103,7 @@ test.describe("Chat Sessions", () => {
       "Resettable Essay",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const composer = page.locator(".aui-composer-input").first();
@@ -179,7 +179,7 @@ test.describe("Chat Sessions", () => {
       "Multi-Session Essay",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const tabs = page.getByTestId("chat-session-tab");

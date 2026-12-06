@@ -1,13 +1,13 @@
 import { expect, test } from "@playwright/test";
 import {
   createParagraphDocument,
-  resetTemporaryDocuments,
+  resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
 
 test.describe("New Version Update Toast", () => {
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test("shows a non-dismissible refresh toast when a newer version is detected and clears after reload", async ({
@@ -18,7 +18,7 @@ test.describe("New Version Update Toast", () => {
       "Version Check",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // No toast when server version matches the loaded client

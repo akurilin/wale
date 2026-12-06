@@ -26,13 +26,12 @@ function revisionHeaders(revision: string): Record<string, string> {
 /** Returns the raw Plate JSON document for the requested document ID. */
 export const GET = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
-  const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
   if (!id || !isValidDocumentId(id)) {
     return INVALID_ID;
   }
 
   try {
-    const doc = await readDocumentValue(id, { temporary: useTempStorage });
+    const doc = await readDocumentValue(id);
     const revision = getDocumentRevision(doc);
     const headers = revisionHeaders(revision);
     if (req.headers.get("if-none-match") === headers.ETag) {
@@ -64,7 +63,6 @@ export const GET = withAuth(async (req: NextRequest) => {
  */
 export const PUT = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
-  const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
   if (!id || !isValidDocumentId(id)) {
     return INVALID_ID;
   }
@@ -106,11 +104,10 @@ export const PUT = withAuth(async (req: NextRequest) => {
   try {
     let created: DocumentComment[] | undefined;
     const result = await writeDocument(id, body.content, {
-      temporary: useTempStorage,
       expectedRevision,
       applyComments: actions.data.length
         ? async (tx) => {
-            created = await applyCommentActions(actions.data, id, useTempStorage, tx);
+            created = await applyCommentActions(actions.data, id, tx);
           }
         : undefined,
       revisionReason,

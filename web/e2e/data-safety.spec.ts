@@ -5,7 +5,7 @@ import {
   createParagraphDocument,
   getNodeText,
   readStoredDocument,
-  resetTemporaryDocuments,
+  resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
 
@@ -13,7 +13,7 @@ const mod = os.platform() === "darwin" ? "Meta" : "Control";
 
 test.describe("Data Safety & Recovery", () => {
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test("rejects malformed PUT payloads and recovers wiped prose from Version History", async ({
@@ -29,7 +29,7 @@ test.describe("Data Safety & Recovery", () => {
 
     // Malformed payloads (empty array, plain object) must be rejected with 400
     for (const badContent of [[], {}, "not-an-array"]) {
-      const res = await request.put(`/api/document?id=${doc.id}&tmp=true`, {
+      const res = await request.put(`/api/document?id=${doc.id}`, {
         headers: { origin: "http://localhost:3100" },
         data: { content: badContent },
       });
@@ -38,7 +38,7 @@ test.describe("Data Safety & Recovery", () => {
     expect(getNodeText(await readStoredDocument(doc.id))).toBe(originalText);
 
     // Open the document and simulate accidentally wiping the entire text
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const editor = page.getByTestId("plate-editor");
@@ -88,11 +88,11 @@ test.describe("Data Safety & Recovery", () => {
       "Second Doc",
     );
 
-    await page.goto(`/d/${d1.id}?tmp=true`);
+    await page.goto(`/d/${d1.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     let failSaves = true;
-    await page.route(`**/api/document?id=${d1.id}&tmp=true`, async (route) => {
+    await page.route(`**/api/document?id=${d1.id}`, async (route) => {
       if (route.request().method() === "PUT" && failSaves) {
         await route.fulfill({
           status: 500,
@@ -129,7 +129,7 @@ test.describe("Data Safety & Recovery", () => {
     );
 
     await page.getByTestId("file-explorer").getByText("Second Doc").click();
-    await page.waitForURL(`**/d/${d2.id}?tmp=true`);
+    await page.waitForURL(`**/d/${d2.id}`);
   });
 
   test("soft-deletes documents and exports active documents as a zip backup", async ({
@@ -145,7 +145,7 @@ test.describe("Data Safety & Recovery", () => {
       "Archived Article",
     );
 
-    await page.goto(`/d/${kept.id}?tmp=true`);
+    await page.goto(`/d/${kept.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const explorer = page.getByTestId("file-explorer");
@@ -156,7 +156,7 @@ test.describe("Data Safety & Recovery", () => {
     await expect(explorer.getByText("Archived Article")).not.toBeVisible();
 
     // Soft-deleted row is hidden from the API but still preserved in Postgres
-    const docRes = await request.get(`/api/document?id=${deleted.id}&tmp=true`);
+    const docRes = await request.get(`/api/document?id=${deleted.id}`);
     expect(docRes.status()).toBe(404);
 
     const sql = getSql();
@@ -168,7 +168,7 @@ test.describe("Data Safety & Recovery", () => {
 
     // Export backup returns a valid ZIP archive containing only active documents
     await expect(page.getByTestId("export-all-button")).toBeVisible();
-    const exportRes = await request.get("/api/export?tmp=true");
+    const exportRes = await request.get("/api/export");
     expect(exportRes.status()).toBe(200);
     expect(exportRes.headers()["content-type"]).toContain("application/zip");
 

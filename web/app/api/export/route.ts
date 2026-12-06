@@ -2,7 +2,7 @@ import { withAuth } from "@/lib/auth/server";
 import { buildZipBuffer, type ZipEntryInput } from "@/lib/document/export-zip";
 import { plateDocToMarkdown } from "@/lib/document/plate-to-markdown";
 import { listDocumentsForExport } from "@/lib/document/storage";
-import { type NextRequest, NextResponse } from "next/server";
+import { NextResponse } from "next/server";
 
 function slugifyTitle(title: string): string {
   const slug = title
@@ -18,11 +18,9 @@ function slugifyTitle(title: string): string {
  * Markdown (`markdown/*.md`) and lossless JSON (`raw/*.json`, including
  * comments and chat history) plus a `manifest.json`.
  */
-export const GET = withAuth(async (req: NextRequest) => {
-  const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
-
+export const GET = withAuth(async () => {
   try {
-    const docs = await listDocumentsForExport({ temporary: useTempStorage });
+    const docs = await listDocumentsForExport();
     const entries: ZipEntryInput[] = [];
     const manifestDocs: Array<{
       id: string;

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import {
-  resetTemporaryDocuments,
+  resetTestDatabase,
   seedDocument,
   readStoredDocument,
 } from "./helpers/storage";
@@ -42,7 +42,7 @@ async function selectReadOnlyText(page: Page, targetText: string) {
 
 test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test("locks a frozen snapshot, isolates reviewers (including emoji surrogate offsets and denied cross-reviewer mutations), supports owner multi-reviewer triage on /d/[docId]/feedback, and handles deletion/revocation cleanly", async ({
@@ -89,7 +89,7 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     );
 
     // 1. Owner opens editor, creates a locked review link, then edits the live draft
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await page.getByTestId("share-button").click();
@@ -141,7 +141,7 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
 
     // Unauthenticated reviewer cannot access private owner APIs
     const unauthorizedRes = await philContext.request.get(
-      `/api/document?id=${doc.id}&tmp=true`,
+      `/api/document?id=${doc.id}`,
     );
     expect(unauthorizedRes.status()).toBe(401);
 
@@ -252,7 +252,7 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
 
     await page.getByTestId("feedback-button").click();
     await expect(page).toHaveURL(
-      new RegExp(`/d/${doc.id}/feedback\\?tmp=true`),
+      new RegExp(`/d/${doc.id}/feedback`),
     );
 
     const philFilter = page.locator('[data-participant-name="Phil"]');

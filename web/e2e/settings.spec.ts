@@ -5,13 +5,13 @@ import {
 } from "../lib/assistant/model-ids";
 import {
   createParagraphDocument,
-  resetTemporaryDocuments,
+  resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
 
 test.describe("Assistant Model Tiers & Settings", () => {
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test("switches between Fast and Deep tiers and customizes both models in Settings", async ({
@@ -22,7 +22,7 @@ test.describe("Assistant Model Tiers & Settings", () => {
       "Tiered Model Draft",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const fastBtn = page.getByTestId("model-tier-fast");
@@ -50,7 +50,7 @@ test.describe("Assistant Model Tiers & Settings", () => {
 
     // Open Settings directly from the assistant footer button
     await page.getByTestId("assistant-model-settings-button").click();
-    await page.waitForURL(new RegExp(`/settings\\?from=${doc.id}&tmp=true`));
+    await page.waitForURL(new RegExp(`/settings\\?from=${doc.id}`));
 
     const deepPicker = page.getByTestId("deep-model-picker");
     const fastPicker = page.getByTestId("fast-model-picker");
@@ -90,7 +90,7 @@ test.describe("Assistant Model Tiers & Settings", () => {
 
     // Return to the exact document and confirm the toggle reflects both updated models
     await page.getByTestId("settings-back-link").click();
-    await page.waitForURL(`**/d/${doc.id}?tmp=true`);
+    await page.waitForURL(`**/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await expect(page.getByTestId("model-tier-deep")).toHaveAttribute(

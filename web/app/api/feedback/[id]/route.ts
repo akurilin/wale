@@ -30,7 +30,6 @@ const patchFeedbackSchema = z.union([
 /** Owner reply, edit own reply, or resolve/reopen a reviewer's feedback thread. */
 export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
   const { id } = await context.params;
-  const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
   if (!isValidFeedbackCommentId(id)) {
     return NextResponse.json(
@@ -57,9 +56,7 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
   try {
     const data = parsed.data;
     if ("message" in data) {
-      const result = await replyToFeedbackAsOwner(id, data.message, {
-        temporary,
-      });
+      const result = await replyToFeedbackAsOwner(id, data.message);
       if (!result.ok) {
         return NextResponse.json(
           { error: result.error },
@@ -74,7 +71,6 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
         id,
         data.messageId,
         data.content,
-        { temporary },
       );
       if (!comment) {
         return NextResponse.json(
@@ -85,7 +81,7 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
       return NextResponse.json({ comment });
     }
 
-    const comment = await updateFeedbackStatus(id, data.status, { temporary });
+    const comment = await updateFeedbackStatus(id, data.status);
     if (!comment) {
       return NextResponse.json(
         { error: "Feedback thread not found." },
@@ -102,9 +98,8 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
 });
 
 /** Permanently deletes a feedback thread as the owner. */
-export const DELETE = withAuth(async (req: Request, context: RouteContext) => {
+export const DELETE = withAuth(async (_req: Request, context: RouteContext) => {
   const { id } = await context.params;
-  const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
   if (!isValidFeedbackCommentId(id)) {
     return NextResponse.json(
@@ -114,7 +109,7 @@ export const DELETE = withAuth(async (req: Request, context: RouteContext) => {
   }
 
   try {
-    const deleted = await deleteFeedbackCommentAsOwner(id, { temporary });
+    const deleted = await deleteFeedbackCommentAsOwner(id);
     if (!deleted) {
       return NextResponse.json(
         { error: "Feedback thread not found." },

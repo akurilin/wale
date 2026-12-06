@@ -92,11 +92,9 @@ function toOwnerRailThread(
 export function FeedbackPageClient({
   initialPayload,
   backHref,
-  useTempStorage,
 }: {
   initialPayload: DocumentFeedbackPayload;
   backHref: string;
-  useTempStorage: boolean;
 }) {
   const canvasRef = useRef<HTMLDivElement>(null);
   const compact = useSyncExternalStore(
@@ -126,8 +124,6 @@ export function FeedbackPageClient({
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const tmpSuffix = useTempStorage ? "?tmp=true" : "";
-
   const fetchPayload = useCallback(
     async (linkTarget: string | "all", showSpinner = false) => {
       fetchAbortRef.current?.abort();
@@ -141,7 +137,6 @@ export function FeedbackPageClient({
           docId: payload.documentId,
           linkId: linkTarget,
         });
-        if (useTempStorage) params.set("tmp", "true");
         const res = await fetch(`/api/feedback?${params.toString()}`, {
           cache: "no-store",
           signal: controller.signal,
@@ -165,7 +160,7 @@ export function FeedbackPageClient({
         }
       }
     },
-    [payload.documentId, useTempStorage],
+    [payload.documentId],
   );
 
   // Refresh on tab focus / visibility return so new reviewer comments appear.
@@ -215,7 +210,7 @@ export function FeedbackPageClient({
     async (commentId: string, text: string): Promise<boolean> => {
       setActionError(null);
       try {
-        const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
+        const res = await fetch(`/api/feedback/${commentId}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ message: text }),
@@ -235,7 +230,7 @@ export function FeedbackPageClient({
         return false;
       }
     },
-    [patchLocalComment, tmpSuffix],
+    [patchLocalComment],
   );
 
   const handleEditMessage = useCallback(
@@ -246,7 +241,7 @@ export function FeedbackPageClient({
     ): Promise<boolean> => {
       setActionError(null);
       try {
-        const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
+        const res = await fetch(`/api/feedback/${commentId}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ messageId, content }),
@@ -266,14 +261,14 @@ export function FeedbackPageClient({
         return false;
       }
     },
-    [patchLocalComment, tmpSuffix],
+    [patchLocalComment],
   );
 
   const handleUpdateStatus = useCallback(
     async (commentId: string, status: "open" | "resolved") => {
       setActionError(null);
       try {
-        const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
+        const res = await fetch(`/api/feedback/${commentId}`, {
           method: "PATCH",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ status }),
@@ -294,14 +289,14 @@ export function FeedbackPageClient({
         setActionError("Network error while updating thread status.");
       }
     },
-    [patchLocalComment, statusFilter, tmpSuffix],
+    [patchLocalComment, statusFilter],
   );
 
   const handleDelete = useCallback(
     async (commentId: string) => {
       setActionError(null);
       try {
-        const res = await fetch(`/api/feedback/${commentId}${tmpSuffix}`, {
+        const res = await fetch(`/api/feedback/${commentId}`, {
           method: "DELETE",
         });
         if (!res.ok) {
@@ -315,7 +310,7 @@ export function FeedbackPageClient({
         setActionError("Network error while deleting thread.");
       }
     },
-    [removeLocalComment, tmpSuffix],
+    [removeLocalComment],
   );
 
   const linkById = useMemo(
@@ -801,7 +796,6 @@ export function FeedbackPageClient({
         <ShareLinksModal
           docId={payload.documentId}
           docTitle={payload.documentTitle}
-          useTempStorage={useTempStorage}
           onClose={() => {
             setShareModalOpen(false);
             void fetchPayload(selectedLinkId, false);

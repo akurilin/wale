@@ -6,7 +6,7 @@ import {
   getNodeText,
   readStoredChatSession,
   readStoredDocument,
-  resetTemporaryDocuments,
+  resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
 
@@ -47,36 +47,36 @@ async function getEditorValue(page: Page): Promise<PlateValue> {
 
 test.describe("Inline Comments", () => {
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test("retries a failed resolve with its highlight and never shows a closed thread on undo", async ({ page }) => {
     const doc = await seedDocument([{ id: "b1", type: "p", children: [{ text: "Keep this phrase." }] }]);
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
     await selectSubstring(page, "this phrase");
     await page.getByTestId("floating-toolbar").getByRole("button", { name: "Comment" }).click();
     const draft = page.getByTestId("draft-comment-bubble");
     await draft.getByLabel("New comment").fill("Check this");
     let offline = true;
-    await page.route(`**/api/document?id=${doc.id}&tmp=true`, (route) =>
+    await page.route(`**/api/document?id=${doc.id}`, (route) =>
       offline && route.request().method() === "PUT" ? route.abort() : route.continue(),
     );
     await draft.getByRole("button", { name: "Comment", exact: true }).click();
     await expect(page.getByTestId("retry-save-button")).toBeVisible();
     await expect(page.getByText("Check this", { exact: true })).toBeVisible();
-    expect(await listComments(doc.id, { temporary: true })).toHaveLength(0);
+    expect(await listComments(doc.id)).toHaveLength(0);
     offline = false;
     await page.getByTestId("retry-save-button").click();
     await expect(page.getByTestId("save-status")).toHaveText("Saved");
     const resolve = page.getByRole("button", { name: "Resolve comment" });
     await expect(resolve).toBeVisible();
-    const [thread] = await listComments(doc.id, { temporary: true });
+    const [thread] = await listComments(doc.id);
     const mark = `comment_${thread.id}`;
 
     // Matching document content alone cannot authorize a stale thread action.
     const CONFLICT = 409;
-    const stale = await page.request.put(`/api/document?id=${doc.id}&tmp=true`, {
+    const stale = await page.request.put(`/api/document?id=${doc.id}`, {
       headers: { origin: new URL(page.url()).origin, "If-Match": '"stale"' },
       data: {
         content: await readStoredDocument(doc.id),
@@ -90,13 +90,13 @@ test.describe("Inline Comments", () => {
     await resolve.click();
     await expect(page.getByTestId("retry-save-button")).toBeVisible();
     expect(JSON.stringify(await readStoredDocument(doc.id))).toContain(mark);
-    expect(await listComments(doc.id, { temporary: true })).toHaveLength(1);
+    expect(await listComments(doc.id)).toHaveLength(1);
 
     offline = false;
     await page.getByTestId("retry-save-button").click();
     await expect(page.getByTestId("save-status")).toHaveText("Saved");
     expect(JSON.stringify(await readStoredDocument(doc.id))).not.toContain(mark);
-    expect(await listComments(doc.id, { temporary: true })).toHaveLength(0);
+    expect(await listComments(doc.id)).toHaveLength(0);
     await page.getByTestId("plate-editor").click();
     await page.keyboard.press(`${mod}+z`);
     await expect(page.locator("[data-comment-id]")).toHaveCount(0);
@@ -123,7 +123,7 @@ test.describe("Inline Comments", () => {
       "Essay With Comments",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Select a phrase and click Comment from the floating toolbar
@@ -218,7 +218,7 @@ test.describe("Inline Comments", () => {
       "Corner Cases",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Comment on "target"
@@ -304,7 +304,7 @@ test.describe("Inline Comments", () => {
       "Comment Link Essay",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // 1. Mention GitHub profile in the sidebar chat so it persists for this document
@@ -385,7 +385,7 @@ test.describe("Inline Comments", () => {
       "Toggle Rail Essay",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Create a comment so the margin rail appears
@@ -465,7 +465,7 @@ test.describe("Inline Comments", () => {
       "Markdown Comments",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await selectSubstring(page, "buried hook");
@@ -518,7 +518,7 @@ test.describe("Inline Comments", () => {
     }));
 
     const doc = await seedDocument(paragraphs, "Long Essay Scroll Test");
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const canvas = page.getByTestId("editor-canvas");
@@ -631,7 +631,7 @@ test.describe("Inline Comments", () => {
       "Cross-Paragraph Comment Edit",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     await selectSubstring(page, "Nobody gets hired for keeping things boring.");
@@ -679,7 +679,7 @@ test.describe("Inline Comments", () => {
       "Comment Selection Drag Test",
     );
 
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     // Comment the entire paragraph just like the screenshot
@@ -814,7 +814,7 @@ test.describe("Portrait editor", () => {
   test.use({ viewport: { width: 440, height: 956 }, isMobile: true, hasTouch: true });
 
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test("keeps prose full width while switching panels and commenting by touch", async ({ page }) => {
@@ -822,7 +822,7 @@ test.describe("Portrait editor", () => {
       [{ id: "intro", type: "p", children: [{ text: "A very wordy introduction." }] }],
       "A long document title that should leave room for the controls",
     );
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const files = page.getByTestId("file-explorer");

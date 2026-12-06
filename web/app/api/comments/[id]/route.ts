@@ -16,7 +16,6 @@ type RouteContext = {
 /** Appends a user reply, edits an existing user message, or updates status. */
 export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
   const { id } = await context.params;
-  const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
   if (!isValidCommentId(id)) {
     return NextResponse.json({ error: "Invalid comment id." }, { status: 400 });
@@ -44,7 +43,6 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
         id,
         body.messageId,
         body.content,
-        { temporary },
       );
       if (!comment) {
         return NextResponse.json(
@@ -59,7 +57,6 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
       const comment = await appendCommentMessage(
         id,
         { role: "user", content: body.message.trim() },
-        { temporary },
       );
       if (!comment) {
         return NextResponse.json(
@@ -75,7 +72,7 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
       body.status === "resolved" ||
       body.status === "deleted"
     ) {
-      const comment = await updateCommentStatus(id, body.status, { temporary });
+      const comment = await updateCommentStatus(id, body.status);
       if (!comment) {
         return NextResponse.json(
           { error: "Comment not found." },
@@ -98,16 +95,15 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
 });
 
 /** Permanently deletes a comment thread. */
-export const DELETE = withAuth(async (req: Request, context: RouteContext) => {
+export const DELETE = withAuth(async (_req: Request, context: RouteContext) => {
   const { id } = await context.params;
-  const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
   if (!isValidCommentId(id)) {
     return NextResponse.json({ error: "Invalid comment id." }, { status: 400 });
   }
 
   try {
-    const deleted = await deleteComment(id, { temporary });
+    const deleted = await deleteComment(id);
     if (!deleted) {
       return NextResponse.json({ error: "Comment not found." }, { status: 404 });
     }

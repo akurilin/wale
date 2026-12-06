@@ -7,6 +7,7 @@ import {
   verifySessionToken,
 } from "@/lib/auth/session";
 
+const GONE = 410;
 const PUBLIC_PATHS = new Set([
   "/login",
   "/api/health",
@@ -42,6 +43,11 @@ export function proxy(request: NextRequest) {
       { error: "Forbidden origin." },
       { status: 403, headers: { "cache-control": "no-store" } },
     );
+  }
+
+  // Old scratch URLs must never silently open or modify the real workspace.
+  if (request.nextUrl.searchParams.get("tmp") === "true") {
+    return NextResponse.json({ error: "Scratch mode has retired." }, { status: GONE });
   }
 
   if (PUBLIC_PATHS.has(pathname)) {

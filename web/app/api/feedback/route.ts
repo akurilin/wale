@@ -14,7 +14,6 @@ import {
 export const GET = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const docId = searchParams.get("docId");
-  const temporary = searchParams.get("tmp") === "true";
   const countOnly = searchParams.get("countOnly") === "true";
   const linkIdParam = searchParams.get("linkId");
 
@@ -24,7 +23,7 @@ export const GET = withAuth(async (req: Request) => {
 
   if (countOnly) {
     try {
-      const openCount = await countOpenFeedbackForDocument(docId, { temporary });
+      const openCount = await countOpenFeedbackForDocument(docId);
       return NextResponse.json(
         { openCount },
         { headers: { "cache-control": "no-store" } },
@@ -52,7 +51,6 @@ export const GET = withAuth(async (req: Request) => {
 
   try {
     const payload = await readDocumentFeedbackPayload(docId, {
-      temporary,
       selectedLinkId,
     });
     if (!payload) {

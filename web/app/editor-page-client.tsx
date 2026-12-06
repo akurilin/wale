@@ -222,7 +222,6 @@ export function EditorPageClient({
   initialChatSessions,
   initialSettings,
   initialModelTier,
-  useTempStorage,
 }: {
   docId: string;
   initialTitle: string;
@@ -235,7 +234,6 @@ export function EditorPageClient({
   initialChatSessions: PersistedChatSessions;
   initialSettings: AppSettings;
   initialModelTier: AssistantModelTier;
-  useTempStorage: boolean;
 }) {
   const router = useRouter();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -308,7 +306,6 @@ export function EditorPageClient({
   const { clearScrollMemory, flushScrollMemory } = useScrollMemory({
     containerRef: canvasRef,
     docId,
-    useTempStorage,
     layoutHydrated,
   });
 
@@ -387,7 +384,6 @@ export function EditorPageClient({
 
   const refreshComments = useCallback(async () => {
     const params = new URLSearchParams({ docId });
-    if (useTempStorage) params.set("tmp", "true");
     try {
       const res = await fetch(`/api/comments?${params.toString()}`, {
         cache: "no-store",
@@ -402,7 +398,7 @@ export function EditorPageClient({
     } catch {
       // Silently skip transient comment refresh failures
     }
-  }, [docId, editor, useTempStorage]);
+  }, [docId, editor]);
 
   const [initialCanonical] = useState(() => canonicalJsonString(initialValue));
   const lastEditorDocRef = useRef(initialCanonical);
@@ -470,7 +466,6 @@ export function EditorPageClient({
 
   const refreshFeedbackCount = useCallback(async () => {
     const params = new URLSearchParams({ docId, countOnly: "true" });
-    if (useTempStorage) params.set("tmp", "true");
     try {
       const res = await fetch(`/api/feedback?${params.toString()}`, {
         cache: "no-store",
@@ -483,7 +478,7 @@ export function EditorPageClient({
     } catch {
       // Silently skip transient count refresh failures
     }
-  }, [docId, useTempStorage]);
+  }, [docId]);
 
   // Refresh comment threads when returning to this tab so replies added in
   // another tab appear even when the document body itself didn't change.
@@ -521,13 +516,12 @@ export function EditorPageClient({
     onCommentsSaved,
     initialRevision,
     docId,
-    useTempStorage,
     pauseExternalSync: reviewSession !== null,
     onBeforeExternalSync: handleBeforeExternalDocumentSync,
     onExternalSync: handleExternalDocumentSync,
   });
 
-  const checklist = useChecklist(docId, useTempStorage, initialChecklist);
+  const checklist = useChecklist(docId, initialChecklist);
   const saveChecklist = checklist.save;
   const checklistFailed = checklist.status === "error" || checklist.status === "expired";
   const articleStatus =
@@ -598,8 +592,6 @@ export function EditorPageClient({
         .filter((c) => c.status === "open" && activeAnchorIds.has(c.id)),
     [comments, pendingNotes, activeAnchorIds],
   );
-
-  const tmpSuffix = useTempStorage ? "?tmp=true" : "";
 
   const pendingScrollAnchorRef = useRef<{
     blockId: string;
@@ -784,7 +776,7 @@ export function EditorPageClient({
       try {
         if (pendingText && pendingText.trim()) {
           const replyRes = await fetch(
-            `/api/comments/${commentId}${tmpSuffix}`,
+            `/api/comments/${commentId}`,
             {
               method: "PATCH",
               headers: { "content-type": "application/json" },
@@ -809,7 +801,7 @@ export function EditorPageClient({
         const highlightedText = getCommentText(editor, commentId);
 
         const chatRes = await fetch(
-          `/api/comments/${commentId}/chat${tmpSuffix}`,
+          `/api/comments/${commentId}/chat`,
           {
             method: "POST",
             headers: { "content-type": "application/json" },
@@ -874,7 +866,7 @@ export function EditorPageClient({
         });
       }
     },
-    [editor, save, syncFromServer, tmpSuffix],
+    [editor, save, syncFromServer],
   );
 
   const submitDraftComment = useCallback(
@@ -918,7 +910,7 @@ export function EditorPageClient({
 
   const replyToComment = useCallback(
     async (commentId: string, text: string) => {
-      const res = await fetch(`/api/comments/${commentId}${tmpSuffix}`, {
+      const res = await fetch(`/api/comments/${commentId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ message: text }),
@@ -932,7 +924,7 @@ export function EditorPageClient({
         setLayoutVersion((v) => v + 1);
       }
     },
-    [tmpSuffix],
+    [],
   );
 
   const editCommentMessage = useCallback(
@@ -952,7 +944,7 @@ export function EditorPageClient({
       );
       setLayoutVersion((v) => v + 1);
 
-      const res = await fetch(`/api/comments/${commentId}${tmpSuffix}`, {
+      const res = await fetch(`/api/comments/${commentId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ messageId, content }),
@@ -965,7 +957,7 @@ export function EditorPageClient({
         );
       }
     },
-    [tmpSuffix],
+    [],
   );
 
   const closeComment = useCallback(
@@ -1036,28 +1028,28 @@ export function EditorPageClient({
   // Auto-focus the editor only when starting at the top of an article;
   // focusing moves the caret to block 0 and scrolls a restored view back up.
   useEffect(() => {
-    if (readSavedScrollPosition(docId, useTempStorage)) return;
+    if (readSavedScrollPosition(docId)) return;
     try {
       editor.tf.focus();
     } catch {
       // Ignore if the editable DOM is not mounted yet
     }
-  }, [docId, editor, useTempStorage]);
+  }, [docId, editor]);
 
   const navigateToDoc = useCallback(
     (targetId: string) => {
       if (targetId === docId) return;
 
       localStorage.setItem(LAST_DOC_KEY, targetId);
-      router.push(docPath(targetId, { tmp: useTempStorage }));
+      router.push(docPath(targetId));
     },
-    [docId, useTempStorage, router],
+    [docId, router],
   );
 
   const navigateHome = useCallback(() => {
     localStorage.removeItem(LAST_DOC_KEY);
-    router.push(homePath({ tmp: useTempStorage }));
-  }, [useTempStorage, router]);
+    router.push(homePath());
+  }, [router]);
 
   const handleSelectDoc = useCallback(
     async (targetId: string | null) => {
@@ -1120,8 +1112,8 @@ export function EditorPageClient({
       return;
     }
     flushScrollMemory();
-    router.push(feedbackPath(docId, { tmp: useTempStorage }));
-  }, [docId, flushScrollMemory, reviewSession, router, saveArticle, useTempStorage]);
+    router.push(feedbackPath(docId));
+  }, [docId, flushScrollMemory, reviewSession, router, saveArticle]);
 
   const handleOpenSettings = useCallback(async () => {
     setPanel(null);
@@ -1131,8 +1123,8 @@ export function EditorPageClient({
       return;
     }
     flushScrollMemory();
-    router.push(settingsPath({ from: docId, tmp: useTempStorage }));
-  }, [docId, flushScrollMemory, router, saveArticle, useTempStorage]);
+    router.push(settingsPath({ from: docId }));
+  }, [docId, flushScrollMemory, router, saveArticle]);
 
   const handleRetrySave = useCallback(() => {
     void saveArticle().catch(() => {});
@@ -1283,7 +1275,6 @@ export function EditorPageClient({
           >
             <FileExplorer
               activeDocId={docId}
-              useTempStorage={useTempStorage}
               onSelectDoc={handleSelectDoc}
               onRenameActive={setTitle}
               onBeforeDeleteActive={saveArticle}
@@ -1430,7 +1421,6 @@ export function EditorPageClient({
 
         <TokenUsage
           docId={docId}
-          useTempStorage={useTempStorage}
           initialUsage={initialUsage}
           usageVersion={usageVersion}
         />
@@ -1448,7 +1438,6 @@ export function EditorPageClient({
           <Assistant
             editor={editor}
             docId={docId}
-            useTempStorage={useTempStorage}
             initialChatSessions={initialChatSessions}
             initialSettings={initialSettings}
             initialModelTier={initialModelTier}
@@ -1468,7 +1457,6 @@ export function EditorPageClient({
         <DocumentHistoryModal
           docId={docId}
           docTitle={title}
-          useTempStorage={useTempStorage}
           onClose={() => setHistoryOpen(false)}
           onBeforeRestore={preserveDraft}
           onRestored={handleRestoredRevision}
@@ -1479,7 +1467,6 @@ export function EditorPageClient({
         <ShareLinksModal
           docId={docId}
           docTitle={title}
-          useTempStorage={useTempStorage}
           disabledReason={
             conflict
               ? "Resolve the save conflict before creating a review link."

@@ -21,16 +21,13 @@ const INVALID_ID = NextResponse.json(
 export const GET = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
-  const useTempStorage = searchParams.get("tmp") === "true";
 
   if (!id || !isValidDocumentId(id)) {
     return INVALID_ID;
   }
 
   try {
-    const sessions = await readDocumentChatSessions(id, {
-      temporary: useTempStorage,
-    });
+    const sessions = await readDocumentChatSessions(id);
     return NextResponse.json(
       { sessions, session: getActiveChatSession(sessions) },
       { headers: { "cache-control": "no-store" } },
@@ -53,7 +50,6 @@ export const GET = withAuth(async (req: Request) => {
 export const PUT = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
-  const useTempStorage = searchParams.get("tmp") === "true";
 
   if (!id || !isValidDocumentId(id)) {
     return INVALID_ID;
@@ -81,9 +77,7 @@ export const PUT = withAuth(async (req: Request) => {
   }
 
   try {
-    await writeDocumentChatSessions(id, sessions, {
-      temporary: useTempStorage,
-    });
+    await writeDocumentChatSessions(id, sessions);
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
@@ -103,16 +97,13 @@ export const PUT = withAuth(async (req: Request) => {
 export const DELETE = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
-  const useTempStorage = searchParams.get("tmp") === "true";
 
   if (!id || !isValidDocumentId(id)) {
     return INVALID_ID;
   }
 
   try {
-    await clearDocumentChatSession(id, {
-      temporary: useTempStorage,
-    });
+    await clearDocumentChatSession(id);
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {

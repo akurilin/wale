@@ -201,11 +201,9 @@ export function useChatSessionSync({
  */
 export function useMultiSessionPersistence({
   docId,
-  useTempStorage,
   initialChatSessions,
 }: {
   docId: string;
-  useTempStorage: boolean;
   initialChatSessions: PersistedChatSessions;
 }) {
   const [sessionsState, setSessionsState] =
@@ -225,9 +223,8 @@ export function useMultiSessionPersistence({
 
   const buildUrl = useCallback(() => {
     const params = new URLSearchParams({ id: docId });
-    if (useTempStorage) params.set("tmp", "true");
     return `/api/files/messages?${params.toString()}`;
-  }, [docId, useTempStorage]);
+  }, [docId]);
 
   const enqueuePersist = useCallback(
     (next: PersistedChatSessions): Promise<boolean> => {

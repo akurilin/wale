@@ -13,10 +13,8 @@ const LAST_DOC_KEY = "wale:lastOpenedDocId";
  * Shown when no valid document ID is active.
  */
 export function NoFileSelected({
-  useTempStorage,
   autoResolve = true,
 }: {
-  useTempStorage: boolean;
   autoResolve?: boolean;
 }) {
   const router = useRouter();
@@ -25,7 +23,7 @@ export function NoFileSelected({
   const [rightOpen, setRightOpen] = useState(true);
 
   const navigateToDoc = (targetId: string) => {
-    router.replace(docPath(targetId, { tmp: useTempStorage }));
+    router.replace(docPath(targetId));
   };
 
   useEffect(() => {
@@ -36,11 +34,8 @@ export function NoFileSelected({
     async function resolve() {
       const lastDocId = localStorage.getItem(LAST_DOC_KEY);
 
-      const params = new URLSearchParams();
-      if (useTempStorage) params.set("tmp", "true");
-
       try {
-        const res = await fetch(`/api/files?${params.toString()}`);
+        const res = await fetch("/api/files");
         if (res.ok) {
           const { files } = (await res.json()) as { files: DocumentSummary[] };
 
@@ -68,7 +63,7 @@ export function NoFileSelected({
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [useTempStorage, autoResolve]);
+  }, [autoResolve]);
 
   const handleSelectDoc = (targetId: string | null) => {
     if (targetId) navigateToDoc(targetId);
@@ -84,7 +79,7 @@ export function NoFileSelected({
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onToggleRight={() => setRightOpen((v) => !v)}
         onOpenSettings={() =>
-          router.push(settingsPath({ tmp: useTempStorage }))
+          router.push(settingsPath())
         }
       />
       <div className="flex min-h-0 flex-1">
@@ -92,7 +87,6 @@ export function NoFileSelected({
           <div className="w-[220px] max-lg:w-full shrink-0 border-r border-border bg-sidebar">
             <FileExplorer
               activeDocId={null}
-              useTempStorage={useTempStorage}
               onSelectDoc={handleSelectDoc}
             />
           </div>

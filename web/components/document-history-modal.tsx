@@ -37,14 +37,12 @@ function formatTimestamp(iso: string): string {
 export function DocumentHistoryModal({
   docId,
   docTitle,
-  useTempStorage,
   onClose,
   onBeforeRestore,
   onRestored,
 }: {
   docId: string;
   docTitle: string;
-  useTempStorage: boolean;
   onClose: () => void;
   onBeforeRestore?: () => Promise<void>;
   onRestored: (doc: Value, revision: string) => void;
@@ -60,13 +58,12 @@ export function DocumentHistoryModal({
   const buildUrl = useCallback(
     (revisionId?: number) => {
       const params = new URLSearchParams({ id: docId });
-      if (useTempStorage) params.set("tmp", "true");
       if (revisionId !== undefined) {
         params.set("revisionId", String(revisionId));
       }
       return `/api/document/revisions?${params.toString()}`;
     },
-    [docId, useTempStorage],
+    [docId],
   );
 
   // Close on Escape

@@ -1,14 +1,14 @@
 import { expect, test } from "@playwright/test";
-import { resetTemporaryDocuments, seedDocument } from "./helpers/storage";
+import { resetTestDatabase, seedDocument } from "./helpers/storage";
 
 test.afterEach(async () => {
-  await resetTemporaryDocuments();
+  await resetTestDatabase();
 });
 
 test("keeps the checklist with its article across navigation and phone reloads", async ({ page }) => {
   const essay = await seedDocument(undefined, "A working title");
   await seedDocument(undefined, "Second essay");
-  await page.goto(`/d/${essay.id}?tmp=true`);
+  await page.goto(`/d/${essay.id}`);
   await page.waitForFunction(() => !!window.waleEditor);
 
   const trigger = page.getByRole("button", { name: /^Checklist \(/ });
@@ -33,7 +33,7 @@ test("keeps the checklist with its article across navigation and phone reloads",
   await expect(panel.getByText("Rethink the title")).toHaveCount(0);
 
   await files.getByText("A working title").click();
-  await page.waitForURL(`**/d/${essay.id}?tmp=true`);
+  await page.waitForURL(`**/d/${essay.id}`);
   await page.setViewportSize({ width: 440, height: 956 });
   await page.reload();
   await page.waitForFunction(() => !!window.waleEditor);

@@ -33,7 +33,6 @@ function formatTimestamp(iso: string): string {
 export function ShareLinksModal({
   docId,
   docTitle,
-  useTempStorage,
   disabledReason,
   onBeforeCreate,
   onOpenFeedbackPage,
@@ -41,7 +40,6 @@ export function ShareLinksModal({
 }: {
   docId: string;
   docTitle: string;
-  useTempStorage: boolean;
   disabledReason?: string | null;
   /** Flushes unsaved edits and returns the acknowledged server revision. */
   onBeforeCreate?: () => Promise<string | undefined>;
@@ -59,14 +57,11 @@ export function ShareLinksModal({
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const tmpSuffix = useTempStorage ? "?tmp=true" : "";
-
   const loadLinks = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const params = new URLSearchParams({ docId });
-      if (useTempStorage) params.set("tmp", "true");
       const res = await fetch(`/api/share-links?${params.toString()}`, {
         cache: "no-store",
       });
@@ -78,7 +73,7 @@ export function ShareLinksModal({
     } finally {
       setLoading(false);
     }
-  }, [docId, useTempStorage]);
+  }, [docId]);
 
   useEffect(() => {
     void loadLinks();
@@ -114,7 +109,7 @@ export function ShareLinksModal({
     setError(null);
     try {
       const expectedRevision = await onBeforeCreate?.();
-      const res = await fetch(`/api/share-links${tmpSuffix}`, {
+      const res = await fetch(`/api/share-links`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -146,7 +141,7 @@ export function ShareLinksModal({
     setRevokingId(linkId);
     setError(null);
     try {
-      const res = await fetch(`/api/share-links/${linkId}${tmpSuffix}`, {
+      const res = await fetch(`/api/share-links/${linkId}`, {
         method: "PATCH",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ revoke: true }),
@@ -169,7 +164,7 @@ export function ShareLinksModal({
     setDeletingId(linkId);
     setError(null);
     try {
-      const res = await fetch(`/api/share-links/${linkId}${tmpSuffix}`, {
+      const res = await fetch(`/api/share-links/${linkId}`, {
         method: "DELETE",
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);

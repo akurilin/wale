@@ -35,11 +35,10 @@ export default async function DocumentFeedbackPage({
 }) {
   const { docId } = await params;
   const query = await searchParams;
-  const useTempStorage = getSingleParam(query.tmp) === "true";
   const linkParam = getSingleParam(query.link);
 
   await requirePageAuth(
-    feedbackPath(docId, { tmp: useTempStorage, link: linkParam }),
+    feedbackPath(docId, { link: linkParam }),
   );
 
   if (!isValidDocumentId(docId)) {
@@ -54,20 +53,18 @@ export default async function DocumentFeedbackPage({
   }
 
   const payload = await readDocumentFeedbackPayload(docId, {
-    temporary: useTempStorage,
     selectedLinkId,
   });
   if (!payload) {
     notFound();
   }
 
-  const backHref = docPath(docId, { tmp: useTempStorage });
+  const backHref = docPath(docId);
 
   return (
     <FeedbackPageClient
       initialPayload={payload}
       backHref={backHref}
-      useTempStorage={useTempStorage}
     />
   );
 }

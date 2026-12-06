@@ -11,16 +11,6 @@ import { readAppSettings } from "@/lib/settings/storage";
 import { resolveDocumentModelTier } from "@/lib/settings/types";
 import { countOpenFeedbackForDocument } from "@/lib/share/storage";
 
-type DocumentPageSearchParams = Promise<
-  Record<string, string | string[] | undefined>
->;
-
-function getSingleParam(
-  value: string | string[] | undefined,
-): string | undefined {
-  return Array.isArray(value) ? value[0] : value;
-}
-
 export const dynamic = "force-dynamic";
 
 /**
@@ -30,37 +20,31 @@ export const dynamic = "force-dynamic";
  */
 export default async function DocumentEditorPage({
   params,
-  searchParams,
 }: {
   params: Promise<{ docId: string }>;
-  searchParams: DocumentPageSearchParams;
 }) {
   const { docId } = await params;
-  const query = await searchParams;
-  const useTempStorage = getSingleParam(query.tmp) === "true";
 
-  await requirePageAuth(docPath(docId, { tmp: useTempStorage }));
+  await requirePageAuth(docPath(docId));
 
   if (!isValidDocumentId(docId)) {
     return (
-      <NoFileSelected useTempStorage={useTempStorage} autoResolve={false} />
+      <NoFileSelected autoResolve={false} />
     );
   }
 
-  const record = await readDocumentRecord(docId, { temporary: useTempStorage });
+  const record = await readDocumentRecord(docId);
   if (!record) {
     return (
-      <NoFileSelected useTempStorage={useTempStorage} autoResolve={false} />
+      <NoFileSelected autoResolve={false} />
     );
   }
 
   const [initialComments, initialSettings, initialFeedbackCount] =
     await Promise.all([
-      listComments(docId, {
-        temporary: useTempStorage,
-      }),
-      readAppSettings({ temporary: useTempStorage }),
-      countOpenFeedbackForDocument(docId, { temporary: useTempStorage }),
+      listComments(docId),
+      readAppSettings(),
+      countOpenFeedbackForDocument(docId),
     ]);
 
   const initialModelTier = resolveDocumentModelTier(
@@ -82,7 +66,6 @@ export default async function DocumentEditorPage({
       initialChatSessions={record.chatSessions}
       initialSettings={initialSettings}
       initialModelTier={initialModelTier}
-      useTempStorage={useTempStorage}
     />
   );
 }

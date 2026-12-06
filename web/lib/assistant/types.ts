@@ -5,7 +5,8 @@ const invalidAssistantRequestMessage = "Invalid assistant request payload.";
 
 const documentHandleSchema = z.object({
   id: z.string().trim().min(1),
-  temporary: z.boolean().default(false),
+  // Reject old scratch clients before they can write to the main workspace.
+  temporary: z.literal(false).optional(),
 });
 
 // The assistant request can carry focused editor context in addition to chat history.

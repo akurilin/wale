@@ -38,17 +38,9 @@ export function extractRevisionHeader(headers: Headers): string {
 
 /**
  * Builds the canonical document API URL used by the editor and assistant.
- * The `tmp` flag is only present for temporary storage so normal URLs stay short.
  */
-export function getDocumentApiUrl(
-  docId: string,
-  useTempStorage: boolean,
-): string {
+export function getDocumentApiUrl(docId: string): string {
   const searchParams = new URLSearchParams({ id: docId });
-
-  if (useTempStorage) {
-    searchParams.set("tmp", "true");
-  }
 
   return `/api/document?${searchParams.toString()}`;
 }
@@ -64,10 +56,9 @@ function fitsKeepalive(body: string) {
 /** Fetches the latest Plate document and its server revision token. */
 export async function fetchDocumentFromApi(
   docId: string,
-  useTempStorage: boolean,
   knownRevision?: string,
 ): Promise<{ doc: Value; revision: string } | null> {
-  const response = await fetch(getDocumentApiUrl(docId, useTempStorage), {
+  const response = await fetch(getDocumentApiUrl(docId), {
     cache: "no-store",
     headers: knownRevision ? { "If-None-Match": `"${knownRevision}"` } : undefined,
   });
@@ -90,7 +81,6 @@ export async function fetchDocumentFromApi(
 /** Persists the current Plate document through the API route with `If-Match`. */
 export async function saveDocumentToApi(
   docId: string,
-  useTempStorage: boolean,
   content: unknown,
   {
     baseRevision,
@@ -105,7 +95,7 @@ export async function saveDocumentToApi(
   },
 ): Promise<{ revision: string; created: DocumentComment[] }> {
   const body = JSON.stringify({ content, conflictOverride, commentActions });
-  const response = await fetch(getDocumentApiUrl(docId, useTempStorage), {
+  const response = await fetch(getDocumentApiUrl(docId), {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",
@@ -139,11 +129,9 @@ export async function saveDocumentToApi(
 /** Archive edits typed while the rejected save was in flight, without a live write. */
 export async function archiveConflictDraft(
   docId: string,
-  useTempStorage: boolean,
   draft: Value,
 ) {
   const params = new URLSearchParams({ id: docId });
-  if (useTempStorage) params.set("tmp", "true");
   const body = JSON.stringify({ draft });
   const response = await fetch(`/api/document/revisions?${params}`, {
     method: "POST",

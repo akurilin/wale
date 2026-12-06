@@ -5,7 +5,7 @@ import { plateDocToMarkdown } from "../lib/document/plate-to-markdown";
 import {
   createEmptyDocument,
   getNodeText,
-  resetTemporaryDocuments,
+  resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
 
@@ -19,12 +19,12 @@ async function getEditorValue(page: Page): Promise<PlateValue> {
 
 test.describe("Plate Editor", () => {
   test.afterEach(async () => {
-    await resetTemporaryDocuments();
+    await resetTestDatabase();
   });
 
   test.beforeEach(async ({ page }) => {
     const doc = await seedDocument(createEmptyDocument(), "Draft Essay");
-    await page.goto(`/d/${doc.id}?tmp=true`);
+    await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
   });
 
@@ -1103,7 +1103,7 @@ test.describe("Plate Editor", () => {
       "Short Note",
     );
 
-    await page.goto(`/d/${longArticle.id}?tmp=true`);
+    await page.goto(`/d/${longArticle.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
 
     const canvas = page.getByTestId("editor-canvas");
@@ -1172,12 +1172,12 @@ test.describe("Plate Editor", () => {
 
     // Switching to another doc starts at top, and switching back restores scroll
     await page.getByTestId("file-explorer").getByText("Short Note").click();
-    await page.waitForURL(`**/d/${shortArticle.id}?tmp=true`);
+    await page.waitForURL(`**/d/${shortArticle.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
     expect(await getScrollTop()).toBe(0);
 
     await page.getByTestId("file-explorer").getByText("Long Essay").click();
-    await page.waitForURL(`**/d/${longArticle.id}?tmp=true`);
+    await page.waitForURL(`**/d/${longArticle.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
     await page.waitForTimeout(200);
     expect(Math.abs((await getScrollTop()) - targetScroll)).toBeLessThanOrEqual(

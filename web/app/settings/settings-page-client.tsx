@@ -283,12 +283,10 @@ export function SettingsPageClient({
   initialSettings,
   initialModels,
   backHref,
-  useTempStorage,
 }: {
   initialSettings: AppSettings;
   initialModels: CatalogModel[];
   backHref: string;
-  useTempStorage: boolean;
 }) {
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [models, setModels] = useState<CatalogModel[]>(initialModels);
@@ -319,7 +317,7 @@ export function SettingsPageClient({
     setSettings(nextSettings);
     setSaveState("saving");
 
-    const url = useTempStorage ? "/api/settings?tmp=true" : "/api/settings";
+    const url = "/api/settings";
     try {
       const res = await fetch(url, {
         method: "PUT",

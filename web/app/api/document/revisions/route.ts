@@ -29,7 +29,6 @@ function parseRevisionId(raw: unknown): number | null {
  */
 export const GET = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
-  const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
   const revisionIdParam = req.nextUrl.searchParams.get("revisionId");
 
   if (!id || !isValidDocumentId(id)) {
@@ -46,9 +45,7 @@ export const GET = withAuth(async (req: NextRequest) => {
         );
       }
 
-      const revision = await readDocumentRevision(id, revisionId, {
-        temporary: useTempStorage,
-      });
+      const revision = await readDocumentRevision(id, revisionId);
       if (!revision) {
         return NextResponse.json(
           { error: "Revision not found." },
@@ -68,9 +65,7 @@ export const GET = withAuth(async (req: NextRequest) => {
       });
     }
 
-    const revisions = await listDocumentRevisions(id, {
-      temporary: useTempStorage,
-    });
+    const revisions = await listDocumentRevisions(id);
     return NextResponse.json({ revisions });
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
@@ -89,7 +84,6 @@ export const GET = withAuth(async (req: NextRequest) => {
 /** Archives a conflict draft or restores a saved revision. */
 export const POST = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
-  const useTempStorage = req.nextUrl.searchParams.get("tmp") === "true";
 
   if (!id || !isValidDocumentId(id)) {
     return INVALID_ID;
@@ -110,7 +104,7 @@ export const POST = withAuth(async (req: NextRequest) => {
           { status: BAD_REQUEST },
         );
       }
-      await archiveConflictDraft(id, body.draft, { temporary: useTempStorage });
+      await archiveConflictDraft(id, body.draft);
       return NextResponse.json({ ok: true });
     }
 
@@ -122,9 +116,7 @@ export const POST = withAuth(async (req: NextRequest) => {
       );
     }
 
-    const doc = await restoreDocumentRevision(id, revisionId, {
-      temporary: useTempStorage,
-    });
+    const doc = await restoreDocumentRevision(id, revisionId);
     if (!doc) {
       return NextResponse.json(
         { error: "Revision not found." },

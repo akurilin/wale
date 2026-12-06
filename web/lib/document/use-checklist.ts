@@ -11,7 +11,6 @@ const EMPTY_CHECKLIST: Checklist = { tasks: [], notes: "" };
 
 export function useChecklist(
   docId: string,
-  temporary: boolean,
   initial = EMPTY_CHECKLIST,
 ) {
   const [value, setValue] = useState(initial);
@@ -42,7 +41,6 @@ export function useChecklist(
           notes: next.notes === previous.notes ? undefined : next.notes,
         });
         const params = new URLSearchParams({ id: docId });
-        if (temporary) params.set("tmp", "true");
         const response = await fetch(`/api/document/checklist?${params}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
@@ -67,7 +65,7 @@ export function useChecklist(
     } finally {
       saving.current = null;
     }
-  }, [docId, temporary]);
+  }, [docId]);
 
   const autosave = useCallback(() => {
     void save().catch(() => {

@@ -32,14 +32,11 @@ type SyncBroadcastMessage = {
   revision: string;
 };
 
-function createSyncChannel(
-  docId: string,
-  useTempStorage: boolean,
-): BroadcastChannel | null {
+function createSyncChannel(docId: string): BroadcastChannel | null {
   if (typeof BroadcastChannel === "undefined") return null;
   try {
     return new BroadcastChannel(
-      `wale:doc-sync:${useTempStorage ? "tmp" : "prod"}:${docId}`,
+      `wale:doc-sync:prod:${docId}`,
     );
   } catch {
     return null;
@@ -65,7 +62,6 @@ export function useDocumentSync({
   onCommentsSaved,
   initialRevision,
   docId,
-  useTempStorage,
   pauseExternalSync = false,
   onBeforeExternalSync,
   onExternalSync,
@@ -75,7 +71,6 @@ export function useDocumentSync({
   onCommentsSaved: (actions: CommentAction[], created: DocumentComment[]) => void;
   initialRevision: string;
   docId: string;
-  useTempStorage: boolean;
   pauseExternalSync?: boolean;
   onBeforeExternalSync?: (
     prevDoc: Value,
@@ -170,7 +165,7 @@ export function useDocumentSync({
       const current = canonicalJsonString(draft);
       const archived = current === sent
         ? Promise.resolve(sent)
-        : archiveConflictDraft(docId, useTempStorage, draft).then(
+        : archiveConflictDraft(docId, draft).then(
             () => current,
             () => null,
           );
@@ -184,7 +179,7 @@ export function useDocumentSync({
       setConflictError(false);
       setSaveStatus("conflict");
     },
-    [clearPendingTimer, docId, editor, useTempStorage],
+    [clearPendingTimer, docId, editor],
   );
 
   const save = useCallback(
@@ -241,7 +236,6 @@ export function useDocumentSync({
             try {
               const result = await saveDocumentToApi(
                 docId,
-                useTempStorage,
                 content,
                 {
                   baseRevision: baseRevisionRef.current,
@@ -290,7 +284,7 @@ export function useDocumentSync({
       }
       return run;
     },
-    [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, onCommentsSaved, useTempStorage],
+    [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, onCommentsSaved],
   );
 
   const handleChange = useCallback(
@@ -359,7 +353,7 @@ export function useDocumentSync({
             const pollEpoch = epochRef.current;
             let fetched: { doc: Value; revision: string } | null = null;
             try {
-              fetched = await fetchDocumentFromApi(docId, useTempStorage, baseRevisionRef.current);
+              fetched = await fetchDocumentFromApi(docId, baseRevisionRef.current);
             } catch (err) {
               if (err instanceof SessionExpiredError) {
                 setSaveStatus("expired");
@@ -402,7 +396,7 @@ export function useDocumentSync({
       }
       return run;
     },
-    [applyServerDoc, editor, docId, useTempStorage],
+    [applyServerDoc, editor, docId],
   );
 
   // Both Restore and Load latest replace the editor. Retry a failed backup
@@ -412,16 +406,16 @@ export function useDocumentSync({
     if (!active) return save();
     const archived = await active.archived;
     if (archived !== canonicalJsonString(editor.children)) {
-      await archiveConflictDraft(docId, useTempStorage, editor.children);
+      await archiveConflictDraft(docId, editor.children);
     }
-  }, [docId, editor, save, useTempStorage]);
+  }, [docId, editor, save]);
 
   const loadLatestFromConflict = useCallback(async () => {
     if (!conflictRef.current || resolvingConflictRef.current) return;
     resolvingConflictRef.current = true;
     setConflictError(false);
     try {
-      const latest = await fetchDocumentFromApi(docId, useTempStorage);
+      const latest = await fetchDocumentFromApi(docId);
       if (!latest) throw new Error("Could not load latest article.");
       await preserveDraft();
       applyServerDoc(latest.doc, latest.revision, { source: "conflict" });
@@ -431,7 +425,7 @@ export function useDocumentSync({
     } finally {
       resolvingConflictRef.current = false;
     }
-  }, [applyServerDoc, preserveDraft, docId, useTempStorage]);
+  }, [applyServerDoc, preserveDraft, docId]);
 
   /**
    * Resolves a conflict by keeping the local editor draft. Sends the reviewed
@@ -452,7 +446,7 @@ export function useDocumentSync({
     setSaveStatus("saving");
 
     try {
-      const result = await saveDocumentToApi(docId, useTempStorage, content, {
+      const result = await saveDocumentToApi(docId, content, {
         baseRevision: activeConflict.serverRevision,
         conflictOverride: true,
         commentActions: actions.length ? actions : undefined,
@@ -486,11 +480,11 @@ export function useDocumentSync({
     } finally {
       resolvingConflictRef.current = false;
     }
-  }, [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, onCommentsSaved, save, useTempStorage]);
+  }, [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, onCommentsSaved, save]);
 
   // Same-browser cross-tab notification channel
   useEffect(() => {
-    const channel = createSyncChannel(docId, useTempStorage);
+    const channel = createSyncChannel(docId);
     channelRef.current = channel;
     if (!channel) return;
 
@@ -511,7 +505,7 @@ export function useDocumentSync({
       channel.close();
       channelRef.current = null;
     };
-  }, [docId, syncFromServer, useTempStorage]);
+  }, [docId, syncFromServer]);
 
   // Cmd+S / Ctrl+S triggers an immediate silent flush (and blocks browser Save Page)
   useEffect(() => {

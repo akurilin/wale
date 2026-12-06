@@ -58,13 +58,12 @@ export async function runAssistant(request: AssistantRequest) {
   let tier: AssistantModelTier | undefined = request.modelTier;
   let selectedModel: string | undefined;
   if (!request.model || !tier) {
-    const temporary = request.document?.temporary ?? false;
-    const settings = await readAppSettings({ temporary }).catch(
+    const settings = await readAppSettings().catch(
       () => DEFAULT_APP_SETTINGS,
     );
     const meta =
       !tier && request.document
-        ? await readDocumentMeta(request.document.id, { temporary }).catch(
+        ? await readDocumentMeta(request.document.id).catch(
             () => undefined,
           )
         : undefined;

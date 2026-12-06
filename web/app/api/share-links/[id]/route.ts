@@ -24,7 +24,6 @@ const patchShareLinkSchema = z
 /** Renames a share link's private label and/or permanently revokes access. */
 export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
   const { id } = await context.params;
-  const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
   if (!isValidShareLinkId(id)) {
     return NextResponse.json({ error: "Invalid share link id." }, { status: 400 });
@@ -46,7 +45,7 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
   }
 
   try {
-    const link = await updateShareLink(id, parsed.data, { temporary });
+    const link = await updateShareLink(id, parsed.data);
     if (!link) {
       return NextResponse.json(
         { error: "Share link not found." },
@@ -66,16 +65,15 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
 });
 
 /** Permanently deletes a share link, its frozen snapshot, and its comments. */
-export const DELETE = withAuth(async (req: Request, context: RouteContext) => {
+export const DELETE = withAuth(async (_req: Request, context: RouteContext) => {
   const { id } = await context.params;
-  const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
   if (!isValidShareLinkId(id)) {
     return NextResponse.json({ error: "Invalid share link id." }, { status: 400 });
   }
 
   try {
-    const deleted = await deleteShareLink(id, { temporary });
+    const deleted = await deleteShareLink(id);
     if (!deleted) {
       return NextResponse.json(
         { error: "Share link not found." },

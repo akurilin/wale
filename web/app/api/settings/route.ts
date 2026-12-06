@@ -13,10 +13,9 @@ const updateSettingsSchema = z.object({
 });
 
 /** Returns the workspace's persisted assistant model settings. */
-export const GET = withAuth(async (req: NextRequest) => {
-  const temporary = req.nextUrl.searchParams.get("tmp") === "true";
+export const GET = withAuth(async () => {
   try {
-    const settings = await readAppSettings({ temporary });
+    const settings = await readAppSettings();
     return NextResponse.json({ settings });
   } catch {
     return NextResponse.json(
@@ -28,7 +27,6 @@ export const GET = withAuth(async (req: NextRequest) => {
 
 /** Updates workspace-level assistant model settings. */
 export const PUT = withAuth(async (req: NextRequest) => {
-  const temporary = req.nextUrl.searchParams.get("tmp") === "true";
 
   let rawBody: unknown;
   try {
@@ -46,7 +44,7 @@ export const PUT = withAuth(async (req: NextRequest) => {
   }
 
   try {
-    const settings = await updateAppSettings(parsed.data, { temporary });
+    const settings = await updateAppSettings(parsed.data);
     return NextResponse.json({ settings });
   } catch {
     return NextResponse.json(

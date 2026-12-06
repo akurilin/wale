@@ -19,7 +19,6 @@ const changes = z.object({
 
 export const PATCH = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
-  const temporary = req.nextUrl.searchParams.get("tmp") === "true";
   const patch = changes.safeParse(await req.json().catch(() => null));
   if (!id || !isValidDocumentId(id) || !patch.success) {
     return NextResponse.json({ error: "Invalid checklist update." }, { status: BAD_REQUEST });
@@ -28,7 +27,7 @@ export const PATCH = withAuth(async (req: NextRequest) => {
   try {
     // Merge under the existing document lock so writing a note on one
     // device preserves tasks added from another.
-    await updateDocumentMeta(id, { temporary }, (meta) => {
+    await updateDocumentMeta(id, (meta) => {
       const current = meta.checklist;
       const tasks = new Map(current?.tasks.map((task) => [task.id, task]));
       for (const task of patch.data.tasks) tasks.set(task.id, task);

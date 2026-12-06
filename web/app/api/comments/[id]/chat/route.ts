@@ -22,7 +22,6 @@ const commentChatBodySchema = z.object({
  */
 export const POST = withAuth(async (req: Request, context: RouteContext) => {
   const { id } = await context.params;
-  const temporary = new URL(req.url).searchParams.get("tmp") === "true";
 
   if (!isValidCommentId(id)) {
     return NextResponse.json({ error: "Invalid comment id." }, { status: 400 });
@@ -52,7 +51,6 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
   try {
     const outcome = await runCommentAssistant({
       commentId: id,
-      temporary,
       highlightedText: parsed.data.highlightedText,
       model: parsed.data.model,
     });

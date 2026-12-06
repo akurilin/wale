@@ -5,23 +5,16 @@ import {
   normalizeAppSettings,
 } from "./types";
 
-type StorageOptions = {
-  temporary?: boolean;
-};
-
 /**
  * Reads workspace settings from Postgres, filling any missing fields with
  * defaults so new settings roll out cleanly without requiring backfills.
  */
-export async function readAppSettings(
-  options: StorageOptions = {},
-): Promise<AppSettings> {
-  const isTemporary = options.temporary ?? false;
+export async function readAppSettings(): Promise<AppSettings> {
   const sql = getSql();
   const rows = await sql<{ settings: unknown }[]>`
     select settings
     from app_settings
-    where is_temporary = ${isTemporary}
+    where is_temporary = false
     limit 1
   `;
 
@@ -42,10 +35,8 @@ export async function updateAppSettings(
       deepModelId?: string;
     };
   },
-  options: StorageOptions = {},
 ): Promise<AppSettings> {
-  const isTemporary = options.temporary ?? false;
-  const current = await readAppSettings({ temporary: isTemporary });
+  const current = await readAppSettings();
   const next = normalizeAppSettings({
     ...current,
     assistantModels: {
@@ -57,17 +48,11 @@ export async function updateAppSettings(
   const sql = getSql();
   await sql`
     insert into app_settings (is_temporary, settings, updated_at)
-    values (${isTemporary}, ${sql.json(next)}, now())
+    values (false, ${sql.json(next)}, now())
     on conflict (is_temporary) do update
     set settings = excluded.settings,
         updated_at = now()
   `;
 
   return next;
-}
-
-/** Resets temporary workspace settings used during `?tmp=true` test runs. */
-export async function clearTemporaryAppSettings(): Promise<void> {
-  const sql = getSql();
-  await sql`delete from app_settings where is_temporary = true`;
 }

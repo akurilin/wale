@@ -24,8 +24,8 @@ export type SavedScrollPosition = {
 
 type ScrollPositionMap = Record<string, SavedScrollPosition>;
 
-function getStorageKey(docId: string, useTempStorage: boolean): string {
-  return `${useTempStorage ? "tmp" : "prod"}:${docId}`;
+function getStorageKey(docId: string): string {
+  return `prod:${docId}`;
 }
 
 function readScrollMap(): ScrollPositionMap {
@@ -62,11 +62,8 @@ function writeScrollMap(map: ScrollPositionMap): void {
   }
 }
 
-export function readSavedScrollPosition(
-  docId: string,
-  useTempStorage: boolean,
-): SavedScrollPosition | null {
-  const entry = readScrollMap()[getStorageKey(docId, useTempStorage)];
+export function readSavedScrollPosition(docId: string): SavedScrollPosition | null {
+  const entry = readScrollMap()[getStorageKey(docId)];
   if (!entry || typeof entry.scrollTop !== "number" || !Number.isFinite(entry.scrollTop)) {
     return null;
   }
@@ -74,11 +71,8 @@ export function readSavedScrollPosition(
   return entry;
 }
 
-export function clearSavedScrollPosition(
-  docId: string,
-  useTempStorage: boolean,
-): void {
-  const key = getStorageKey(docId, useTempStorage);
+export function clearSavedScrollPosition(docId: string): void {
+  const key = getStorageKey(docId);
   const map = readScrollMap();
   if (!(key in map)) return;
   delete map[key];
@@ -87,10 +81,9 @@ export function clearSavedScrollPosition(
 
 function saveScrollPosition(
   docId: string,
-  useTempStorage: boolean,
   position: SavedScrollPosition | null,
 ): void {
-  const key = getStorageKey(docId, useTempStorage);
+  const key = getStorageKey(docId);
   const map = readScrollMap();
   if (!position || position.scrollTop <= 0) {
     if (!(key in map)) return;
@@ -174,12 +167,10 @@ function applySavedScrollPosition(
 export function useScrollMemory({
   containerRef,
   docId,
-  useTempStorage,
   layoutHydrated,
 }: {
   containerRef: RefObject<HTMLDivElement | null>;
   docId: string;
-  useTempStorage: boolean;
   layoutHydrated: boolean;
 }) {
   const pendingRestoreRef = useRef<SavedScrollPosition | null | undefined>(
@@ -204,9 +195,9 @@ export function useScrollMemory({
       // from a disconnected node during unmount cleanup.
       if (!container || !container.isConnected) return;
       dirtyRef.current = false;
-      saveScrollPosition(docId, useTempStorage, captureScrollPosition(container));
+      saveScrollPosition(docId, captureScrollPosition(container));
     },
-    [containerRef, docId, useTempStorage],
+    [containerRef, docId],
   );
 
   const clear = useCallback(() => {
@@ -216,8 +207,8 @@ export function useScrollMemory({
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
     }
-    clearSavedScrollPosition(docId, useTempStorage);
-  }, [docId, useTempStorage]);
+    clearSavedScrollPosition(docId);
+  }, [docId]);
 
   // Restore saved scroll position pre-paint on mount and re-apply once saved
   // panel/width layout hydrates so block wrapping shifts stay anchored.
@@ -226,7 +217,7 @@ export function useScrollMemory({
     if (!container) return;
 
     if (pendingRestoreRef.current === undefined) {
-      pendingRestoreRef.current = readSavedScrollPosition(docId, useTempStorage);
+      pendingRestoreRef.current = readSavedScrollPosition(docId);
     }
 
     const saved = pendingRestoreRef.current;
@@ -242,7 +233,7 @@ export function useScrollMemory({
       pendingRestoreRef.current = null;
       restoredRef.current = true;
     }
-  }, [containerRef, docId, layoutHydrated, useTempStorage]);
+  }, [containerRef, docId, layoutHydrated]);
 
   useEffect(() => {
     const container = containerRef.current;

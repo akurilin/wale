@@ -9,12 +9,10 @@ import {
 import { DocumentNotFoundError } from "@/lib/document/errors";
 import { NextResponse } from "next/server";
 
-/** Returns all documents (`{ id, title }`) in the requested namespace. */
-export const GET = withAuth(async (req: Request) => {
-  const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
-
+/** Returns all documents (`{ id, title }`). */
+export const GET = withAuth(async () => {
   try {
-    const files = await listDocuments({ temporary: useTempStorage });
+    const files = await listDocuments();
     return NextResponse.json({ files });
   } catch {
     return NextResponse.json(
@@ -26,8 +24,6 @@ export const GET = withAuth(async (req: Request) => {
 
 /** Creates a new document with a random ID and optional title. */
 export const POST = withAuth(async (req: Request) => {
-  const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
-
   let body: { title?: string } = {};
   try {
     body = await req.json();
@@ -38,7 +34,6 @@ export const POST = withAuth(async (req: Request) => {
   try {
     const file = await createDocument({
       title: body.title,
-      temporary: useTempStorage,
     });
     return NextResponse.json({ file }, { status: 201 });
   } catch {
@@ -51,8 +46,6 @@ export const POST = withAuth(async (req: Request) => {
 
 /** Renames a document's title by ID. Expects `{ id, title }`. */
 export const PATCH = withAuth(async (req: Request) => {
-  const useTempStorage = new URL(req.url).searchParams.get("tmp") === "true";
-
   let body: { id?: string; title?: string };
   try {
     body = await req.json();
@@ -69,9 +62,7 @@ export const PATCH = withAuth(async (req: Request) => {
   }
 
   try {
-    const file = await renameDocument(body.id, body.title, {
-      temporary: useTempStorage,
-    });
+    const file = await renameDocument(body.id, body.title);
     return NextResponse.json({ ok: true, file });
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {
@@ -88,14 +79,13 @@ export const PATCH = withAuth(async (req: Request) => {
 export const DELETE = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
-  const useTempStorage = searchParams.get("tmp") === "true";
 
   if (!id || !isValidDocumentId(id)) {
     return NextResponse.json({ error: "Invalid document id." }, { status: 400 });
   }
 
   try {
-    await deleteDocument(id, { temporary: useTempStorage });
+    await deleteDocument(id);
     return NextResponse.json({ ok: true });
   } catch (error: unknown) {
     if (error instanceof DocumentNotFoundError) {

@@ -5,7 +5,6 @@ import { DocumentNotFoundError } from "./errors";
 import {
   type DbTransaction,
   documentExists,
-  type DocumentStorageOptions,
 } from "./storage";
 
 export type CommentStatus = "open" | "resolved" | "deleted";
@@ -63,10 +62,9 @@ export type CommentAction = z.infer<typeof commentActionsSchema>[number];
 export async function applyCommentActions(
   actions: CommentAction[],
   docId: string,
-  temporary: boolean,
   tx: DbTransaction,
 ) {
-  const scope = { docId, temporary, tx };
+  const scope = { docId, tx };
   const created: DocumentComment[] = [];
   for (const action of actions) {
     if (action.type === "create") {
@@ -122,10 +120,9 @@ export async function listComments(
   docId: string,
   {
     includeResolved = false,
-    temporary = false,
-  }: DocumentStorageOptions & { includeResolved?: boolean } = {},
+  }: { includeResolved?: boolean } = {},
 ): Promise<DocumentComment[]> {
-  if (!(await documentExists(docId, { temporary }))) {
+  if (!(await documentExists(docId))) {
     throw new DocumentNotFoundError(docId);
   }
 
@@ -147,18 +144,14 @@ export async function listComments(
   return rows.map(toComment);
 }
 
-/** Reads a single comment thread by ID (scoped to the document namespace). */
-export async function readComment(
-  commentId: string,
-  options: DocumentStorageOptions = {},
-): Promise<DocumentComment | null> {
+/** Reads a single comment thread by ID. */
+export async function readComment(commentId: string): Promise<DocumentComment | null> {
   const sql = getSql();
-  const temporary = options.temporary ?? false;
   const [row] = await sql<CommentRow[]>`
     select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
     from document_comments c
     join documents d on d.id = c.document_id
-    where c.id = ${commentId} and d.is_temporary = ${temporary} and d.deleted_at is null
+    where c.id = ${commentId} and d.is_temporary = false and d.deleted_at is null
     limit 1
   `;
 
@@ -172,7 +165,6 @@ export async function createComment({
   quotedText,
   initialMessage,
   role = "user",
-  temporary = false,
   tx,
 }: {
   id?: string;
@@ -180,10 +172,9 @@ export async function createComment({
   quotedText: string;
   initialMessage: string;
   role?: "user" | "assistant";
-  temporary?: boolean;
   tx?: DbTransaction;
 }): Promise<DocumentComment> {
-  if (!tx && !(await documentExists(docId, { temporary }))) {
+  if (!tx && !(await documentExists(docId))) {
     throw new DocumentNotFoundError(docId);
   }
 
@@ -214,9 +205,7 @@ export async function appendCommentMessage(
     id?: string;
     createdAt?: string;
   },
-  options: DocumentStorageOptions = {},
 ): Promise<DocumentComment | null> {
-  const temporary = options.temporary ?? false;
   const fullMessage: CommentMessage = {
     id: message.id ?? generateMessageId(),
     role: message.role,
@@ -230,7 +219,7 @@ export async function appendCommentMessage(
       select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
       from document_comments c
       join documents d on d.id = c.document_id
-      where c.id = ${commentId} and d.is_temporary = ${temporary} and d.deleted_at is null
+      where c.id = ${commentId} and d.is_temporary = false and d.deleted_at is null
       for update of c
     `;
     if (!existing) return null;
@@ -256,9 +245,7 @@ export async function updateCommentMessage(
   commentId: string,
   messageId: string,
   content: string,
-  options: DocumentStorageOptions = {},
 ): Promise<DocumentComment | null> {
-  const temporary = options.temporary ?? false;
   const trimmed = content.trim();
   if (!trimmed) return null;
 
@@ -267,7 +254,7 @@ export async function updateCommentMessage(
       select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
       from document_comments c
       join documents d on d.id = c.document_id
-      where c.id = ${commentId} and d.is_temporary = ${temporary} and d.deleted_at is null
+      where c.id = ${commentId} and d.is_temporary = false and d.deleted_at is null
       for update of c
     `;
     if (!existing) return null;
@@ -301,10 +288,9 @@ export async function updateCommentMessage(
 export async function updateCommentStatus(
   commentId: string,
   status: CommentStatus,
-  options: DocumentStorageOptions & { docId?: string; tx?: DbTransaction } = {},
+  options: { docId?: string; tx?: DbTransaction } = {},
 ): Promise<DocumentComment | null> {
   const db = options.tx ?? getSql();
-  const temporary = options.temporary ?? false;
 
   const [updated] = options.docId
     ? await db<CommentRow[]>`
@@ -314,7 +300,7 @@ export async function updateCommentStatus(
         where c.id = ${commentId}
           and c.document_id = ${options.docId}
           and d.id = c.document_id
-          and d.is_temporary = ${temporary}
+          and d.is_temporary = false
           and d.deleted_at is null
         returning c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
       `
@@ -324,7 +310,7 @@ export async function updateCommentStatus(
         from documents d
         where c.id = ${commentId}
           and d.id = c.document_id
-          and d.is_temporary = ${temporary}
+          and d.is_temporary = false
           and d.deleted_at is null
         returning c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
       `;
@@ -335,10 +321,9 @@ export async function updateCommentStatus(
 /** Permanently deletes a comment thread row. */
 export async function deleteComment(
   commentId: string,
-  options: DocumentStorageOptions & { docId?: string; tx?: DbTransaction } = {},
+  options: { docId?: string; tx?: DbTransaction } = {},
 ): Promise<boolean> {
   const db = options.tx ?? getSql();
-  const temporary = options.temporary ?? false;
 
   const rows = options.docId
     ? await db`
@@ -347,7 +332,7 @@ export async function deleteComment(
         where c.id = ${commentId}
           and c.document_id = ${options.docId}
           and d.id = c.document_id
-          and d.is_temporary = ${temporary}
+          and d.is_temporary = false
           and d.deleted_at is null
         returning c.id
       `
@@ -356,7 +341,7 @@ export async function deleteComment(
         using documents d
         where c.id = ${commentId}
           and d.id = c.document_id
-          and d.is_temporary = ${temporary}
+          and d.is_temporary = false
           and d.deleted_at is null
         returning c.id
       `;

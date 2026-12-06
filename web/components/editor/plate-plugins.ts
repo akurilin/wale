@@ -40,6 +40,8 @@ import {
   KEYS,
   NodeApi,
   PathApi,
+  PointApi,
+  RangeApi,
   TextApi,
   TrailingBlockPlugin,
   type Point,
@@ -539,6 +541,175 @@ const WaleShortcutsPlugin = createPlatePlugin({
 });
 
 /**
+ * Prevents OS/browser "double-space to insert a period" text substitution
+ * (macOS / iOS / mobile keyboards) from mutating typed spaces into `". "`.
+ *
+ * 1. On `keydown`, when pressing Space right after an existing space in the
+ *    same block, we prevent the native keystroke from reaching the OS text
+ *    substitution engine and insert a literal `" "` directly into Slate.
+ * 2. On `beforeinput`, as a fallback for virtual keyboards or browsers that
+ *    bypass `keydown`, we intercept replacement sequences that turn a trailing
+ *    space into `". "` and insert literal space(s) instead.
+ */
+interface LiteralSpaceState {
+  lastBackspaceKeydownAt: number;
+  deletedSpaceAt: number;
+}
+
+const literalSpaceStates = new WeakMap<SlateEditor, LiteralSpaceState>();
+
+function getLiteralSpaceState(editor: SlateEditor): LiteralSpaceState {
+  let state = literalSpaceStates.get(editor);
+  if (!state) {
+    state = { lastBackspaceKeydownAt: 0, deletedSpaceAt: 0 };
+    literalSpaceStates.set(editor, state);
+  }
+  return state;
+}
+
+function isPrecededBySpaceInBlock(editor: SlateEditor): boolean {
+  const selection = editor.selection;
+  if (!selection || !editor.api.isCollapsed()) return false;
+
+  const point = selection.anchor;
+  const blockEntry = editor.api.block({ at: point });
+  if (!blockEntry) return false;
+
+  const [, blockPath] = blockEntry;
+  const blockStart = editor.api.start(blockPath);
+  if (!blockStart || PointApi.equals(point, blockStart)) return false;
+
+  const prevPoint = editor.api.before(point, { unit: "character" });
+  if (!prevPoint || !PathApi.isDescendant(prevPoint.path, blockPath)) {
+    return false;
+  }
+
+  const prevChar = editor.api.string({ anchor: prevPoint, focus: point });
+  return prevChar === " " || prevChar === "\u00A0";
+}
+
+function getStaticRangeText(targetRange: StaticRange): string | null {
+  try {
+    const domRange = document.createRange();
+    domRange.setStart(targetRange.startContainer, targetRange.startOffset);
+    domRange.setEnd(targetRange.endContainer, targetRange.endOffset);
+    return domRange.toString().replace(/\u00A0/g, " ");
+  } catch {
+    return null;
+  }
+}
+
+const WaleLiteralSpacesPlugin = createPlatePlugin({
+  key: "waleLiteralSpaces",
+  handlers: {
+    onKeyDown: ({ editor, event }) => {
+      const state = getLiteralSpaceState(editor);
+
+      if (event.key === "Backspace") {
+        state.lastBackspaceKeydownAt = Date.now();
+        return;
+      }
+
+      if (
+        event.defaultPrevented ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.altKey ||
+        event.nativeEvent.isComposing ||
+        event.keyCode === 229 ||
+        event.key !== " "
+      ) {
+        return;
+      }
+
+      if (!isPrecededBySpaceInBlock(editor)) return;
+
+      event.preventDefault();
+      editor.tf.insertText(" ");
+      return true;
+    },
+    onDOMBeforeInput: ({ editor, event }) => {
+      const nativeEvent =
+        "nativeEvent" in event && event.nativeEvent instanceof Event
+          ? (event.nativeEvent as InputEvent)
+          : (event as InputEvent);
+
+      if (nativeEvent.defaultPrevented) return;
+
+      const state = getLiteralSpaceState(editor);
+      const { inputType } = nativeEvent;
+
+      if (inputType === "deleteContentBackward") {
+        if (
+          isPrecededBySpaceInBlock(editor) &&
+          Date.now() - state.lastBackspaceKeydownAt > 50
+        ) {
+          state.deletedSpaceAt = Date.now();
+        }
+        return;
+      }
+
+      if (inputType !== "insertReplacementText" && inputType !== "insertText") {
+        return;
+      }
+
+      const rawText =
+        nativeEvent.data ??
+        nativeEvent.dataTransfer?.getData("text/plain") ??
+        null;
+      if (typeof rawText !== "string") return;
+
+      const normalizedText = rawText.replace(/\u00A0/g, " ");
+      if (!normalizedText.endsWith(". ")) return;
+
+      const targetRanges =
+        typeof nativeEvent.getTargetRanges === "function"
+          ? nativeEvent.getTargetRanges()
+          : [];
+      const targetRange = targetRanges[0];
+
+      if (targetRange && !targetRange.collapsed) {
+        const slateRange = editor.api.toSlateRange(targetRange, {
+          exactMatch: false,
+          suppressThrow: true,
+        });
+        const replacedText =
+          slateRange && !RangeApi.isCollapsed(slateRange)
+            ? editor.api.string(slateRange).replace(/\u00A0/g, " ")
+            : getStaticRangeText(targetRange);
+
+        if (
+          replacedText &&
+          replacedText.endsWith(" ") &&
+          normalizedText === `${replacedText.slice(0, -1)}. `
+        ) {
+          nativeEvent.preventDefault();
+          if (slateRange && !RangeApi.isCollapsed(slateRange)) {
+            editor.tf.select(RangeApi.end(slateRange));
+          }
+          editor.tf.insertText(" ");
+          return true;
+        }
+      }
+
+      if (normalizedText === ". ") {
+        if (Date.now() - state.deletedSpaceAt < 100) {
+          state.deletedSpaceAt = 0;
+          nativeEvent.preventDefault();
+          editor.tf.insertText("  ");
+          return true;
+        }
+        if (isPrecededBySpaceInBlock(editor)) {
+          nativeEvent.preventDefault();
+          editor.tf.insertText(" ");
+          return true;
+        }
+      }
+    },
+  },
+});
+
+/**
  * Wale's prose-first Plate v53 plugin kit for essays and long-form writing.
  */
 export const waleEditorPlugins = [
@@ -578,6 +749,7 @@ export const waleEditorPlugins = [
   WaleLinkPlugin,
   WalePastePlugin,
   WaleShortcutsPlugin,
+  WaleLiteralSpacesPlugin,
 
   // Simple bulleted & numbered lists
   IndentPlugin.configure({

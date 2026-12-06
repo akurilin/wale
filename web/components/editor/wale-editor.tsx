@@ -28,6 +28,8 @@ export function WaleEditor({
         <PlateContent
           data-testid="plate-editor"
           placeholder="Start writing..."
+          autoCorrect="off"
+          autoCapitalize="off"
           className="wale-editor min-h-[calc(100vh-12rem)] outline-none"
         />
       </LinkPopoverProvider>

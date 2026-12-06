@@ -1239,4 +1239,163 @@ test.describe("Plate Editor", () => {
     await page.waitForTimeout(200);
     expect(await getScrollTop()).toBe(0);
   });
+
+  test("disables browser autocorrect and prevents double-space auto-period substitution", async ({
+    page,
+  }) => {
+    const editor = page.getByTestId("plate-editor");
+    await expect(editor).toHaveAttribute("autocorrect", "off");
+    await expect(editor).toHaveAttribute("autocapitalize", "off");
+
+    await editor.click();
+
+    // 1. Consecutive Space presses insert literal spaces and call preventDefault
+    //    on the 2nd+ Space so macOS/browser double-space substitution never triggers
+    await page.keyboard.type("Hello");
+    await page.evaluate(() => {
+      (
+        window as unknown as { __spacePrevented?: boolean[] }
+      ).__spacePrevented = [];
+      window.addEventListener("keydown", (e) => {
+        if (e.key === " ") {
+          (
+            window as unknown as { __spacePrevented?: boolean[] }
+          ).__spacePrevented!.push(e.defaultPrevented);
+        }
+      });
+    });
+
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Space");
+
+    const spacePrevented = await page.evaluate(
+      () =>
+        (window as unknown as { __spacePrevented?: boolean[] })
+          .__spacePrevented ?? [],
+    );
+    expect(spacePrevented).toEqual([false, true, true]);
+    expect(getNodeText((await getEditorValue(page))[0])).toBe("Hello   ");
+
+    // 2. Fallback: OS `insertReplacementText` replacing trailing `" "` with `". "`
+    //    is intercepted and turned into a literal second space
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "Hello " }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 6 },
+        focus: { path: [0, 0], offset: 6 },
+      });
+    });
+    await editor.click();
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+      let textNode: Text | null = null;
+      while (walker.nextNode()) {
+        if (walker.currentNode.textContent === "Hello ") {
+          textNode = walker.currentNode as Text;
+          break;
+        }
+      }
+      if (!textNode) throw new Error("Expected text node 'Hello '");
+      const staticRange = new StaticRange({
+        startContainer: textNode,
+        startOffset: 5,
+        endContainer: textNode,
+        endOffset: 6,
+      });
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertReplacementText",
+          data: ". ",
+          targetRanges: [staticRange],
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(getNodeText((await getEditorValue(page))[0])).toBe("Hello  ");
+
+    // 3. Fallback: OS word-level `insertReplacementText` replacing `"Hello "` with `"Hello. "`
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "Hello " }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 6 },
+        focus: { path: [0, 0], offset: 6 },
+      });
+    });
+    await editor.click();
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT);
+      let textNode: Text | null = null;
+      while (walker.nextNode()) {
+        if (walker.currentNode.textContent === "Hello ") {
+          textNode = walker.currentNode as Text;
+          break;
+        }
+      }
+      if (!textNode) throw new Error("Expected text node 'Hello '");
+      const staticRange = new StaticRange({
+        startContainer: textNode,
+        startOffset: 0,
+        endContainer: textNode,
+        endOffset: 6,
+      });
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertReplacementText",
+          data: "Hello. ",
+          targetRanges: [staticRange],
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(getNodeText((await getEditorValue(page))[0])).toBe("Hello  ");
+
+    // 4. Fallback: 2-step OS sequence (`deleteContentBackward` on space + `insertText(". ")`)
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "Hello " }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 6 },
+        focus: { path: [0, 0], offset: 6 },
+      });
+    });
+    await page.evaluate(() => {
+      const target = document.querySelector('[data-testid="plate-editor"]')!;
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "deleteContentBackward",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      target.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertText",
+          data: ". ",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    });
+    expect(getNodeText((await getEditorValue(page))[0])).toBe("Hello  ");
+
+    // 5. Explicitly typing a real period followed by space still works normally
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([{ type: "p", children: [{ text: "" }] }]);
+      ed.tf.select({
+        anchor: { path: [0, 0], offset: 0 },
+        focus: { path: [0, 0], offset: 0 },
+      });
+    });
+    await editor.click();
+    await page.keyboard.type("Hello. World");
+    expect(getNodeText((await getEditorValue(page))[0])).toBe("Hello. World");
+  });
 });

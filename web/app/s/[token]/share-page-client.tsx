@@ -122,8 +122,6 @@ export function SharePageClient({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [draft, setDraft] = useState<PendingFeedbackDraft | null>(null);
-  const [pendingAfterIdentity, setPendingAfterIdentity] =
-    useState<PendingFeedbackDraft | null>(null);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [revokedNotice, setRevokedNotice] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -188,19 +186,18 @@ export function SharePageClient({
     };
   }, [refreshComments, reviewerName, revokedNotice]);
 
-  // Close identity modal on Escape.
+  // Close rename modal on Escape only after the reviewer has already identified themselves.
   useEffect(() => {
-    if (!identityModalOpen) return;
+    if (!identityModalOpen || !reviewerName) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
-        setPendingAfterIdentity(null);
         setIdentityModalOpen(false);
       }
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [identityModalOpen]);
+  }, [identityModalOpen, reviewerName]);
 
   const handleSaveIdentity = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -238,12 +235,6 @@ export function SharePageClient({
         prev.map((c) => ({ ...c, authorName: nextName })),
       );
       setIdentityModalOpen(false);
-
-      if (pendingAfterIdentity) {
-        setDraft(pendingAfterIdentity);
-        setPendingAfterIdentity(null);
-        if (compact) setSheetOpen(true);
-      }
     } catch {
       setNameError("Network error. Please try again.");
     } finally {
@@ -253,13 +244,8 @@ export function SharePageClient({
 
   const handleStartDraft = useCallback(
     (selection: PendingFeedbackDraft) => {
-      if (revokedNotice) return;
+      if (revokedNotice || !reviewerName) return;
       setActionError(null);
-      if (!reviewerName) {
-        setPendingAfterIdentity(selection);
-        setIdentityModalOpen(true);
-        return;
-      }
       setDraft(selection);
       setActiveId(null);
       if (compact) setSheetOpen(true);
@@ -638,17 +624,16 @@ export function SharePageClient({
               )}
 
               <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  data-testid="reviewer-identity-skip"
-                  onClick={() => {
-                    setPendingAfterIdentity(null);
-                    setIdentityModalOpen(false);
-                  }}
-                  className="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
-                >
-                  {reviewerName ? "Cancel" : "Just read for now"}
-                </button>
+                {reviewerName && (
+                  <button
+                    type="button"
+                    data-testid="reviewer-identity-cancel"
+                    onClick={() => setIdentityModalOpen(false)}
+                    className="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    Cancel
+                  </button>
+                )}
                 <button
                   type="submit"
                   data-testid="reviewer-identity-submit"

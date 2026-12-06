@@ -10,6 +10,7 @@ import {
 const PUBLIC_PATHS = new Set([
   "/login",
   "/api/health",
+  "/api/version",
   "/api/auth/google",
   "/api/auth/google/callback",
   "/api/auth/logout",

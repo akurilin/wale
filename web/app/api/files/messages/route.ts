@@ -1,11 +1,14 @@
-import { parsePersistedChatSession } from "@/lib/assistant/chat-session";
+import {
+  getActiveChatSession,
+  parsePersistedChatSessions,
+} from "@/lib/assistant/chat-session";
 import { withAuth } from "@/lib/auth/server";
 import { DocumentNotFoundError } from "@/lib/document/errors";
 import {
   clearDocumentChatSession,
   isValidDocumentId,
-  readDocumentChatSession,
-  writeDocumentChatSession,
+  readDocumentChatSessions,
+  writeDocumentChatSessions,
 } from "@/lib/document/storage";
 import { NextResponse } from "next/server";
 
@@ -14,7 +17,7 @@ const INVALID_ID = NextResponse.json(
   { status: 400 },
 );
 
-/** Returns the persisted AI chat session for a document. */
+/** Returns the persisted AI chat sessions (and active session) for a document. */
 export const GET = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
@@ -25,11 +28,11 @@ export const GET = withAuth(async (req: Request) => {
   }
 
   try {
-    const session = await readDocumentChatSession(id, {
+    const sessions = await readDocumentChatSessions(id, {
       temporary: useTempStorage,
     });
     return NextResponse.json(
-      { session },
+      { sessions, session: getActiveChatSession(sessions) },
       { headers: { "cache-control": "no-store" } },
     );
   } catch (error: unknown) {
@@ -46,7 +49,7 @@ export const GET = withAuth(async (req: Request) => {
   }
 });
 
-/** Persists the AI chat session for a document. */
+/** Persists the AI chat sessions for a document (accepts v2 multi-session or legacy payloads). */
 export const PUT = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");
@@ -56,17 +59,21 @@ export const PUT = withAuth(async (req: Request) => {
     return INVALID_ID;
   }
 
-  let body: { session?: unknown; messages?: unknown };
+  let body: { sessions?: unknown; session?: unknown; messages?: unknown };
   try {
     body = await req.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
   }
 
-  const session = parsePersistedChatSession(
-    body.session !== undefined ? body.session : body.messages,
-  );
-  if (!session) {
+  const rawPayload =
+    body.sessions !== undefined
+      ? body.sessions
+      : body.session !== undefined
+        ? body.session
+        : body.messages;
+  const sessions = parsePersistedChatSessions(rawPayload);
+  if (!sessions) {
     return NextResponse.json(
       { error: "Invalid chat session payload." },
       { status: 400 },
@@ -74,7 +81,7 @@ export const PUT = withAuth(async (req: Request) => {
   }
 
   try {
-    await writeDocumentChatSession(id, session, {
+    await writeDocumentChatSessions(id, sessions, {
       temporary: useTempStorage,
     });
     return NextResponse.json({ ok: true });
@@ -92,7 +99,7 @@ export const PUT = withAuth(async (req: Request) => {
   }
 });
 
-/** Resets a document's AI chat session in Postgres back to an empty state. */
+/** Resets all AI chat sessions for a document in Postgres back to an empty state. */
 export const DELETE = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const id = searchParams.get("id");

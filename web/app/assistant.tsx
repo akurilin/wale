@@ -1,20 +1,31 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AssistantRuntimeProvider } from "@assistant-ui/react";
+import {
+  type AssistantRuntime,
+  AssistantRuntimeProvider,
+} from "@assistant-ui/react";
 import {
   AssistantChatTransport,
   useChatRuntime,
 } from "@assistant-ui/react-ai-sdk";
 import type { PlateEditor } from "platejs/react";
-import { Thread } from "@/components/assistant-ui/thread";
 import {
-  EMPTY_CHAT_SESSION,
+  AssistantHeader,
+  SessionTabBar,
+  Thread,
+} from "@/components/assistant-ui/thread";
+import {
+  getActiveChatThread,
   getActiveSessionMessages,
   type PersistedChatSession,
+  type PersistedChatSessions,
 } from "@/lib/assistant/chat-session";
 import type { AssistantModelTier } from "@/lib/assistant/model-ids";
-import { useChatPersistence } from "@/lib/assistant/use-chat-persistence";
+import {
+  useChatSessionSync,
+  useMultiSessionPersistence,
+} from "@/lib/assistant/use-chat-persistence";
 import {
   type AppSettings,
   getModelIdForTier,
@@ -30,17 +41,18 @@ function getSelectionText(editor: PlateEditor): string | undefined {
 }
 
 /**
- * Isolated chat runtime instance for a single session lifecycle.
- * Remounting this component on session reset guarantees a clean `useChat` and
+ * Isolated chat runtime instance for a single session tab lifecycle.
+ * Remounting this component on session clear guarantees a clean `useChat` and
  * `MessageRepository` with zero leftover state from the previous conversation.
  */
 const AssistantSession = ({
+  sessionId,
+  visible,
   editor,
   docId,
   useTempStorage,
   initialSession,
   initialComposerText,
-  skipInitialFetch,
   selectionText,
   modelId,
   modelTier,
@@ -49,17 +61,19 @@ const AssistantSession = ({
   onModelTierChange,
   onOpenSettings,
   onFlushDocument,
+  onSessionChange,
   onAssistantRunEnd,
-  onAssistantRunningChange,
+  onRunningChange,
   onDocumentToolComplete,
-  onSessionReset,
+  onRegisterRuntime,
 }: {
+  sessionId: string;
+  visible: boolean;
   editor: PlateEditor;
   docId: string;
   useTempStorage: boolean;
   initialSession: PersistedChatSession;
   initialComposerText?: string;
-  skipInitialFetch: boolean;
   selectionText?: string;
   modelId: string;
   modelTier: AssistantModelTier;
@@ -68,15 +82,23 @@ const AssistantSession = ({
   onModelTierChange: (tier: AssistantModelTier) => void;
   onOpenSettings?: () => void;
   onFlushDocument: () => Promise<void>;
+  onSessionChange: (sessionId: string, session: PersistedChatSession) => void;
   onAssistantRunEnd?: () => void;
-  onAssistantRunningChange?: (running: boolean) => void;
+  onRunningChange: (sessionId: string, running: boolean) => void;
   onDocumentToolComplete?: (toolName: string) => void;
-  onSessionReset: (draftText: string) => void;
+  onRegisterRuntime: (
+    sessionId: string,
+    runtime: AssistantRuntime | null,
+  ) => void;
 }) => {
   const initialMessages = useMemo(
     () => getActiveSessionMessages(initialSession),
-    [initialSession],
+    // Seed `useChatRuntime` strictly on mount; subsequent updates are owned by
+    // the live runtime itself until remounted via key.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
+
   // Keep live refs so switching between Fast and Deep mid-conversation always
   // sends the newly selected model and tier even if the chat transport is cached.
   const modelIdRef = useRef(modelId);
@@ -114,18 +136,35 @@ const AssistantSession = ({
     }),
   });
 
-  const { resetSession, isResetting } = useChatPersistence({
+  useEffect(() => {
+    onRegisterRuntime(sessionId, runtime);
+    return () => onRegisterRuntime(sessionId, null);
+  }, [onRegisterRuntime, runtime, sessionId]);
+
+  const handleSessionChange = useCallback(
+    (nextSession: PersistedChatSession) => {
+      onSessionChange(sessionId, nextSession);
+    },
+    [onSessionChange, sessionId],
+  );
+
+  const handleRunningChange = useCallback(
+    (running: boolean) => {
+      onRunningChange(sessionId, running);
+    },
+    [onRunningChange, sessionId],
+  );
+
+  useChatSessionSync({
     runtime,
-    docId,
-    useTempStorage,
     initialSession,
-    skipInitialFetch,
+    onSessionChange: handleSessionChange,
     onRunComplete: onAssistantRunEnd,
-    onRunningChange: onAssistantRunningChange,
+    onRunningChange: handleRunningChange,
     onDocumentToolComplete,
   });
 
-  // Restore any queued composer draft carried over from a session reset.
+  // Restore any queued composer draft carried over from a tab switch or clear.
   const appliedInitialDraftRef = useRef(false);
   useEffect(() => {
     if (appliedInitialDraftRef.current || !initialComposerText) return;
@@ -133,40 +172,36 @@ const AssistantSession = ({
     runtime.thread.composer.setText(initialComposerText);
   }, [initialComposerText, runtime]);
 
-  const handleResetSession = useCallback(async () => {
-    const didReset = await resetSession();
-    if (didReset) {
-      const draftText = runtime.thread.composer.getState().text;
-      onSessionReset(draftText);
-    }
-  }, [onSessionReset, resetSession, runtime]);
-
   return (
-    <AssistantRuntimeProvider runtime={runtime}>
-      <Thread
-        selectionText={selectionText}
-        modelTier={modelTier}
-        fastModelId={fastModelId}
-        deepModelId={deepModelId}
-        onModelTierChange={onModelTierChange}
-        onOpenSettings={onOpenSettings}
-        onResetSession={handleResetSession}
-        isResetting={isResetting}
-      />
-    </AssistantRuntimeProvider>
+    <div
+      className={visible ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+      inert={!visible}
+    >
+      <AssistantRuntimeProvider runtime={runtime}>
+        <Thread
+          selectionText={selectionText}
+          modelTier={modelTier}
+          fastModelId={fastModelId}
+          deepModelId={deepModelId}
+          onModelTierChange={onModelTierChange}
+          onOpenSettings={onOpenSettings}
+        />
+      </AssistantRuntimeProvider>
+    </div>
   );
 };
 
 /**
- * Hosts the assistant-ui runtime for the current document.
- * Preserves the active Fast/Deep tier across session resets while remounting
- * the underlying chat runtime whenever the user starts a fresh session.
+ * Hosts concurrent assistant chat sessions for the current document.
+ * Renders a shared header + session tab strip, keeps active and streaming
+ * sessions mounted concurrently, preserves per-tab composer drafts across tab
+ * switches and clears, and persists all tabs to Postgres.
  */
 export const Assistant = ({
   editor,
   docId,
   useTempStorage,
-  initialChatSession,
+  initialChatSessions,
   initialSettings,
   initialModelTier,
   selectionText,
@@ -179,7 +214,7 @@ export const Assistant = ({
   editor: PlateEditor;
   docId: string;
   useTempStorage: boolean;
-  initialChatSession: PersistedChatSession;
+  initialChatSessions: PersistedChatSessions;
   initialSettings: AppSettings;
   initialModelTier: AssistantModelTier;
   selectionText?: string;
@@ -192,17 +227,30 @@ export const Assistant = ({
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [modelTier, setModelTier] =
     useState<AssistantModelTier>(initialModelTier);
-  const [sessionState, setSessionState] = useState<{
-    key: number;
-    session: PersistedChatSession;
-    skipInitialFetch: boolean;
-    initialComposerText: string;
-  }>(() => ({
-    key: 0,
-    session: initialChatSession,
-    skipInitialFetch: false,
-    initialComposerText: "",
-  }));
+  const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+
+  const runtimesByIdRef = useRef<Map<string, AssistantRuntime>>(new Map());
+  const draftsBySessionIdRef = useRef<Map<string, string>>(new Map());
+  const onAssistantRunningChangeRef = useRef(onAssistantRunningChange);
+  onAssistantRunningChangeRef.current = onAssistantRunningChange;
+
+  const {
+    sessionsState,
+    remountNonceById,
+    isResetting,
+    updateSessionMessages,
+    selectSession,
+    addSession,
+    renameSession,
+    closeSession,
+    clearSession,
+  } = useMultiSessionPersistence({
+    docId,
+    useTempStorage,
+    initialChatSessions,
+  });
 
   useEffect(() => {
     setSettings(initialSettings);
@@ -230,6 +278,7 @@ export const Assistant = ({
   }, [useTempStorage]);
 
   const activeModelId = getModelIdForTier(modelTier, settings);
+  const activeThread = getActiveChatThread(sessionsState);
 
   const handleModelTierChange = useCallback(
     (tier: AssistantModelTier) => {
@@ -251,36 +300,153 @@ export const Assistant = ({
     [docId, settings, useTempStorage],
   );
 
-  const handleSessionReset = useCallback((draftText: string) => {
-    setSessionState((prev) => ({
-      key: prev.key + 1,
-      session: EMPTY_CHAT_SESSION,
-      skipInitialFetch: true,
-      initialComposerText: draftText,
-    }));
+  const registerRuntime = useCallback(
+    (sessionId: string, runtime: AssistantRuntime | null) => {
+      if (runtime) {
+        runtimesByIdRef.current.set(sessionId, runtime);
+      } else {
+        runtimesByIdRef.current.delete(sessionId);
+      }
+    },
+    [],
+  );
+
+  const captureDraft = useCallback((sessionId: string): string => {
+    const runtime = runtimesByIdRef.current.get(sessionId);
+    if (!runtime) return draftsBySessionIdRef.current.get(sessionId) ?? "";
+    try {
+      const text = runtime.thread.composer.getState().text;
+      draftsBySessionIdRef.current.set(sessionId, text);
+      return text;
+    } catch {
+      return draftsBySessionIdRef.current.get(sessionId) ?? "";
+    }
   }, []);
 
+  const handleRunningChange = useCallback(
+    (sessionId: string, running: boolean) => {
+      setRunningSessionIds((prev) => {
+        const had = prev.has(sessionId);
+        if (had === running) return prev;
+        const next = new Set(prev);
+        if (running) {
+          next.add(sessionId);
+        } else {
+          next.delete(sessionId);
+        }
+        onAssistantRunningChangeRef.current?.(next.size > 0);
+        return next;
+      });
+    },
+    [],
+  );
+
+  const handleSelectSession = useCallback(
+    (nextSessionId: string) => {
+      if (nextSessionId === activeThread.id) return;
+      captureDraft(activeThread.id);
+      selectSession(nextSessionId);
+    },
+    [activeThread.id, captureDraft, selectSession],
+  );
+
+  const handleAddSession = useCallback(() => {
+    captureDraft(activeThread.id);
+    addSession();
+  }, [activeThread.id, addSession, captureDraft]);
+
+  const handleCloseSession = useCallback(
+    (sessionId: string) => {
+      const runtime = runtimesByIdRef.current.get(sessionId);
+      try {
+        if (runtime?.thread.getState().isRunning) {
+          runtime.thread.cancelRun();
+        }
+      } catch {
+        // Ignore if inner thread is not bound
+      }
+      if (sessionId !== activeThread.id) {
+        captureDraft(activeThread.id);
+      }
+      draftsBySessionIdRef.current.delete(sessionId);
+      handleRunningChange(sessionId, false);
+      closeSession(sessionId);
+    },
+    [activeThread.id, captureDraft, closeSession, handleRunningChange],
+  );
+
+  const handleResetActiveSession = useCallback(async () => {
+    const targetId = activeThread.id;
+    const draftText = captureDraft(targetId);
+    const runtime = runtimesByIdRef.current.get(targetId);
+    try {
+      if (runtime?.thread.getState().isRunning) {
+        runtime.thread.cancelRun();
+      }
+    } catch {
+      // Ignore if inner thread is not bound
+    }
+    draftsBySessionIdRef.current.set(targetId, draftText);
+    handleRunningChange(targetId, false);
+    await clearSession(targetId);
+  }, [activeThread.id, captureDraft, clearSession, handleRunningChange]);
+
+  const canResetActive =
+    activeThread.session.messages.length > 0 ||
+    runningSessionIds.has(activeThread.id);
+
+  // Keep the active tab plus any background streaming tabs mounted concurrently.
+  const mountedThreads = sessionsState.sessions.filter(
+    (thread) =>
+      thread.id === activeThread.id || runningSessionIds.has(thread.id),
+  );
+
   return (
-    <AssistantSession
-      key={sessionState.key}
-      editor={editor}
-      docId={docId}
-      useTempStorage={useTempStorage}
-      initialSession={sessionState.session}
-      initialComposerText={sessionState.initialComposerText}
-      skipInitialFetch={sessionState.skipInitialFetch}
-      selectionText={selectionText}
-      modelId={activeModelId}
-      modelTier={modelTier}
-      fastModelId={settings.assistantModels.fastModelId}
-      deepModelId={settings.assistantModels.deepModelId}
-      onModelTierChange={handleModelTierChange}
-      onOpenSettings={onOpenSettings}
-      onFlushDocument={onFlushDocument}
-      onAssistantRunEnd={onAssistantRunEnd}
-      onAssistantRunningChange={onAssistantRunningChange}
-      onDocumentToolComplete={onDocumentToolComplete}
-      onSessionReset={handleSessionReset}
-    />
+    <div className="flex h-full flex-col bg-background">
+      <AssistantHeader
+        activeSessionId={activeThread.id}
+        canReset={canResetActive}
+        onResetSession={handleResetActiveSession}
+        isResetting={isResetting}
+      />
+      <SessionTabBar
+        sessions={sessionsState.sessions}
+        activeSessionId={activeThread.id}
+        runningSessionIds={runningSessionIds}
+        onSelectSession={handleSelectSession}
+        onAddSession={handleAddSession}
+        onCloseSession={handleCloseSession}
+        onRenameSession={renameSession}
+      />
+      {mountedThreads.map((thread) => {
+        const isActive = thread.id === activeThread.id;
+        const mountKey = `${thread.id}:${remountNonceById[thread.id] ?? 0}`;
+        return (
+          <AssistantSession
+            key={mountKey}
+            sessionId={thread.id}
+            visible={isActive}
+            editor={editor}
+            docId={docId}
+            useTempStorage={useTempStorage}
+            initialSession={thread.session}
+            initialComposerText={draftsBySessionIdRef.current.get(thread.id)}
+            selectionText={selectionText}
+            modelId={activeModelId}
+            modelTier={modelTier}
+            fastModelId={settings.assistantModels.fastModelId}
+            deepModelId={settings.assistantModels.deepModelId}
+            onModelTierChange={handleModelTierChange}
+            onOpenSettings={onOpenSettings}
+            onFlushDocument={onFlushDocument}
+            onSessionChange={updateSessionMessages}
+            onAssistantRunEnd={onAssistantRunEnd}
+            onRunningChange={handleRunningChange}
+            onDocumentToolComplete={onDocumentToolComplete}
+            onRegisterRuntime={registerRuntime}
+          />
+        );
+      })}
+    </div>
   );
 };

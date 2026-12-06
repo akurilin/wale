@@ -39,7 +39,7 @@ import { waleEditorPlugins } from "@/components/editor/plate-plugins";
 import { WaleEditor } from "@/components/editor/wale-editor";
 import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
-import type { PersistedChatSession } from "@/lib/assistant/chat-session";
+import type { PersistedChatSessions } from "@/lib/assistant/chat-session";
 import type { AssistantModelTier } from "@/lib/assistant/model-ids";
 import type { AppSettings } from "@/lib/settings/types";
 import { canonicalJsonString } from "@/lib/document/canonical-json";
@@ -200,7 +200,7 @@ export function EditorPageClient({
   initialComments,
   initialChecklist,
   initialUsage,
-  initialChatSession,
+  initialChatSessions,
   initialSettings,
   initialModelTier,
   useTempStorage,
@@ -212,7 +212,7 @@ export function EditorPageClient({
   initialComments: DocumentComment[];
   initialChecklist?: Checklist;
   initialUsage: DocumentMeta["usage"];
-  initialChatSession: PersistedChatSession;
+  initialChatSessions: PersistedChatSessions;
   initialSettings: AppSettings;
   initialModelTier: AssistantModelTier;
   useTempStorage: boolean;
@@ -1292,7 +1292,7 @@ export function EditorPageClient({
             editor={editor}
             docId={docId}
             useTempStorage={useTempStorage}
-            initialChatSession={initialChatSession}
+            initialChatSessions={initialChatSessions}
             initialSettings={initialSettings}
             initialModelTier={initialModelTier}
             selectionText={selectionText}

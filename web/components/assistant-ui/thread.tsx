@@ -32,6 +32,7 @@ import {
   MessageSquareIcon,
   MessageSquarePlusIcon,
   PencilIcon,
+  PlusIcon,
   RefreshCwIcon,
   RotateCcwIcon,
   SearchIcon,
@@ -40,9 +41,17 @@ import {
   SquareIcon,
   TextSelectIcon,
   Trash2Icon,
+  XIcon,
   ZapIcon,
 } from "lucide-react";
-import { type FC, type PropsWithChildren, useEffect, useState } from "react";
+import {
+  type FC,
+  type PropsWithChildren,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import type { PersistedChatThread } from "@/lib/assistant/chat-session";
 
 /**
  * Two-button tier toggle for switching between the configured Fast workhorse
@@ -144,15 +153,20 @@ const ModelTierToggle: FC<{
 
 /**
  * Top bar for the right-side assistant panel, mirroring the left-side Documents
- * header. Houses the per-file session reset control with a quiet inline confirm
- * so users can clear the saved conversation without accidental loss.
+ * header. Houses the per-tab session clear control with a quiet inline confirm
+ * so users can wipe the active conversation without accidental loss.
  */
-const ThreadHeader: FC<{
+export const AssistantHeader: FC<{
+  activeSessionId: string;
+  canReset: boolean;
   onResetSession: () => Promise<void>;
   isResetting: boolean;
-}> = ({ onResetSession, isResetting }) => {
-  const canReset = useAuiState((s) => !s.thread.isEmpty || s.thread.isRunning);
+}> = ({ activeSessionId, canReset, onResetSession, isResetting }) => {
   const [confirming, setConfirming] = useState(false);
+
+  useEffect(() => {
+    setConfirming(false);
+  }, [activeSessionId]);
 
   useEffect(() => {
     if (!canReset) setConfirming(false);
@@ -206,12 +220,156 @@ const ThreadHeader: FC<{
           data-testid="reset-session-button"
           className="inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 text-xs text-muted-foreground hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-40"
           title="Clear this chat session and start fresh"
-          aria-label="New session"
+          aria-label="Clear session"
         >
           <RotateCcwIcon className="size-3.5" />
-          New session
+          Clear
         </button>
       )}
+    </div>
+  );
+};
+
+/**
+ * Compact horizontal tab strip for switching between concurrent chat sessions
+ * on the current article, adding new tabs, closing tabs, and inline renaming.
+ */
+export const SessionTabBar: FC<{
+  sessions: PersistedChatThread[];
+  activeSessionId: string;
+  runningSessionIds: ReadonlySet<string>;
+  onSelectSession: (sessionId: string) => void;
+  onAddSession: () => void;
+  onCloseSession: (sessionId: string) => void;
+  onRenameSession: (sessionId: string, title: string) => void;
+}> = ({
+  sessions,
+  activeSessionId,
+  runningSessionIds,
+  onSelectSession,
+  onAddSession,
+  onCloseSession,
+  onRenameSession,
+}) => {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftTitle, setDraftTitle] = useState("");
+  const editInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (editingId) {
+      editInputRef.current?.focus();
+      editInputRef.current?.select();
+    }
+  }, [editingId]);
+
+  const commitRename = () => {
+    if (!editingId) return;
+    const id = editingId;
+    const next = draftTitle;
+    setEditingId(null);
+    onRenameSession(id, next);
+  };
+
+  const canClose = sessions.length > 1;
+
+  return (
+    <div
+      data-testid="chat-session-tabs"
+      role="tablist"
+      aria-label="Assistant chat sessions"
+      className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border bg-muted/35 px-2 py-1.5"
+    >
+      {sessions.map((thread) => {
+        const isActive = thread.id === activeSessionId;
+        const isRunning = runningSessionIds.has(thread.id);
+        const isEditing = editingId === thread.id;
+
+        return (
+          <div
+            key={thread.id}
+            role="tab"
+            aria-selected={isActive}
+            data-testid="chat-session-tab"
+            data-session-id={thread.id}
+            data-running={isRunning ? "true" : "false"}
+            onClick={() => {
+              if (!isEditing) onSelectSession(thread.id);
+            }}
+            onDoubleClick={() => {
+              setEditingId(thread.id);
+              setDraftTitle(thread.title);
+            }}
+            title={`${thread.title} (double-click to rename)`}
+            className={cn(
+              "group flex max-w-[150px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-xs transition-colors select-none",
+              isActive
+                ? "bg-background font-medium text-foreground shadow-2xs ring-1 ring-border"
+                : "text-muted-foreground hover:bg-background/60 hover:text-foreground",
+            )}
+          >
+            {isRunning && (
+              <span
+                aria-hidden="true"
+                data-testid="session-tab-running-dot"
+                className="size-1.5 shrink-0 animate-pulse rounded-full bg-primary"
+              />
+            )}
+            {isEditing ? (
+              <input
+                ref={editInputRef}
+                type="text"
+                value={draftTitle}
+                aria-label="Rename chat session"
+                data-testid="rename-session-input"
+                onClick={(e) => e.stopPropagation()}
+                onChange={(e) => setDraftTitle(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    commitRename();
+                  } else if (e.key === "Escape") {
+                    e.preventDefault();
+                    setEditingId(null);
+                  }
+                }}
+                className="w-24 min-w-0 rounded bg-muted/60 px-1 text-xs text-foreground outline-none ring-1 ring-ring"
+              />
+            ) : (
+              <span className="truncate">{thread.title}</span>
+            )}
+            {canClose && !isEditing && (
+              <button
+                type="button"
+                data-testid="close-session-tab"
+                aria-label={`Close ${thread.title}`}
+                title="Close session"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCloseSession(thread.id);
+                }}
+                className={cn(
+                  "flex size-4 shrink-0 cursor-pointer items-center justify-center rounded text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground",
+                  isActive ? "opacity-80" : "opacity-0 group-hover:opacity-100",
+                )}
+              >
+                <XIcon className="size-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        );
+      })}
+
+      <button
+        type="button"
+        data-testid="add-session-tab"
+        aria-label="New chat tab"
+        title="New chat session"
+        onClick={onAddSession}
+        className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+      >
+        <PlusIcon className="size-3.5" aria-hidden="true" />
+      </button>
     </div>
   );
 };
@@ -227,8 +385,6 @@ export const Thread: FC<{
   deepModelId: string;
   onModelTierChange: (tier: AssistantModelTier) => void;
   onOpenSettings?: () => void;
-  onResetSession: () => Promise<void>;
-  isResetting?: boolean;
 }> = ({
   selectionText,
   modelTier,
@@ -236,23 +392,16 @@ export const Thread: FC<{
   deepModelId,
   onModelTierChange,
   onOpenSettings,
-  onResetSession,
-  isResetting = false,
 }) => {
   return (
     <ThreadPrimitive.Root
-      className="aui-root aui-thread-root @container flex h-full flex-col bg-background"
+      className="aui-root aui-thread-root @container flex min-h-0 flex-1 flex-col bg-background"
       style={{
         ["--thread-max-width" as string]: "44rem",
         ["--composer-radius" as string]: "24px",
         ["--composer-padding" as string]: "10px",
       }}
     >
-      <ThreadHeader
-        onResetSession={onResetSession}
-        isResetting={isResetting}
-      />
-
       <ThreadPrimitive.Viewport
         turnAnchor="top"
         className="aui-thread-viewport relative flex flex-1 flex-col overflow-x-auto overflow-y-scroll scroll-smooth px-4 pt-4"

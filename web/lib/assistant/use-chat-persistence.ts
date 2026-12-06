@@ -3,27 +3,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AssistantRuntime } from "@assistant-ui/react";
 import {
+  createEmptyChatThread,
+  DEFAULT_CHAT_SESSION_TITLE,
+  deriveChatThreadTitle,
   EMPTY_CHAT_SESSION,
   getActiveSessionMessages,
   normalizePersistedChatSession,
+  normalizePersistedChatSessions,
   type PersistedChatSession,
+  type PersistedChatSessions,
 } from "./chat-session";
 
 // Fetch spec cap on in-flight `keepalive` request bodies (64 KiB).
 const KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024;
 
-/**
- * Persists a document's AI chat session to Postgres via `/api/files/messages?id=<docId>`
- * and exposes an explicit `resetSession` action to clear Postgres and start fresh.
- *
- * Initial messages are seeded synchronously into `useChatRuntime({ messages })`
- * from SSR so page reloads render with zero empty-state flash. This hook:
- *   1. Imports any alternate regeneration branches once the inner thread runtime binds.
- *   2. Reconciles against a fresh `GET /api/files/messages` on mount (guards against
- *      stale browser Back/Forward cache entries).
- *   3. Saves finalized changes whenever the thread settles (`!isRunning`), serializing
- *      writes in a queue so a slow PUT can never overwrite a subsequent DELETE reset.
- */
 const DOCUMENT_MUTATING_TOOLS = new Set([
   "edit_document",
   "add_comment",
@@ -63,106 +56,54 @@ function collectCompletedDocumentToolIds(
   return completed;
 }
 
-export function useChatPersistence({
+/**
+ * Watches a single mounted `AssistantSession` thread runtime:
+ * - Imports alternate regeneration branches when present in `initialSession`.
+ * - Reports running transitions, live document/comment tool completions, and
+ *   settled `PersistedChatSession` snapshots up to `useMultiSessionPersistence`.
+ */
+export function useChatSessionSync({
   runtime,
-  docId,
-  useTempStorage,
   initialSession,
-  skipInitialFetch = false,
+  onSessionChange,
   onRunComplete,
   onRunningChange,
   onDocumentToolComplete,
 }: {
   runtime: AssistantRuntime;
-  docId: string;
-  useTempStorage: boolean;
   initialSession: PersistedChatSession;
-  skipInitialFetch?: boolean;
+  onSessionChange: (session: PersistedChatSession) => void;
   onRunComplete?: () => void;
   onRunningChange?: (running: boolean) => void;
   onDocumentToolComplete?: (toolName: string) => void;
-}): {
-  resetSession: () => Promise<boolean>;
-  isResetting: boolean;
-} {
-  const [isResetting, setIsResetting] = useState(false);
-
-  const lastPersistedJsonRef = useRef<string>(JSON.stringify(initialSession));
+}) {
+  const lastReportedJsonRef = useRef<string>(JSON.stringify(initialSession));
   const pendingImportRef = useRef<PersistedChatSession | null>(
     initialSession.messages.length >
       getActiveSessionMessages(initialSession).length
       ? initialSession
       : null,
   );
-  const hasLocalActivityRef = useRef(false);
-  const isResettingRef = useRef(false);
   const wasRunningRef = useRef(false);
   const seenToolCallIdsRef = useRef<Set<string> | null>(null);
+
+  const onSessionChangeRef = useRef(onSessionChange);
+  onSessionChangeRef.current = onSessionChange;
   const onRunCompleteRef = useRef(onRunComplete);
   onRunCompleteRef.current = onRunComplete;
   const onRunningChangeRef = useRef(onRunningChange);
   onRunningChangeRef.current = onRunningChange;
   const onDocumentToolCompleteRef = useRef(onDocumentToolComplete);
   onDocumentToolCompleteRef.current = onDocumentToolComplete;
-  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
 
-  const buildUrl = useCallback(() => {
-    const params = new URLSearchParams({ id: docId });
-    if (useTempStorage) params.set("tmp", "true");
-    return `/api/files/messages?${params.toString()}`;
-  }, [docId, useTempStorage]);
-
-  // Reconcile against Postgres on mount in case the page came from browser back/forward cache.
-  useEffect(() => {
-    if (skipInitialFetch) return;
-
-    let cancelled = false;
-
-    fetch(buildUrl(), { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body: { session?: unknown; messages?: unknown } | null) => {
-        if (
-          cancelled ||
-          isResettingRef.current ||
-          hasLocalActivityRef.current ||
-          !body
-        ) {
-          return;
-        }
-
-        const fetched = normalizePersistedChatSession(
-          body.session !== undefined ? body.session : body.messages,
-        );
-        const fetchedJson = JSON.stringify(fetched);
-        if (fetchedJson === lastPersistedJsonRef.current) return;
-
-        lastPersistedJsonRef.current = fetchedJson;
-        try {
-          runtime.thread.importExternalState(fetched);
-          pendingImportRef.current = null;
-        } catch {
-          // Inner thread runtime has not finished mounting yet; apply on first bind.
-          pendingImportRef.current = fetched;
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, [buildUrl, runtime, skipInitialFetch]);
-
-  // Subscribe to thread state updates to apply deferred imports and persist settled sessions.
   useEffect(() => {
     const syncThreadState = () => {
-      if (isResettingRef.current) return;
-
       if (pendingImportRef.current) {
         const toImport = pendingImportRef.current;
         try {
           runtime.thread.importExternalState(toImport);
           pendingImportRef.current = null;
-          lastPersistedJsonRef.current = JSON.stringify(toImport);
+          lastReportedJsonRef.current = JSON.stringify(toImport);
           return;
         } catch {
           // Inner thread runtime is still EMPTY_THREAD_CORE; wait for bind notification.
@@ -187,7 +128,6 @@ export function useChatPersistence({
           wasRunningRef.current = true;
           onRunningChangeRef.current?.(true);
         }
-        hasLocalActivityRef.current = true;
 
         // Detect newly completed document/comment tool calls mid-stream so the
         // editor updates and flashes immediately instead of waiting for the
@@ -214,7 +154,6 @@ export function useChatPersistence({
         onRunningChangeRef.current?.(false);
         onRunCompleteRef.current?.();
       } else {
-        // Keep seen IDs synced across external session imports while idle.
         const seen = seenToolCallIdsRef.current;
         for (const item of collectCompletedDocumentToolIds(state.messages)) {
           seen.add(item.toolCallId);
@@ -234,26 +173,81 @@ export function useChatPersistence({
       }
 
       const serialized = JSON.stringify(session);
-      if (serialized === lastPersistedJsonRef.current) {
+      if (serialized === lastReportedJsonRef.current) {
         return;
       }
 
-      hasLocalActivityRef.current = true;
+      lastReportedJsonRef.current = serialized;
+      onSessionChangeRef.current(session);
+    };
+
+    const unsubscribe = runtime.thread.subscribe(syncThreadState);
+    syncThreadState();
+    return () => {
+      unsubscribe();
+      if (wasRunningRef.current) {
+        wasRunningRef.current = false;
+        onRunningChangeRef.current?.(false);
+      }
+    };
+  }, [runtime]);
+}
+
+/**
+ * Owns all concurrent chat sessions for a document and serializes every
+ * mutation (message saves, new tabs, tab switches, renames, clears, closes)
+ * through a single Postgres write queue so concurrent tabs never clobber
+ * each other.
+ */
+export function useMultiSessionPersistence({
+  docId,
+  useTempStorage,
+  initialChatSessions,
+}: {
+  docId: string;
+  useTempStorage: boolean;
+  initialChatSessions: PersistedChatSessions;
+}) {
+  const [sessionsState, setSessionsState] =
+    useState<PersistedChatSessions>(initialChatSessions);
+  const [remountNonceById, setRemountNonceById] = useState<
+    Record<string, number>
+  >({});
+  const [isResetting, setIsResetting] = useState(false);
+
+  const sessionsRef = useRef<PersistedChatSessions>(initialChatSessions);
+  sessionsRef.current = sessionsState;
+  const lastPersistedJsonRef = useRef<string>(
+    JSON.stringify(initialChatSessions),
+  );
+  const hasLocalMutationRef = useRef(false);
+  const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  const buildUrl = useCallback(() => {
+    const params = new URLSearchParams({ id: docId });
+    if (useTempStorage) params.set("tmp", "true");
+    return `/api/files/messages?${params.toString()}`;
+  }, [docId, useTempStorage]);
+
+  const enqueuePersist = useCallback(
+    (next: PersistedChatSessions): Promise<boolean> => {
+      const serialized = JSON.stringify(next);
+      if (serialized === lastPersistedJsonRef.current) {
+        return Promise.resolve(true);
+      }
+
       const previousPersistedJson = lastPersistedJsonRef.current;
       lastPersistedJsonRef.current = serialized;
 
       const url = buildUrl();
-      const body = JSON.stringify({ session });
-      // `keepalive` lets a save finish if the page unloads mid-request, but
-      // browsers reject keepalive bodies over 64 KB outright. Sessions with
-      // tool output (e.g. a full `read_document`) pass that after a turn or
-      // two, so larger saves go out as ordinary requests.
+      const body = JSON.stringify({ sessions: next });
       const keepalive =
         new TextEncoder().encode(body).byteLength < KEEPALIVE_BODY_LIMIT_BYTES;
-      writeQueueRef.current = writeQueueRef.current
+
+      let ok = false;
+      const task = writeQueueRef.current
         .catch(() => {})
         .then(async () => {
-          if (isResettingRef.current) return;
           try {
             const res = await fetch(url, {
               method: "PUT",
@@ -262,63 +256,232 @@ export function useChatPersistence({
               keepalive,
             });
             if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            ok = true;
           } catch (err) {
-            console.error("Failed to save chat session:", err);
-            // Forget this attempt so the next thread update saves it again.
+            console.error("Failed to save chat sessions:", err);
             if (lastPersistedJsonRef.current === serialized) {
               lastPersistedJsonRef.current = previousPersistedJson;
             }
           }
         });
+      writeQueueRef.current = task;
+      return task.then(() => ok);
+    },
+    [buildUrl],
+  );
+
+  // Reconcile against Postgres on mount in case the page came from browser back/forward cache.
+  useEffect(() => {
+    let cancelled = false;
+
+    fetch(buildUrl(), { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then(
+        (
+          body: {
+            sessions?: unknown;
+            session?: unknown;
+            messages?: unknown;
+          } | null,
+        ) => {
+          if (cancelled || hasLocalMutationRef.current || !body) return;
+
+          const raw =
+            body.sessions !== undefined
+              ? body.sessions
+              : body.session !== undefined
+                ? body.session
+                : body.messages;
+          const fetched = normalizePersistedChatSessions(raw);
+          const fetchedJson = JSON.stringify(fetched);
+          if (fetchedJson === lastPersistedJsonRef.current) return;
+
+          lastPersistedJsonRef.current = fetchedJson;
+          sessionsRef.current = fetched;
+          setSessionsState(fetched);
+          // Bump mount nonce for fetched tabs so useChatRuntime hydrates fresh data
+          setRemountNonceById((prev) => {
+            const next = { ...prev };
+            for (const thread of fetched.sessions) {
+              next[thread.id] = (next[thread.id] ?? 0) + 1;
+            }
+            return next;
+          });
+        },
+      )
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
     };
+  }, [buildUrl]);
 
-    const unsubscribe = runtime.thread.subscribe(syncThreadState);
-    syncThreadState();
-    return unsubscribe;
-  }, [buildUrl, runtime]);
+  const commitState = useCallback(
+    (updater: (prev: PersistedChatSessions) => PersistedChatSessions) => {
+      hasLocalMutationRef.current = true;
+      const next = updater(sessionsRef.current);
+      if (next === sessionsRef.current) return next;
+      sessionsRef.current = next;
+      setSessionsState(next);
+      void enqueuePersist(next);
+      return next;
+    },
+    [enqueuePersist],
+  );
 
-  const resetSession = useCallback(async (): Promise<boolean> => {
-    if (isResettingRef.current) return false;
-    isResettingRef.current = true;
-    hasLocalActivityRef.current = true;
-    pendingImportRef.current = null;
-    setIsResetting(true);
+  const updateSessionMessages = useCallback(
+    (sessionId: string, session: PersistedChatSession) => {
+      commitState((prev) => {
+        const index = prev.sessions.findIndex((t) => t.id === sessionId);
+        if (index === -1) return prev;
 
-    try {
-      try {
-        if (runtime.thread.getState().isRunning) {
-          runtime.thread.cancelRun();
+        const existing = prev.sessions[index];
+        const nextTitle = existing.customTitle
+          ? existing.title
+          : deriveChatThreadTitle(session);
+        const updatedThread = {
+          ...existing,
+          title: nextTitle,
+          updatedAt: new Date().toISOString(),
+          session,
+        };
+        const nextList = [...prev.sessions];
+        nextList[index] = updatedThread;
+        return { ...prev, sessions: nextList };
+      });
+    },
+    [commitState],
+  );
+
+  const selectSession = useCallback(
+    (sessionId: string) => {
+      commitState((prev) => {
+        if (
+          prev.activeSessionId === sessionId ||
+          !prev.sessions.some((t) => t.id === sessionId)
+        ) {
+          return prev;
         }
-      } catch {
-        // Ignore if inner thread is not bound
-      }
+        return { ...prev, activeSessionId: sessionId };
+      });
+    },
+    [commitState],
+  );
 
-      const url = buildUrl();
-      let ok = false;
+  const addSession = useCallback(() => {
+    const newThread = createEmptyChatThread();
+    commitState((prev) => ({
+      ...prev,
+      activeSessionId: newThread.id,
+      sessions: [...prev.sessions, newThread],
+    }));
+    return newThread.id;
+  }, [commitState]);
 
-      const deleteTask = writeQueueRef.current
-        .catch(() => {})
-        .then(async () => {
-          const res = await fetch(url, { method: "DELETE" });
-          ok = res.ok;
-        });
-      writeQueueRef.current = deleteTask;
-      await deleteTask;
+  const renameSession = useCallback(
+    (sessionId: string, rawTitle: string) => {
+      const trimmed = rawTitle.trim();
+      commitState((prev) => {
+        const index = prev.sessions.findIndex((t) => t.id === sessionId);
+        if (index === -1) return prev;
+        const existing = prev.sessions[index];
+        const nextThread = trimmed
+          ? {
+              ...existing,
+              title: trimmed,
+              customTitle: true,
+              updatedAt: new Date().toISOString(),
+            }
+          : {
+              ...existing,
+              title: deriveChatThreadTitle(existing.session),
+              customTitle: undefined,
+              updatedAt: new Date().toISOString(),
+            };
+        const nextList = [...prev.sessions];
+        nextList[index] = nextThread;
+        return { ...prev, sessions: nextList };
+      });
+    },
+    [commitState],
+  );
 
-      if (ok) {
-        lastPersistedJsonRef.current = JSON.stringify(EMPTY_CHAT_SESSION);
+  const closeSession = useCallback(
+    (sessionId: string) => {
+      commitState((prev) => {
+        if (prev.sessions.length <= 1) return prev;
+        const index = prev.sessions.findIndex((t) => t.id === sessionId);
+        if (index === -1) return prev;
+
+        const nextList = prev.sessions.filter((t) => t.id !== sessionId);
+        let nextActiveId = prev.activeSessionId;
+        if (prev.activeSessionId === sessionId) {
+          const fallback = nextList[Math.max(0, index - 1)] ?? nextList[0];
+          nextActiveId = fallback.id;
+        }
+        return {
+          ...prev,
+          activeSessionId: nextActiveId,
+          sessions: nextList,
+        };
+      });
+    },
+    [commitState],
+  );
+
+  const clearSession = useCallback(
+    async (sessionId: string): Promise<boolean> => {
+      if (isResetting) return false;
+      setIsResetting(true);
+      hasLocalMutationRef.current = true;
+
+      try {
+        const prev = sessionsRef.current;
+        const index = prev.sessions.findIndex((t) => t.id === sessionId);
+        if (index === -1) return false;
+
+        const existing = prev.sessions[index];
+        const clearedThread = {
+          ...existing,
+          title: existing.customTitle
+            ? existing.title
+            : DEFAULT_CHAT_SESSION_TITLE,
+          updatedAt: new Date().toISOString(),
+          session: { ...EMPTY_CHAT_SESSION, messages: [] },
+        };
+        const nextList = [...prev.sessions];
+        nextList[index] = clearedThread;
+        const next: PersistedChatSessions = {
+          ...prev,
+          sessions: nextList,
+        };
+
+        const ok = await enqueuePersist(next);
+        if (!ok) return false;
+
+        sessionsRef.current = next;
+        setSessionsState(next);
+        setRemountNonceById((map) => ({
+          ...map,
+          [sessionId]: (map[sessionId] ?? 0) + 1,
+        }));
         return true;
+      } finally {
+        setIsResetting(false);
       }
+    },
+    [enqueuePersist, isResetting],
+  );
 
-      isResettingRef.current = false;
-      setIsResetting(false);
-      return false;
-    } catch {
-      isResettingRef.current = false;
-      setIsResetting(false);
-      return false;
-    }
-  }, [buildUrl, runtime]);
-
-  return { resetSession, isResetting };
+  return {
+    sessionsState,
+    remountNonceById,
+    isResetting,
+    updateSessionMessages,
+    selectSession,
+    addSession,
+    renameSession,
+    closeSession,
+    clearSession,
+  };
 }

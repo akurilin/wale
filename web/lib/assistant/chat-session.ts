@@ -187,3 +187,234 @@ export function serializeChatSessionForDb(
 ): PersistedChatSession | [] {
   return session.messages.length === 0 ? [] : session;
 }
+
+export const DEFAULT_CHAT_SESSION_ID = "default";
+export const DEFAULT_CHAT_SESSION_TITLE = "New chat";
+const MAX_DERIVED_TITLE_CHARS = 32;
+const REQUEST_CONTEXT_MARKER = "[Request context]";
+
+/**
+ * One named conversation tab belonging to a document's assistant pane.
+ */
+export type PersistedChatThread = {
+  id: string;
+  title: string;
+  customTitle?: boolean;
+  createdAt: string;
+  updatedAt: string;
+  session: PersistedChatSession;
+};
+
+/**
+ * Multi-session container persisted in Postgres (`documents.messages`).
+ * Backwards-compatible with legacy single-session `{ headId, messages }` and `[]` rows.
+ */
+export type PersistedChatSessions = {
+  version: 2;
+  activeSessionId: string;
+  sessions: PersistedChatThread[];
+};
+
+function createSessionId(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return `s_${crypto.randomUUID().slice(0, 8)}`;
+  }
+  return `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+}
+
+/**
+ * Derives a compact tab label from the first user message in a session,
+ * falling back to "New chat" when the session has no user text yet.
+ */
+export function deriveChatThreadTitle(session: PersistedChatSession): string {
+  const activeMessages = getActiveSessionMessages(session);
+  for (const msg of activeMessages) {
+    if (msg.role !== "user") continue;
+    const rawText = msg.parts
+      .filter(
+        (part): part is Extract<UIMessage["parts"][number], { type: "text" }> =>
+          part.type === "text" && typeof part.text === "string",
+      )
+      .map((part) => part.text)
+      .filter((text) => !text.trimStart().startsWith(REQUEST_CONTEXT_MARKER))
+      .join(" ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (rawText.length > 0) {
+      if (rawText.length <= MAX_DERIVED_TITLE_CHARS) return rawText;
+      return `${rawText.slice(0, MAX_DERIVED_TITLE_CHARS - 1).trimEnd()}…`;
+    }
+  }
+  return DEFAULT_CHAT_SESSION_TITLE;
+}
+
+/** Creates a fresh, empty chat thread tab. */
+export function createEmptyChatThread(
+  id: string = createSessionId(),
+  now: string = new Date().toISOString(),
+): PersistedChatThread {
+  return {
+    id,
+    title: DEFAULT_CHAT_SESSION_TITLE,
+    createdAt: now,
+    updatedAt: now,
+    session: { headId: null, messages: [] },
+  };
+}
+
+/** Creates a fresh multi-session container with one empty tab. */
+export function createEmptyChatSessions(
+  now: string = new Date().toISOString(),
+): PersistedChatSessions {
+  const thread = createEmptyChatThread(DEFAULT_CHAT_SESSION_ID, now);
+  return {
+    version: 2,
+    activeSessionId: thread.id,
+    sessions: [thread],
+  };
+}
+
+function parseChatThread(raw: unknown, fallbackNow: string): PersistedChatThread | null {
+  if (!isRecord(raw) || typeof raw.id !== "string" || raw.id.trim().length === 0) {
+    return null;
+  }
+
+  const session = parsePersistedChatSession(raw.session);
+  if (!session) return null;
+
+  const customTitle = raw.customTitle === true;
+  const rawTitle = typeof raw.title === "string" ? raw.title.trim() : "";
+  const title =
+    customTitle && rawTitle.length > 0
+      ? rawTitle
+      : rawTitle.length > 0 && rawTitle !== DEFAULT_CHAT_SESSION_TITLE
+        ? rawTitle
+        : deriveChatThreadTitle(session);
+
+  const createdAt =
+    typeof raw.createdAt === "string" && raw.createdAt.length > 0
+      ? raw.createdAt
+      : fallbackNow;
+  const updatedAt =
+    typeof raw.updatedAt === "string" && raw.updatedAt.length > 0
+      ? raw.updatedAt
+      : createdAt;
+
+  return {
+    id: raw.id.trim(),
+    title,
+    ...(customTitle ? { customTitle: true } : {}),
+    createdAt,
+    updatedAt,
+    session,
+  };
+}
+
+/**
+ * Strictly validates an untrusted payload into a `PersistedChatSessions`
+ * container. Accepts both v2 multi-session payloads and legacy single-session
+ * payloads (`[]` or `{ headId, messages }`). Returns `null` when invalid.
+ */
+export function parsePersistedChatSessions(
+  raw: unknown,
+): PersistedChatSessions | null {
+  if (raw === null || raw === undefined) {
+    return null;
+  }
+
+  const fallbackNow = new Date(0).toISOString();
+
+  if (isRecord(raw) && raw.version === 2 && Array.isArray(raw.sessions)) {
+    const parsed: PersistedChatThread[] = [];
+    const seenIds = new Set<string>();
+    for (const item of raw.sessions) {
+      const thread = parseChatThread(item, fallbackNow);
+      if (!thread) return null;
+      if (seenIds.has(thread.id)) continue;
+      seenIds.add(thread.id);
+      parsed.push(thread);
+    }
+
+    if (parsed.length === 0) {
+      return createEmptyChatSessions(fallbackNow);
+    }
+
+    const activeSessionId =
+      typeof raw.activeSessionId === "string" && seenIds.has(raw.activeSessionId)
+        ? raw.activeSessionId
+        : parsed[0].id;
+
+    return {
+      version: 2,
+      activeSessionId,
+      sessions: parsed,
+    };
+  }
+
+  const legacy = parsePersistedChatSession(raw);
+  if (!legacy) {
+    return null;
+  }
+
+  const thread: PersistedChatThread = {
+    id: DEFAULT_CHAT_SESSION_ID,
+    title: deriveChatThreadTitle(legacy),
+    createdAt: fallbackNow,
+    updatedAt: fallbackNow,
+    session: legacy,
+  };
+  return {
+    version: 2,
+    activeSessionId: thread.id,
+    sessions: [thread],
+  };
+}
+
+/**
+ * Safely normalizes a value loaded from Postgres `documents.messages` into a
+ * valid multi-session container, upgrading legacy single-session rows cleanly.
+ */
+export function normalizePersistedChatSessions(
+  raw: unknown,
+): PersistedChatSessions {
+  return parsePersistedChatSessions(raw) ?? createEmptyChatSessions();
+}
+
+/** Returns the active chat thread from a multi-session container. */
+export function getActiveChatThread(
+  sessions: PersistedChatSessions,
+): PersistedChatThread {
+  return (
+    sessions.sessions.find((s) => s.id === sessions.activeSessionId) ??
+    sessions.sessions[0] ??
+    createEmptyChatThread(DEFAULT_CHAT_SESSION_ID)
+  );
+}
+
+/** Returns the active thread's underlying `PersistedChatSession`. */
+export function getActiveChatSession(
+  sessions: PersistedChatSessions,
+): PersistedChatSession {
+  return getActiveChatThread(sessions).session;
+}
+
+/**
+ * Returns the JSON value written into Postgres `documents.messages`.
+ * A single empty unnamed tab is stored as `[]` to match the column default.
+ */
+export function serializeChatSessionsForDb(
+  sessions: PersistedChatSessions,
+): PersistedChatSessions | [] {
+  if (
+    sessions.sessions.length === 1 &&
+    sessions.sessions[0].session.messages.length === 0 &&
+    !sessions.sessions[0].customTitle
+  ) {
+    return [];
+  }
+  return sessions;
+}

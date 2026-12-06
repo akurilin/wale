@@ -76,7 +76,7 @@ export default async function Home({
       initialComments={initialComments}
       initialUsage={record.meta.usage}
       initialChecklist={record.meta.checklist}
-      initialChatSession={record.chatSession}
+      initialChatSessions={record.chatSessions}
       initialSettings={initialSettings}
       initialModelTier={initialModelTier}
       useTempStorage={useTempStorage}

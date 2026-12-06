@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "crypto";
 import type { TransactionSql } from "postgres";
 import {
-  EMPTY_CHAT_SESSION,
-  normalizePersistedChatSession,
-  serializeChatSessionForDb,
+  createEmptyChatSessions,
+  getActiveChatSession,
+  normalizePersistedChatSessions,
+  serializeChatSessionsForDb,
   type PersistedChatSession,
+  type PersistedChatSessions,
 } from "@/lib/assistant/chat-session";
 import { getSql } from "@/lib/db/client";
 import { canonicalJsonString } from "./canonical-json";
@@ -331,6 +333,7 @@ export async function readDocumentRecord(
   revision: string;
   meta: DocumentMeta;
   chatSession: PersistedChatSession;
+  chatSessions: PersistedChatSessions;
 } | null> {
   const sql = getSql();
   const [row] = await sql<
@@ -342,13 +345,15 @@ export async function readDocumentRecord(
   `;
   if (!row) return null;
   const value = normalizeDocument(row.doc);
+  const chatSessions = normalizePersistedChatSessions(row.messages);
   return {
     id: row.id,
     title: row.title,
     value,
     revision: getDocumentRevision(value),
     meta: row.meta,
-    chatSession: normalizePersistedChatSession(row.messages),
+    chatSession: getActiveChatSession(chatSessions),
+    chatSessions,
   };
 }
 
@@ -593,23 +598,32 @@ export async function deleteDocument(
   if (rows.length === 0) throw new DocumentNotFoundError(id);
 }
 
-/** Returns a document's persisted AI chat session. */
+/** Returns all persisted AI chat sessions for a document. */
+export async function readDocumentChatSessions(
+  id: string,
+  options: DocumentStorageOptions = {},
+): Promise<PersistedChatSessions> {
+  const messages = await loadColumn("messages", id, options);
+  return normalizePersistedChatSessions(messages);
+}
+
+/** Returns a document's active persisted AI chat session. */
 export async function readDocumentChatSession(
   id: string,
   options: DocumentStorageOptions = {},
 ): Promise<PersistedChatSession> {
-  const messages = await loadColumn("messages", id, options);
-  return normalizePersistedChatSession(messages);
+  const sessions = await readDocumentChatSessions(id, options);
+  return getActiveChatSession(sessions);
 }
 
-/** Replaces a document's persisted AI chat session without touching content or metadata. */
-export async function writeDocumentChatSession(
+/** Replaces a document's persisted AI chat sessions without touching content or metadata. */
+export async function writeDocumentChatSessions(
   id: string,
-  session: PersistedChatSession,
+  sessions: PersistedChatSessions,
   options: DocumentStorageOptions = {},
 ): Promise<void> {
   const sql = getSql();
-  const payload = serializeChatSessionForDb(session);
+  const payload = serializeChatSessionsForDb(sessions);
   const rows = await sql`
     update documents
     set messages = ${sql.json(payload as never)}, updated_at = now()
@@ -617,6 +631,19 @@ export async function writeDocumentChatSession(
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
+}
+
+/** Replaces a document's persisted AI chat session (single-session legacy helper). */
+export async function writeDocumentChatSession(
+  id: string,
+  session: PersistedChatSession,
+  options: DocumentStorageOptions = {},
+): Promise<void> {
+  await writeDocumentChatSessions(
+    id,
+    normalizePersistedChatSessions(session),
+    options,
+  );
 }
 
 /** Lists recent saved revisions for an active document (newest first). */
@@ -775,12 +802,12 @@ export async function listDocumentsForExport(
   }));
 }
 
-/** Clears a document's persisted AI chat session back to an empty state. */
+/** Clears all persisted AI chat sessions for a document back to an empty state. */
 export async function clearDocumentChatSession(
   id: string,
   options: DocumentStorageOptions = {},
 ): Promise<void> {
-  await writeDocumentChatSession(id, EMPTY_CHAT_SESSION, options);
+  await writeDocumentChatSessions(id, createEmptyChatSessions(), options);
 }
 
 /** Deletes every document in the scratch namespace. */

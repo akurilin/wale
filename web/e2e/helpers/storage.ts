@@ -1,4 +1,7 @@
-import type { PersistedChatSession } from "../../lib/assistant/chat-session";
+import type {
+  PersistedChatSession,
+  PersistedChatSessions,
+} from "../../lib/assistant/chat-session";
 import type { DocumentMeta } from "../../lib/document/envelope";
 import {
   createEmptyDocument,
@@ -11,6 +14,7 @@ import {
   createDocument,
   type DocumentSummary,
   readDocumentChatSession,
+  readDocumentChatSessions,
   readDocumentMeta,
   readDocumentValue,
   writeDocument,
@@ -51,6 +55,13 @@ export async function readStoredChatSession(
   id: string,
 ): Promise<PersistedChatSession> {
   return readDocumentChatSession(id, TEMP);
+}
+
+/** Returns all persisted AI chat sessions for a scratch document by ID. */
+export async function readStoredChatSessions(
+  id: string,
+): Promise<PersistedChatSessions> {
+  return readDocumentChatSessions(id, TEMP);
 }
 
 /** Returns the persisted metadata envelope (including usage) for a scratch document. */

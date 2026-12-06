@@ -710,6 +710,99 @@ const WaleLiteralSpacesPlugin = createPlatePlugin({
 });
 
 /**
+ * Blockquote plugin configured so cutting (Cmd/Ctrl+X) the entire contents of a
+ * blockquote copies the quote to the clipboard and removes the blockquote node
+ * cleanly instead of leaving an empty quote bar behind.
+ */
+const WaleBlockquotePlugin = BlockquotePlugin.withComponent(
+  BlockquoteElement,
+).extend({
+  inputRules: [BlockquoteRules.markdown()],
+  handlers: {
+    onCut: ({ editor, event }) => {
+      if (event.defaultPrevented || editor.dom.readOnly) return;
+
+      const selection = editor.selection;
+      if (!selection || editor.api.isCollapsed()) return;
+
+      const unhungRange = editor.api.unhangRange(selection);
+      const [start, end] = RangeApi.edges(unhungRange);
+
+      const startQuote = editor.api.above({
+        at: start,
+        match: (n) => ElementApi.isElement(n) && n.type === KEYS.blockquote,
+      });
+      const endQuote = editor.api.above({
+        at: end,
+        match: (n) => ElementApi.isElement(n) && n.type === KEYS.blockquote,
+      });
+
+      if (
+        !startQuote ||
+        !endQuote ||
+        !PathApi.equals(startQuote[1], endQuote[1])
+      ) {
+        return;
+      }
+
+      const [, quotePath] = startQuote;
+      if (
+        !editor.api.isStart(start, quotePath) ||
+        !editor.api.isEnd(end, quotePath)
+      ) {
+        return;
+      }
+
+      event.preventDefault();
+
+      if (!RangeApi.equals(unhungRange, selection)) {
+        editor.tf.select(unhungRange);
+      }
+
+      if (event.clipboardData) {
+        editor.tf.setFragmentData(event.clipboardData, "cut");
+      }
+
+      if (editor.children.length > 1) {
+        const nextPath = PathApi.next(quotePath);
+        const nextRef = editor.api.hasPath(nextPath)
+          ? editor.api.pathRef(nextPath)
+          : null;
+        const prevPath = PathApi.previous(quotePath);
+        const prevRef = prevPath ? editor.api.pathRef(prevPath) : null;
+
+        editor.tf.removeNodes({ at: quotePath });
+
+        const resolvedNext = nextRef?.unref();
+        const resolvedPrev = prevRef?.unref();
+        const target = resolvedNext
+          ? editor.api.start(resolvedNext)
+          : resolvedPrev
+            ? editor.api.end(resolvedPrev)
+            : undefined;
+        if (target) {
+          editor.tf.select(target);
+        }
+      } else {
+        editor.tf.withoutNormalizing(() => {
+          editor.tf.removeNodes({ at: quotePath });
+          editor.tf.insertNodes(
+            { type: KEYS.p, children: [{ text: "" }] },
+            { at: [0] },
+          );
+          editor.tf.select({
+            anchor: { path: [0, 0], offset: 0 },
+            focus: { path: [0, 0], offset: 0 },
+          });
+        });
+      }
+
+      return true;
+    },
+  },
+});
+
+/**
  * Wale's prose-first Plate v53 plugin kit for essays and long-form writing.
  */
 export const waleEditorPlugins = [
@@ -723,9 +816,7 @@ export const waleEditorPlugins = [
   H3Plugin.withComponent(H3Element).extend({
     inputRules: [HeadingRules.markdown()],
   }),
-  BlockquotePlugin.withComponent(BlockquoteElement).extend({
-    inputRules: [BlockquoteRules.markdown()],
-  }),
+  WaleBlockquotePlugin,
   HorizontalRulePlugin.withComponent(HrElement).extend({
     inputRules: [HorizontalRuleRules.markdown()],
   }),

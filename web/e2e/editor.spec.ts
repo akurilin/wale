@@ -1398,4 +1398,142 @@ test.describe("Plate Editor", () => {
     await page.keyboard.type("Hello. World");
     expect(getNodeText((await getEditorValue(page))[0])).toBe("Hello. World");
   });
+
+  test("removes emptied blockquote on Cmd/Ctrl+X while preserving partial cuts, clipboard, and undo", async ({
+    page,
+  }) => {
+    const editor = page.getByTestId("plate-editor");
+
+    // 1. Cutting all text inside a blockquote between two paragraphs removes the quote cleanly
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([
+        { type: "p", children: [{ text: "Paragraph before." }] },
+        {
+          type: "blockquote",
+          children: [{ type: "p", children: [{ text: "Quoted passage." }] }],
+        },
+        { type: "p", children: [{ text: "Paragraph after." }] },
+      ]);
+      ed.tf.focus();
+      ed.tf.select({
+        anchor: { path: [1, 0, 0], offset: 0 },
+        focus: { path: [1, 0, 0], offset: "Quoted passage.".length },
+      });
+    });
+    await expect(editor).toContainText("Quoted passage.");
+
+    await page.keyboard.press(`${mod}+x`);
+
+    const afterCut = await getEditorValue(page);
+    expect(afterCut.map((b) => b.type)).toEqual(["p", "p"]);
+    expect(afterCut.map((b) => getNodeText(b))).toEqual([
+      "Paragraph before.",
+      "Paragraph after.",
+    ]);
+
+    // Cursor lands cleanly at the start of the following paragraph
+    const selectionAfterCut = await page.evaluate(
+      () => window.waleEditor?.selection,
+    );
+    expect(selectionAfterCut).toEqual({
+      anchor: { path: [1, 0], offset: 0 },
+      focus: { path: [1, 0], offset: 0 },
+    });
+
+    // Undo restores the blockquote in a single step
+    await page.keyboard.press(`${mod}+z`);
+    const afterUndo = await getEditorValue(page);
+    expect(afterUndo.map((b) => b.type)).toEqual(["p", "blockquote", "p"]);
+    expect(getNodeText(afterUndo[1])).toBe("Quoted passage.");
+
+    // Pasting the cut quote at the end confirms the clipboard captured the quote
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.focus();
+      ed.tf.select({
+        anchor: { path: [2, 0], offset: "Paragraph after.".length },
+        focus: { path: [2, 0], offset: "Paragraph after.".length },
+      });
+    });
+    await page.keyboard.press("Enter");
+    await page.keyboard.press(`${mod}+v`);
+    const afterPaste = await getEditorValue(page);
+    expect(afterPaste.some((b) => getNodeText(b).includes("Quoted passage."))).toBe(true);
+
+    // 2. Cutting with a triple-click-style hanging selection onto the next block also leaves no remnant
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([
+        { type: "p", children: [{ text: "Paragraph before." }] },
+        {
+          type: "blockquote",
+          children: [{ type: "p", children: [{ text: "Hanging quote." }] }],
+        },
+        { type: "p", children: [{ text: "Paragraph after." }] },
+      ]);
+      ed.tf.focus();
+      ed.tf.select({
+        anchor: { path: [1, 0, 0], offset: 0 },
+        focus: { path: [2, 0], offset: 0 },
+      });
+    });
+    await expect(editor).toContainText("Hanging quote.");
+    await page.keyboard.press(`${mod}+x`);
+    const afterHangingCut = await getEditorValue(page);
+    expect(afterHangingCut.map((b) => b.type)).toEqual(["p", "p"]);
+    expect(afterHangingCut.map((b) => getNodeText(b))).toEqual([
+      "Paragraph before.",
+      "Paragraph after.",
+    ]);
+
+    // 3. Cutting a partial selection inside a blockquote keeps the quote intact
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([
+        { type: "p", children: [{ text: "Paragraph before." }] },
+        {
+          type: "blockquote",
+          children: [{ type: "p", children: [{ text: "Quoted passage." }] }],
+        },
+        { type: "p", children: [{ text: "Paragraph after." }] },
+      ]);
+      ed.tf.focus();
+      ed.tf.select({
+        anchor: { path: [1, 0, 0], offset: 0 },
+        focus: { path: [1, 0, 0], offset: "Quoted ".length },
+      });
+    });
+    await expect(editor).toContainText("Quoted passage.");
+
+    await page.keyboard.press(`${mod}+x`);
+
+    const afterPartialCut = await getEditorValue(page);
+    expect(afterPartialCut.map((b) => b.type)).toEqual(["p", "blockquote", "p"]);
+    expect(getNodeText(afterPartialCut[1])).toBe("passage.");
+
+    // 4. Cutting all text when a blockquote is the only block resets to an empty paragraph
+    await page.evaluate(() => {
+      const ed = window.waleEditor!;
+      ed.tf.setValue([
+        {
+          type: "blockquote",
+          children: [{ type: "p", children: [{ text: "Solo quote" }] }],
+        },
+      ]);
+      ed.tf.focus();
+      ed.tf.select({
+        anchor: { path: [0, 0, 0], offset: 0 },
+        focus: { path: [0, 0, 0], offset: "Solo quote".length },
+      });
+    });
+    await expect(editor).toContainText("Solo quote");
+
+    await page.keyboard.press(`${mod}+x`);
+
+    const afterSoloCut = await getEditorValue(page);
+    expect(afterSoloCut.every((b) => b.type === "p")).toBe(true);
+    expect(getNodeText(afterSoloCut[0])).toBe("");
+    await expect(editor.locator("blockquote")).toHaveCount(0);
+  });
 });

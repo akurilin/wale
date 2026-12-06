@@ -187,6 +187,21 @@ test.describe("Inline Comments", () => {
       );
     }).toPass({ timeout: 5000 });
     await expect(bubble).toBeVisible();
+
+    // Once Wale has joined the thread, the separate "Ask Wale" button is gone
+    // and pressing Enter in the reply input sends directly to Wale
+    await expect(
+      bubble.getByRole("button", { name: /Ask Wale/i }),
+    ).toHaveCount(0);
+    const replyInput = bubble.getByLabel("Reply to comment");
+    await replyInput.fill("Replace this with clean phrasing");
+    await replyInput.press("Enter");
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      expect(getNodeText(value[1])).toBe(
+        "This sentence has a clean phrasing inside it.",
+      );
+    }).toPass({ timeout: 10_000 });
   });
 
   test("handles boundary typing, full deletion, and Cmd+Z comment recovery", async ({

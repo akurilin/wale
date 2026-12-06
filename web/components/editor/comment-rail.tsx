@@ -369,6 +369,9 @@ function CommentBubbleCard({
     await onEditMessage(messageId, trimmed);
   };
 
+  const isAi = getCommentOrigin(comment) === "assistant";
+  const hasAgentEngaged = comment.messages.some((m) => m.role === "assistant");
+
   const handleSendNote = async () => {
     const trimmed = reply.trim();
     if (!trimmed || sending || isAsking) return;
@@ -391,15 +394,15 @@ function CommentBubbleCard({
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
-      if (e.metaKey || e.ctrlKey) {
+      if (hasAgentEngaged) {
+        if (reply.trim()) void handleAsk();
+      } else if (e.metaKey || e.ctrlKey) {
         void handleAsk();
       } else {
         void handleSendNote();
       }
     }
   };
-
-  const isAi = getCommentOrigin(comment) === "assistant";
 
   return (
     <div
@@ -586,7 +589,7 @@ function CommentBubbleCard({
         )}
       </div>
 
-      {/* Reply + Ask Wale controls */}
+      {/* Reply controls: once Wale is engaged in a thread, every reply goes straight to Wale */}
       {isActive ? (
         <div
           className={cn(
@@ -601,7 +604,9 @@ function CommentBubbleCard({
               value={reply}
               onChange={(e) => setReply(e.target.value)}
               onKeyDown={handleKeyDown}
-              placeholder="Reply or ask Wale…"
+              placeholder={
+                hasAgentEngaged ? "Reply to Wale…" : "Reply or ask Wale…"
+              }
               aria-label="Reply to comment"
               className={cn(
                 "min-w-0 flex-1 rounded-md border bg-white px-2 py-1 text-xs text-[#1B2838] placeholder:text-[#98ABC0] focus:border-[#129472] focus:outline-none",
@@ -611,37 +616,46 @@ function CommentBubbleCard({
             <button
               type="button"
               disabled={!reply.trim() || sending || isAsking}
-              onClick={() => void handleSendNote()}
-              title="Add reply note (↵)"
+              onClick={() =>
+                void (hasAgentEngaged ? handleAsk() : handleSendNote())
+              }
+              title={hasAgentEngaged ? "Reply to Wale (↵)" : "Add reply note (↵)"}
               aria-label="Send reply"
-              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-[#E66A86] text-white hover:bg-[#D45271] disabled:cursor-not-allowed disabled:opacity-40"
+              className={cn(
+                "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-white disabled:cursor-not-allowed disabled:opacity-40",
+                hasAgentEngaged
+                  ? "bg-[#129472] hover:bg-[#0E7A5E]"
+                  : "bg-[#E66A86] hover:bg-[#D45271]",
+              )}
             >
               <Send className="size-3" />
             </button>
           </div>
-          <div className="flex items-center justify-end">
-            <button
-              type="button"
-              disabled={sending || isAsking}
-              onClick={() => void handleAsk()}
-              title="Ask Wale (⌘↵)"
-              className={cn(
-                "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#129472]/30 px-2 py-1 text-[11px] font-medium text-[#0E6E54] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-                isAi
-                  ? "bg-white hover:bg-[#D6F3E8]"
-                  : "bg-[#E3F7F0] hover:bg-[#D0F1E6]",
-              )}
-            >
-              <Sparkles className="size-3 text-[#129472]" />
-              <span>Ask Wale</span>
-              <kbd
-                aria-hidden="true"
-                className="rounded bg-[#129472]/12 px-1 py-px font-sans text-[10px] leading-none font-medium text-[#0E6E54]/85"
+          {!hasAgentEngaged && (
+            <div className="flex items-center justify-end">
+              <button
+                type="button"
+                disabled={sending || isAsking}
+                onClick={() => void handleAsk()}
+                title="Ask Wale (⌘↵)"
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-[#129472]/30 px-2 py-1 text-[11px] font-medium text-[#0E6E54] transition-colors disabled:cursor-not-allowed disabled:opacity-50",
+                  isAi
+                    ? "bg-white hover:bg-[#D6F3E8]"
+                    : "bg-[#E3F7F0] hover:bg-[#D0F1E6]",
+                )}
               >
-                ⌘↵
-              </kbd>
-            </button>
-          </div>
+                <Sparkles className="size-3 text-[#129472]" />
+                <span>Ask Wale</span>
+                <kbd
+                  aria-hidden="true"
+                  className="rounded bg-[#129472]/12 px-1 py-px font-sans text-[10px] leading-none font-medium text-[#0E6E54]/85"
+                >
+                  ⌘↵
+                </kbd>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div
@@ -652,25 +666,27 @@ function CommentBubbleCard({
               : "border-[#F4E3B2]/70 text-[#9A6F1B]/75",
           )}
         >
-          <span>Click to reply</span>
-          <button
-            type="button"
-            disabled={isAsking}
-            onClick={(e) => {
-              e.stopPropagation();
-              onSelect();
-              void onAskWale();
-            }}
-            className={cn(
-              "inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium",
-              isAi
-                ? "text-[#0E7A5E] hover:bg-[#D6F3E8]"
-                : "text-[#129472] hover:bg-[#E3F7F0]",
-            )}
-          >
-            <Sparkles className="size-3" />
-            Ask Wale
-          </button>
+          <span>{hasAgentEngaged ? "Click to reply to Wale" : "Click to reply"}</span>
+          {!hasAgentEngaged && (
+            <button
+              type="button"
+              disabled={isAsking}
+              onClick={(e) => {
+                e.stopPropagation();
+                onSelect();
+                void onAskWale();
+              }}
+              className={cn(
+                "inline-flex cursor-pointer items-center gap-1 rounded px-1.5 py-0.5 font-medium",
+                isAi
+                  ? "text-[#0E7A5E] hover:bg-[#D6F3E8]"
+                  : "text-[#129472] hover:bg-[#E3F7F0]",
+              )}
+            >
+              <Sparkles className="size-3" />
+              Ask Wale
+            </button>
+          )}
         </div>
       )}
     </div>

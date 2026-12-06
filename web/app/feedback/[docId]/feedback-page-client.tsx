@@ -151,6 +151,12 @@ export function FeedbackPageClient({
         const next = await safeJson<DocumentFeedbackPayload>(res);
         if (seq !== fetchSeqRef.current || !next) return;
         setPayload(next);
+        if (
+          linkTarget !== "all" &&
+          !next.links.some((l) => l.id === linkTarget)
+        ) {
+          setSelectedLinkId(next.selectedSnapshot?.id ?? "all");
+        }
       } catch {
         // Ignore aborted or transient refresh failures
       } finally {

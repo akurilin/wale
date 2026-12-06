@@ -1,7 +1,11 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { withAuth } from "@/lib/auth/server";
-import { isValidShareLinkId, updateShareLink } from "@/lib/share/storage";
+import {
+  deleteShareLink,
+  isValidShareLinkId,
+  updateShareLink,
+} from "@/lib/share/storage";
 import { MAX_LINK_LABEL_LENGTH } from "@/lib/share/types";
 
 type RouteContext = {
@@ -56,6 +60,35 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
   } catch {
     return NextResponse.json(
       { error: "Failed to update share link." },
+      { status: 500 },
+    );
+  }
+});
+
+/** Permanently deletes a share link, its frozen snapshot, and its comments. */
+export const DELETE = withAuth(async (req: Request, context: RouteContext) => {
+  const { id } = await context.params;
+  const temporary = new URL(req.url).searchParams.get("tmp") === "true";
+
+  if (!isValidShareLinkId(id)) {
+    return NextResponse.json({ error: "Invalid share link id." }, { status: 400 });
+  }
+
+  try {
+    const deleted = await deleteShareLink(id, { temporary });
+    if (!deleted) {
+      return NextResponse.json(
+        { error: "Share link not found." },
+        { status: 404 },
+      );
+    }
+    return NextResponse.json(
+      { ok: true },
+      { headers: { "cache-control": "no-store" } },
+    );
+  } catch {
+    return NextResponse.json(
+      { error: "Failed to delete share link." },
       { status: 500 },
     );
   }

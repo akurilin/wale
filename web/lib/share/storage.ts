@@ -346,6 +346,30 @@ export async function updateShareLink(
   return links.find((l) => l.id === linkId) ?? null;
 }
 
+/**
+ * Permanently deletes a share link and cascades deletion of its frozen snapshot
+ * and associated feedback comments.
+ */
+export async function deleteShareLink(
+  linkId: string,
+  options: DocumentStorageOptions = {},
+): Promise<boolean> {
+  const temporary = options.temporary ?? false;
+  const sql = getSql();
+
+  const rows = await sql`
+    delete from share_links sl
+    using documents d
+    where sl.id = ${linkId}
+      and d.id = sl.document_id
+      and d.is_temporary = ${temporary}
+      and d.deleted_at is null
+    returning sl.id
+  `;
+
+  return rows.length > 0;
+}
+
 /** Fast count of open external feedback threads on a document (for top-bar badge). */
 export async function countOpenFeedbackForDocument(
   docId: string,

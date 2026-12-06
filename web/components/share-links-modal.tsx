@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Link2,
   MessageSquareText,
+  Trash2,
   X,
 } from "lucide-react";
 import type { ShareLinkSummary } from "@/lib/share/types";
@@ -53,6 +54,8 @@ export function ShareLinksModal({
   const [creating, setCreating] = useState(false);
   const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -158,6 +161,24 @@ export function ShareLinksModal({
       setError("Failed to revoke share link.");
     } finally {
       setRevokingId(null);
+    }
+  };
+
+  const handleDelete = async (linkId: string) => {
+    if (deletingId) return;
+    setDeletingId(linkId);
+    setError(null);
+    try {
+      const res = await fetch(`/api/share-links/${linkId}${tmpSuffix}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      setLinks((prev) => prev.filter((l) => l.id !== linkId));
+      setConfirmDeleteId(null);
+    } catch {
+      setError("Failed to delete review link.");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -295,58 +316,103 @@ export function ShareLinksModal({
                       </div>
 
                       <div className="flex shrink-0 items-center gap-1">
-                        {!isRevoked && (
-                          <>
+                        {confirmDeleteId === link.id ? (
+                          <div className="flex items-center gap-1">
                             <button
                               type="button"
-                              data-testid={`copy-share-link-${link.id}`}
-                              onClick={() => void copyLink(link)}
-                              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent"
+                              data-testid={`delete-share-link-confirm-${link.id}`}
+                              disabled={deletingId === link.id}
+                              onClick={() => void handleDelete(link.id)}
+                              className="cursor-pointer rounded-md bg-[#D44466] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#B83252] disabled:opacity-50"
                             >
-                              {isCopied ? (
-                                <>
-                                  <Check className="size-3 text-[#129472]" />
-                                  Copied
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="size-3" />
-                                  Copy link
-                                </>
-                              )}
+                              {deletingId === link.id
+                                ? "Deleting…"
+                                : "Confirm delete"}
                             </button>
-                            {confirmRevokeId === link.id ? (
-                              <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <>
+                            {!isRevoked && (
+                              <>
                                 <button
                                   type="button"
-                                  data-testid={`revoke-share-link-confirm-${link.id}`}
-                                  disabled={revokingId === link.id}
-                                  onClick={() => void handleRevoke(link.id)}
-                                  className="cursor-pointer rounded-md bg-[#D44466] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#B83252] disabled:opacity-50"
+                                  data-testid={`copy-share-link-${link.id}`}
+                                  onClick={() => void copyLink(link)}
+                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent"
                                 >
-                                  {revokingId === link.id
-                                    ? "Revoking…"
-                                    : "Confirm revoke"}
+                                  {isCopied ? (
+                                    <>
+                                      <Check className="size-3 text-[#129472]" />
+                                      Copied
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Copy className="size-3" />
+                                      Copy link
+                                    </>
+                                  )}
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setConfirmRevokeId(null)}
-                                  className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
+                                {confirmRevokeId === link.id ? (
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      data-testid={`revoke-share-link-confirm-${link.id}`}
+                                      disabled={revokingId === link.id}
+                                      onClick={() => void handleRevoke(link.id)}
+                                      className="cursor-pointer rounded-md bg-[#D44466] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#B83252] disabled:opacity-50"
+                                    >
+                                      {revokingId === link.id
+                                        ? "Revoking…"
+                                        : "Confirm revoke"}
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmRevokeId(null)}
+                                      className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    data-testid={`revoke-share-link-${link.id}`}
+                                    disabled={revokingId === link.id}
+                                    onClick={() => {
+                                      setConfirmDeleteId(null);
+                                      setConfirmRevokeId(link.id);
+                                    }}
+                                    title="Revoke public access (preserves collected comments)"
+                                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466] disabled:opacity-50"
+                                  >
+                                    <Ban className="size-3" />
+                                    Revoke
+                                  </button>
+                                )}
+                              </>
+                            )}
+                            {confirmRevokeId !== link.id && (
                               <button
                                 type="button"
-                                data-testid={`revoke-share-link-${link.id}`}
-                                disabled={revokingId === link.id}
-                                onClick={() => setConfirmRevokeId(link.id)}
-                                title="Revoke public access (preserves collected comments)"
+                                data-testid={`delete-share-link-${link.id}`}
+                                disabled={deletingId === link.id}
+                                onClick={() => {
+                                  setConfirmRevokeId(null);
+                                  setConfirmDeleteId(link.id);
+                                }}
+                                title="Delete review snapshot and its comments"
+                                aria-label="Delete review"
                                 className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466] disabled:opacity-50"
                               >
-                                <Ban className="size-3" />
-                                Revoke
+                                <Trash2 className="size-3" />
+                                {isRevoked && <span>Delete</span>}
                               </button>
                             )}
                           </>

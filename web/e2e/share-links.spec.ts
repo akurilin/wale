@@ -351,6 +351,21 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
       page.getByTestId(`feedback-bubble-${philCommentId}`),
     ).toContainText("Link revoked — replies disabled");
 
+    // 8. Owner permanently deletes the past review (two-step confirm)
+    await page.getByTestId("feedback-manage-links-button").click();
+    await page.locator('[data-testid^="delete-share-link-"]').first().click();
+    await page
+      .locator('[data-testid^="delete-share-link-confirm-"]')
+      .first()
+      .click();
+    await expect(
+      page.locator('[data-testid^="share-link-item-"]'),
+    ).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(
+      page.locator('[data-testid^="feedback-bubble-"]'),
+    ).toHaveCount(0);
+
     // Live document was never mutated by reviewer activity
     const liveDocAfterReviewers = JSON.stringify(
       await readStoredDocument(doc.id),

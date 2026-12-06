@@ -583,6 +583,68 @@ test.describe("Inline Comments", () => {
     );
     expect(Math.abs(scrollWhileDraftingSecond - scrollAfterSubmittingFirst)).toBeLessThan(20);
   });
+
+  test("lets Ask Wale inside a margin comment edit outside the highlighted span and syncs to the editor", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "p-above",
+          type: "p",
+          children: [
+            {
+              text: "Commercial software has a built-in incentive to keep adding complexity.",
+            },
+          ],
+        },
+        {
+          id: "p-commented",
+          type: "p",
+          children: [
+            {
+              text: "Nobody gets hired for keeping things boring.",
+            },
+          ],
+        },
+        {
+          id: "p-below",
+          type: "p",
+          children: [{ text: "More changes lead to a monstrosity product." }],
+        },
+      ],
+      "Cross-Paragraph Comment Edit",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    await selectSubstring(page, "Nobody gets hired for keeping things boring.");
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+
+    const draft = page.getByTestId("draft-comment-bubble");
+    await draft.getByLabel("New comment").fill("Merge this into the paragraph above");
+    await draft.getByRole("button", { name: /Ask Wale/i }).click();
+
+    // The live editor pulls the server-side edit_document merge cleanly
+    await expect.poll(async () => {
+      const blocks = await getEditorValue(page);
+      return blocks.map((b) => getNodeText(b));
+    }).toEqual([
+      "Commercial software has a built-in incentive to keep adding complexity. Nobody gets hired for keeping things boring.",
+      "More changes lead to a monstrosity product.",
+    ]);
+
+    // And the persisted document in Postgres matches without being overwritten by a stale client save
+    const stored = await readStoredDocument(doc.id);
+    expect(stored.map((b) => getNodeText(b))).toEqual([
+      "Commercial software has a built-in incentive to keep adding complexity. Nobody gets hired for keeping things boring.",
+      "More changes lead to a monstrosity product.",
+    ]);
+  });
 });
 
 test.describe("Portrait editor", () => {

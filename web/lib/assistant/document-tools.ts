@@ -212,7 +212,12 @@ const DOCUMENT_TOOLS_INSTRUCTIONS = [
  * The tools close over the current document handle so the assistant runtime
  * does not need to thread filenames through each tool invocation manually.
  */
-export function buildDocumentTools(document: AssistantDocumentHandle) {
+export function buildDocumentTools(
+  document: AssistantDocumentHandle,
+  options?: {
+    onDocumentEdited?: () => void;
+  },
+) {
   return {
     read_document: tool({
       description:
@@ -227,10 +232,15 @@ export function buildDocumentTools(document: AssistantDocumentHandle) {
       description:
         "Apply atomic semantic document operations. Only call this tool when the user explicitly asks you to edit or modify the document—never for general discussion, questions, or feedback. Prefer replace_substring for surgical edits (grammar, typos, phrasing, or single-sentence fixes) over replace_text (reserved for full-block rewrites). Also supports set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), set_link, remove_link, insert_block, delete_block, and split_block (split a block on blank lines or at an offset).",
       inputSchema: editDocumentInputSchema,
-      execute: async (input) =>
-        editDocument(document.id, input, {
+      execute: async (input) => {
+        const outcome = await editDocument(document.id, input, {
           temporary: document.temporary,
-        }),
+        });
+        if (outcome.ok) {
+          options?.onDocumentEdited?.();
+        }
+        return outcome;
+      },
     }),
     read_comments: tool({
       description:

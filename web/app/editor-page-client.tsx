@@ -709,16 +709,20 @@ export function EditorPageClient({
 
         if (chatRes.ok) {
           setUsageVersion((v) => v + 1);
-          const { comment, appliedEdit } = (await chatRes.json()) as {
-            comment: DocumentComment;
-            appliedEdit: CommentEdit | null;
-          };
+          const { comment, appliedEdit, documentEdited } =
+            (await chatRes.json()) as {
+              comment: DocumentComment;
+              appliedEdit: CommentEdit | null;
+              documentEdited?: boolean;
+            };
 
           setComments((prev) =>
             prev.map((c) => (c.id === comment.id ? comment : c)),
           );
 
-          if (appliedEdit && typeof appliedEdit.newText === "string") {
+          if (documentEdited) {
+            await syncFromServer({ source: "agent" });
+          } else if (appliedEdit && typeof appliedEdit.newText === "string") {
             const currentText = getCommentText(editor, commentId);
             const expectedText = appliedEdit.previousText;
             // Only replace the live span if the user didn't edit it while the
@@ -760,7 +764,7 @@ export function EditorPageClient({
         });
       }
     },
-    [editor, save, tmpSuffix],
+    [editor, save, syncFromServer, tmpSuffix],
   );
 
   const submitDraftComment = useCallback(

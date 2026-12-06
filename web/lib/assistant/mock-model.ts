@@ -379,6 +379,23 @@ export function createMockAssistantModel() {
     provider: "mock",
     modelId: "mock-document-edit",
     doGenerate: async ({ prompt }) => {
+      const hasEditDocResult = Boolean(
+        getToolResultSinceLastUser(prompt, "edit_document"),
+      );
+      if (hasEditDocResult) {
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: "Merged the highlighted passage into the paragraph above.",
+            },
+          ],
+          finishReason: { unified: "stop" as const, raw: "stop" },
+          usage: createUsage(),
+          warnings: [],
+        };
+      }
+
       const hasToolResult = Boolean(
         getToolResult(prompt, "replace_highlighted_text"),
       );
@@ -397,6 +414,59 @@ export function createMockAssistantModel() {
       }
 
       const userText = getLastUserText(prompt);
+      if (/merge this into the paragraph above/i.test(userText)) {
+        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
+          prompt,
+          "read_document",
+        );
+        if (!readResult) {
+          return {
+            content: [
+              {
+                type: "tool-call" as const,
+                toolCallId: nextMockToolCallId("tool-comment-read-doc"),
+                toolName: "read_document",
+                input: JSON.stringify({}),
+              },
+            ],
+            finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
+            usage: createUsage(),
+            warnings: [],
+          };
+        }
+
+        const firstBlock = readResult.blocks[0];
+        const secondBlock = readResult.blocks[1];
+        if (firstBlock && secondBlock) {
+          return {
+            content: [
+              {
+                type: "tool-call" as const,
+                toolCallId: nextMockToolCallId("tool-comment-edit-doc"),
+                toolName: "edit_document",
+                input: JSON.stringify({
+                  baseRevision: readResult.revision,
+                  operations: [
+                    {
+                      type: "replace_text",
+                      blockId: firstBlock.id,
+                      expectedText: firstBlock.text,
+                      newText: `${firstBlock.text} ${secondBlock.text}`,
+                    },
+                    {
+                      type: "delete_block",
+                      blockId: secondBlock.id,
+                    },
+                  ],
+                }),
+              },
+            ],
+            finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
+            usage: createUsage(),
+            warnings: [],
+          };
+        }
+      }
       if (/^report comment essay diagnostics\b/i.test(userText)) {
         const systemText = getSystemText(prompt);
         const lastUserRaw = getLastUserRawText(prompt);

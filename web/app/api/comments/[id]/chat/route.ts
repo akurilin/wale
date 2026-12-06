@@ -67,6 +67,7 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
     return NextResponse.json({
       comment: outcome.comment,
       appliedEdit: outcome.appliedEdit,
+      documentEdited: outcome.documentEdited,
     });
   } catch (error) {
     console.error("Comment assistant failed:", error);

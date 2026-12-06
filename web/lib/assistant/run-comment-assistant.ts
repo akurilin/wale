@@ -20,6 +20,7 @@ import {
   estimatePromptTokens,
   fitEssayMarkdownToBudget,
 } from "./context-window";
+import { buildDocumentTools } from "./document-tools";
 import { resolveAssistantModel, resolveAssistantModelId } from "./model";
 import { getModelContextLimits } from "./model-catalog";
 import { getReasoningEffortForTier } from "./model-ids";
@@ -47,6 +48,7 @@ export type RunCommentAssistantResult =
       ok: true;
       comment: DocumentComment;
       appliedEdit: CommentEdit | null;
+      documentEdited: boolean;
     }
   | {
       ok: false;
@@ -59,13 +61,16 @@ export type RunCommentAssistantResult =
  *
  * Shares model resolution, cross-surface capabilities (Firecrawl web tools),
  * base prompt rules, step ceiling, and usage accounting with the sidebar
- * assistant, while keeping comment-scoped editing (`replace_highlighted_text`)
- * client-applied so native Cmd+Z and one-click Undo stay atomic.
- *
- * IMPORTANT: Never wire server-side document-mutating tools (`edit_document`,
- * `reply_to_comment`, etc.) here. After this call returns, the client applies
- * `appliedEdit` locally via `replaceCommentedRange` and calls `save()` with
- * its live editor state, which would overwrite any server-side document edits.
+ * assistant. Supports two non-overlapping editing paths:
+ * - Span-only edits via `replace_highlighted_text`, applied locally on the
+ *   client via `replaceCommentedRange` so native Cmd+Z and one-click Undo stay
+ *   atomic and preserve the comment highlight.
+ * - Full-document edits via `read_document` + `edit_document` when a request
+ *   touches text outside the highlighted span (e.g., merging into an adjacent
+ *   paragraph or fixing surrounding capitalization). When `documentEdited` is
+ *   true, `appliedEdit` is always cleared and the client pulls the updated
+ *   document via `syncFromServer({ source: "agent" })` instead of saving stale
+ *   local state over server edits.
  */
 export async function runCommentAssistant({
   commentId,
@@ -111,6 +116,17 @@ export async function runCommentAssistant({
   const sharedCapabilities = buildSharedCapabilities();
 
   let appliedEdit: CommentEdit | undefined;
+  let documentEdited = false;
+
+  const { read_document, edit_document } = buildDocumentTools(
+    { id: comment.documentId, temporary },
+    {
+      onDocumentEdited: () => {
+        documentEdited = true;
+        appliedEdit = undefined;
+      },
+    },
+  );
 
   const baseMessages: ModelMessage[] = comment.messages.map((m) => ({
     role: m.role,
@@ -136,9 +152,11 @@ export async function runCommentAssistant({
 
   const commentTools = {
     ...sharedCapabilities.tools,
+    read_document,
+    edit_document,
     replace_highlighted_text: tool({
       description:
-        "Replace the exact text highlighted by this inline comment using prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Only call this tool when the writer explicitly asks you to edit or modify the highlighted text—never for questions, discussion, or feedback. Applied to the editor when the reply returns.",
+        "Replace the exact text highlighted by this inline comment using prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Use this when the edit stays strictly inside the highlighted span; for edits touching text outside the highlight (such as merging into another paragraph or fixing adjacent punctuation/capitalization), use `read_document` + `edit_document` instead. Never mix both in the same turn.",
       inputSchema: z.object({
         newText: z
           .string()
@@ -151,6 +169,13 @@ export async function runCommentAssistant({
           .describe("Brief 3-8 word summary of the edit."),
       }),
       execute: async ({ newText, summary }) => {
+        if (documentEdited) {
+          return {
+            ok: false,
+            error:
+              "You already modified the document with edit_document in this turn. Use edit_document for all remaining edits instead of mixing replace_highlighted_text.",
+          };
+        }
         appliedEdit = {
           previousText: highlightedText,
           newText,
@@ -216,18 +241,21 @@ export async function runCommentAssistant({
     }),
   });
 
+  const effectiveAppliedEdit = documentEdited ? undefined : appliedEdit;
   const replyText =
     result.text.trim() ||
-    (appliedEdit
-      ? appliedEdit.summary || "Updated the highlighted passage."
-      : "Let me know how you'd like to revise this passage.");
+    (effectiveAppliedEdit
+      ? effectiveAppliedEdit.summary || "Updated the highlighted passage."
+      : documentEdited
+        ? "Updated the document."
+        : "Let me know how you'd like to revise this passage.");
 
   const updatedComment = await appendCommentMessage(
     commentId,
     {
       role: "assistant",
       content: replyText,
-      ...(appliedEdit ? { edit: appliedEdit } : {}),
+      ...(effectiveAppliedEdit ? { edit: effectiveAppliedEdit } : {}),
     },
     { temporary },
   );
@@ -239,6 +267,7 @@ export async function runCommentAssistant({
   return {
     ok: true,
     comment: updatedComment,
-    appliedEdit: appliedEdit ?? null,
+    appliedEdit: effectiveAppliedEdit ?? null,
+    documentEdited,
   };
 }

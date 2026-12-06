@@ -49,6 +49,7 @@ export type CatalogModel = {
   displayName: string;
   contextLength: number;
   maxOutputTokens: number;
+  supportsReasoningEffort?: boolean;
   inputPricePerMillion?: number;
   outputPricePerMillion?: number;
 };
@@ -60,6 +61,7 @@ export type ModelContextLimits = {
   effectiveContextTokens: number;
   outputReserveTokens: number;
   usableInputTokens: number;
+  supportsReasoningEffort: boolean;
 };
 
 type CatalogCacheEntry = {
@@ -125,12 +127,15 @@ function buildCacheEntry(rawModels: RawOpenRouterModel[]): CatalogCacheEntry {
     );
     const inputPricePerMillion = parsePricePerMillion(raw.pricing?.prompt);
     const outputPricePerMillion = parsePricePerMillion(raw.pricing?.completion);
+    const supportsReasoningEffort =
+      raw.supported_parameters?.includes("reasoning_effort") ?? false;
 
     const entry: CatalogModel = {
       id: raw.id,
       displayName: raw.name || raw.id,
       contextLength,
       maxOutputTokens,
+      supportsReasoningEffort,
       ...(inputPricePerMillion !== undefined ? { inputPricePerMillion } : {}),
       ...(outputPricePerMillion !== undefined ? { outputPricePerMillion } : {}),
     };
@@ -210,6 +215,7 @@ export function computeModelContextLimits(
   rawContextLength: number,
   rawMaxOutputTokens: number,
   maxContextCap: number = getConfiguredMaxContextTokens(),
+  supportsReasoningEffort: boolean = false,
 ): ModelContextLimits {
   const contextLength = normalizePositiveLimit(
     rawContextLength,
@@ -240,6 +246,7 @@ export function computeModelContextLimits(
     effectiveContextTokens,
     outputReserveTokens,
     usableInputTokens,
+    supportsReasoningEffort,
   };
 }
 
@@ -267,6 +274,8 @@ export async function getModelContextLimits(
         modelId,
         found.contextLength,
         found.maxOutputTokens,
+        undefined,
+        found.supportsReasoningEffort ?? false,
       );
     }
   } catch {

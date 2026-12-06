@@ -1,6 +1,10 @@
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { createMockAssistantModel } from "./mock-model";
-import { DEFAULT_MODEL_ID, MOCK_MODEL_ID } from "./model-ids";
+import {
+  type AssistantReasoningEffort,
+  DEFAULT_MODEL_ID,
+  MOCK_MODEL_ID,
+} from "./model-ids";
 
 // Tests and local debugging can swap in a deterministic mock model so the
 // assistant pipeline can be exercised without calling a live provider.
@@ -21,18 +25,40 @@ export const defaultModelId = useMockAssistantModel
   : DEFAULT_MODEL_ID;
 
 /**
- * Resolves the effective model ID and runtime instance from an optional
- * per-request override, an optional saved document model selection, and the
- * global default. When the deterministic mock model is active, `modelId`
- * always reports `MOCK_MODEL_ID` so prompts and usage records stay accurate.
+ * Resolves the effective model ID from an optional per-request override, an
+ * optional saved document model selection, and the global default.
  */
-export function resolveAssistantModel({
+export function resolveAssistantModelId({
   requestedModel,
   selectedModel,
 }: {
   requestedModel?: string;
   selectedModel?: string;
+} = {}): string {
+  if (useMockAssistantModel) {
+    return MOCK_MODEL_ID;
+  }
+
+  return requestedModel?.trim() || selectedModel?.trim() || DEFAULT_MODEL_ID;
+}
+
+/**
+ * Resolves the effective model ID and runtime instance from an optional
+ * per-request override, an optional saved document model selection, an optional
+ * reasoning effort, and the global default. When the deterministic mock model
+ * is active, `modelId` always reports `MOCK_MODEL_ID` so prompts and usage
+ * records stay accurate.
+ */
+export function resolveAssistantModel({
+  requestedModel,
+  selectedModel,
+  reasoningEffort,
+}: {
+  requestedModel?: string;
+  selectedModel?: string;
+  reasoningEffort?: AssistantReasoningEffort;
 } = {}) {
+  const modelId = resolveAssistantModelId({ requestedModel, selectedModel });
   if (useMockAssistantModel) {
     return {
       modelId: MOCK_MODEL_ID,
@@ -40,11 +66,12 @@ export function resolveAssistantModel({
     };
   }
 
-  const modelId =
-    requestedModel?.trim() || selectedModel?.trim() || DEFAULT_MODEL_ID;
   return {
     modelId,
-    model: openrouter(modelId, { usage: { include: true } }),
+    model: openrouter(modelId, {
+      usage: { include: true },
+      ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
+    }),
   };
 }
 
@@ -54,6 +81,10 @@ export function resolveAssistantModel({
  * response reports its actual dollar cost, which run-assistant records per
  * document. When the mock model is active the ID is ignored.
  */
-export function createModel(modelId?: string) {
-  return resolveAssistantModel({ requestedModel: modelId }).model;
+export function createModel(
+  modelId?: string,
+  reasoningEffort?: AssistantReasoningEffort,
+) {
+  return resolveAssistantModel({ requestedModel: modelId, reasoningEffort })
+    .model;
 }

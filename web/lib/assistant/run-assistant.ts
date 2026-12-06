@@ -11,8 +11,13 @@ import {
   pruneModelMessagesForContext,
 } from "./context-window";
 import { buildDocumentCapabilities } from "./document-tools";
-import { resolveAssistantModel } from "./model";
+import { resolveAssistantModel, resolveAssistantModelId } from "./model";
 import { getModelContextLimits } from "./model-catalog";
+import {
+  type AssistantModelTier,
+  DEFAULT_MODEL_TIER,
+  getReasoningEffortForTier,
+} from "./model-ids";
 import {
   appendRequestContextToLastUserMessage,
   buildChatSystemPrompt,
@@ -48,31 +53,52 @@ export async function runAssistant(request: AssistantRequest) {
     ...sharedCapabilities.instructions,
   ];
 
-  // Respect the document's saved tier (resolved against workspace settings) if
-  // a caller omits `model`.
+  // Respect the request's tier/model override, falling back to the document's
+  // saved tier resolved against workspace settings.
+  let tier: AssistantModelTier | undefined = request.modelTier;
   let selectedModel: string | undefined;
-  if (!request.model) {
+  if (!request.model || !tier) {
     const temporary = request.document?.temporary ?? false;
     const settings = await readAppSettings({ temporary }).catch(
       () => DEFAULT_APP_SETTINGS,
     );
-    const meta = request.document
-      ? await readDocumentMeta(request.document.id, { temporary }).catch(
-          () => undefined,
-        )
-      : undefined;
-    const tier = meta
-      ? resolveDocumentModelTier(meta, settings)
-      : "fast";
-    selectedModel = getModelIdForTier(tier, settings);
+    const meta =
+      !tier && request.document
+        ? await readDocumentMeta(request.document.id, { temporary }).catch(
+            () => undefined,
+          )
+        : undefined;
+    if (!tier) {
+      if (
+        request.model &&
+        request.model === settings.assistantModels.deepModelId &&
+        settings.assistantModels.deepModelId !==
+          settings.assistantModels.fastModelId
+      ) {
+        tier = "deep";
+      } else if (meta) {
+        tier = resolveDocumentModelTier(meta, settings);
+      } else {
+        tier = DEFAULT_MODEL_TIER;
+      }
+    }
+    if (!request.model) {
+      selectedModel = getModelIdForTier(tier, settings);
+    }
   }
 
-  const { model, modelId } = resolveAssistantModel({
+  const modelId = resolveAssistantModelId({
     requestedModel: request.model,
     selectedModel,
   });
-
   const limits = await getModelContextLimits(modelId);
+  const reasoningEffort = limits.supportsReasoningEffort
+    ? getReasoningEffortForTier(tier)
+    : undefined;
+  const { model } = resolveAssistantModel({
+    requestedModel: modelId,
+    reasoningEffort,
+  });
   const instructions = buildChatSystemPrompt({
     modelId,
     capabilityInstructions,

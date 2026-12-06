@@ -75,10 +75,12 @@ const AssistantSession = ({
     () => getActiveSessionMessages(initialSession),
     [initialSession],
   );
-  // Keep a live ref so switching between Fast and Deep mid-conversation always
-  // sends the newly selected model even if the chat transport is cached.
+  // Keep live refs so switching between Fast and Deep mid-conversation always
+  // sends the newly selected model and tier even if the chat transport is cached.
   const modelIdRef = useRef(modelId);
   modelIdRef.current = modelId;
+  const modelTierRef = useRef(modelTier);
+  modelTierRef.current = modelTier;
 
   const runtime = useChatRuntime({
     messages: initialMessages,
@@ -92,6 +94,7 @@ const AssistantSession = ({
             mode: "chat",
             messages,
             model: modelIdRef.current,
+            modelTier: modelTierRef.current,
             document: {
               id: docId,
               temporary: useTempStorage,

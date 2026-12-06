@@ -107,13 +107,16 @@ test.describe("Assistant Model Tiers & Settings", () => {
     );
 
     // Verify outgoing /api/chat payload uses the active tier's model ID and
-    // updates immediately when toggled mid-conversation
-    const sentModels: string[] = [];
+    // tier (which maps to reasoning effort) and updates immediately on toggle
+    const sentRequests: Array<{ model?: string; modelTier?: string }> = [];
     page.on("request", (req) => {
       if (req.url().includes("/api/chat") && req.method() === "POST") {
         try {
-          const payload = req.postDataJSON() as { model?: string };
-          if (payload?.model) sentModels.push(payload.model);
+          const payload = req.postDataJSON() as {
+            model?: string;
+            modelTier?: string;
+          };
+          if (payload?.model) sentRequests.push(payload);
         } catch {}
       }
     });
@@ -121,15 +124,17 @@ test.describe("Assistant Model Tiers & Settings", () => {
     const input = page.getByLabel("Message input");
     await input.fill("Give me a quick strategic check.");
     await input.press("Enter");
-    await expect.poll(() => sentModels.length).toBe(1);
-    expect(sentModels[0]).toBe("anthropic/claude-sonnet-5.5");
+    await expect.poll(() => sentRequests.length).toBe(1);
+    expect(sentRequests[0]?.model).toBe("anthropic/claude-sonnet-5.5");
+    expect(sentRequests[0]?.modelTier).toBe("deep");
 
     // Wait for first response to settle, then toggle to Fast and send again
     await expect(page.getByLabel("Send message")).toBeVisible();
     await page.getByTestId("model-tier-fast").click();
     await input.fill("Fix grammar.");
     await input.press("Enter");
-    await expect.poll(() => sentModels.length).toBe(2);
-    expect(sentModels[1]).toBe("deepseek/deepseek-v4.1-flash");
+    await expect.poll(() => sentRequests.length).toBe(2);
+    expect(sentRequests[1]?.model).toBe("deepseek/deepseek-v4.1-flash");
+    expect(sentRequests[1]?.modelTier).toBe("fast");
   });
 });

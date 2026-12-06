@@ -20,8 +20,9 @@ import {
   estimatePromptTokens,
   fitEssayMarkdownToBudget,
 } from "./context-window";
-import { resolveAssistantModel } from "./model";
+import { resolveAssistantModel, resolveAssistantModelId } from "./model";
 import { getModelContextLimits } from "./model-catalog";
+import { getReasoningEffortForTier } from "./model-ids";
 import {
   appendRequestContextToLastUserMessage,
   buildCommentSystemPrompt,
@@ -95,11 +96,18 @@ export async function runCommentAssistant({
     () => DEFAULT_APP_SETTINGS,
   );
   const resolvedTier = resolveDocumentModelTier(record.meta, settings);
-  const { model, modelId } = resolveAssistantModel({
+  const modelId = resolveAssistantModelId({
     requestedModel,
     selectedModel: getModelIdForTier(resolvedTier, settings),
   });
   const limits = await getModelContextLimits(modelId);
+  const reasoningEffort = limits.supportsReasoningEffort
+    ? getReasoningEffortForTier(resolvedTier)
+    : undefined;
+  const { model } = resolveAssistantModel({
+    requestedModel: modelId,
+    reasoningEffort,
+  });
   const sharedCapabilities = buildSharedCapabilities();
 
   let appliedEdit: CommentEdit | undefined;

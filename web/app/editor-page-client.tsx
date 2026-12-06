@@ -1183,7 +1183,11 @@ export function EditorPageClient({
                 refreshBlurredSelection(editor);
               }
             }}
-            onClick={() => setActiveCommentId(null)}
+            onClick={() => {
+              const domSelection = window.getSelection();
+              if (domSelection && !domSelection.isCollapsed) return;
+              setActiveCommentId(null);
+            }}
           >
             <CommentInteractionProvider value={commentInteraction}>
               <div

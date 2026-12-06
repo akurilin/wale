@@ -660,6 +660,154 @@ test.describe("Inline Comments", () => {
       "More changes lead to a monstrosity product.",
     ]);
   });
+
+  test("allows drag-selecting commented text starting from the trailing edge of the highlight", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "p-1",
+          type: "p",
+          children: [
+            {
+              text: "Interviewers will even ask you outright about the most complex system you've ever built. Nobody gets hired for keeping things boring.",
+            },
+          ],
+        },
+      ],
+      "Comment Selection Drag Test",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // Comment the entire paragraph just like the screenshot
+    await selectSubstring(
+      page,
+      "Interviewers will even ask you outright about the most complex system you've ever built. Nobody gets hired for keeping things boring.",
+    );
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+    const draft = page.getByTestId("draft-comment-bubble");
+    await draft.getByLabel("New comment").fill("Test comment");
+    await draft.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(page.getByText("Test comment", { exact: true })).toBeVisible();
+
+    // Measure exact end of the commented text ("boring.") and a point earlier on the same line
+    const coords = await page.evaluate(() => {
+      const span = document.querySelector("[data-comment-id]") as HTMLElement;
+      const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+      const textNode = walker.nextNode() as Text;
+      const text = textNode.textContent ?? "";
+      const endRange = document.createRange();
+      endRange.setStart(textNode, text.length - 1);
+      endRange.setEnd(textNode, text.length);
+      const endRect = endRange.getBoundingClientRect();
+
+      const startIdx = text.indexOf("keeping");
+      const startRange = document.createRange();
+      startRange.setStart(textNode, startIdx);
+      startRange.setEnd(textNode, startIdx + 1);
+      const startRect = startRange.getBoundingClientRect();
+
+      return {
+        afterEndX: endRect.right + 12,
+        atEndX: endRect.right - 1,
+        endY: endRect.top + endRect.height / 2,
+        targetX: startRect.left,
+        targetY: startRect.top + startRect.height / 2,
+      };
+    });
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.waitForTimeout(100);
+
+    // Measure exact coordinates matching the user's 2-line screenshot
+    const info = await page.evaluate(() => {
+      const span = document.querySelector("[data-comment-id]") as HTMLElement;
+      const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+      const textNode = walker.nextNode() as Text;
+      const text = textNode.textContent ?? "";
+      const rects = Array.from(span.getClientRects()).map((r) => ({
+        left: Math.round(r.left),
+        right: Math.round(r.right),
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+      }));
+      const rangeOf = (idx: number) => {
+        const r = document.createRange();
+        r.setStart(textNode, idx);
+        r.setEnd(textNode, Math.min(text.length, idx + 1));
+        const b = r.getBoundingClientRect();
+        return { left: b.left, right: b.right, y: (b.top + b.bottom) / 2 };
+      };
+      return {
+        rects,
+        endChar: rangeOf(text.length - 1),
+        startChar: rangeOf(0),
+        midLine1: rangeOf(text.indexOf("Nobody")),
+        thingsWord: rangeOf(text.indexOf("things")),
+      };
+    });
+
+    // Test A: With caret at the very end of the commented text, drag UP-LEFT across all lines to "Interviewers"
+    await page.mouse.click(info.endChar.right + 10, info.endChar.y);
+    await page.waitForTimeout(400);
+    await page.mouse.move(info.endChar.right, info.endChar.y);
+    await page.mouse.down();
+    await page.mouse.move(info.startChar.left, info.startChar.y, { steps: 15 });
+    await page.mouse.up();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window.waleEditor?.selection
+            ? window.waleEditor.api.string(window.waleEditor.selection)
+            : "",
+        ),
+      )
+      .toBe(
+        "Interviewers will even ask you outright about the most complex system you've ever built. Nobody gets hired for keeping things boring.",
+      );
+
+    // Test B: Drag from the trailing edge UP-RIGHT to "Nobody" on the preceding line
+    await page.mouse.click(info.endChar.right + 10, info.endChar.y);
+    await page.waitForTimeout(400);
+    await page.mouse.move(info.endChar.right, info.endChar.y);
+    await page.mouse.down();
+    await page.mouse.move(info.midLine1.left, info.midLine1.y, { steps: 15 });
+    await page.mouse.up();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window.waleEditor?.selection
+            ? window.waleEditor.api.string(window.waleEditor.selection)
+            : "",
+        ),
+      )
+      .toBe("Nobody gets hired for keeping things boring.");
+
+    // Test C: Drag LEFT along the final line of the commented text
+    await page.mouse.click(info.endChar.right + 10, info.endChar.y);
+    await page.waitForTimeout(400);
+    await page.mouse.move(info.endChar.right - 2, info.endChar.y);
+    await page.mouse.down();
+    await page.mouse.move(info.thingsWord.left - 2, info.thingsWord.y, {
+      steps: 15,
+    });
+    await page.mouse.up();
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          window.waleEditor?.selection
+            ? window.waleEditor.api.string(window.waleEditor.selection)
+            : "",
+        ),
+      )
+      .toContain("things boring");
+  });
 });
 
 test.describe("Portrait editor", () => {

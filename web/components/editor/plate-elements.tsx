@@ -227,15 +227,19 @@ export function CommentLeaf(props: PlateLeafProps) {
         onClick: (e: React.MouseEvent<HTMLSpanElement>) => {
           if (!isDraft && isInteractive && primaryId && interaction) {
             e.stopPropagation();
+            const domSelection = window.getSelection();
+            if (domSelection && !domSelection.isCollapsed) return;
             interaction.selectComment(primaryId);
           }
         },
-        onMouseEnter: () => {
+        onMouseEnter: (e: React.MouseEvent<HTMLSpanElement>) => {
+          if (e.buttons !== 0) return;
           if (!isDraft && isInteractive && primaryId && interaction) {
             interaction.hoverComment(primaryId);
           }
         },
-        onMouseLeave: () => {
+        onMouseLeave: (e: React.MouseEvent<HTMLSpanElement>) => {
+          if (e.buttons !== 0) return;
           if (!isDraft && isInteractive && primaryId && interaction) {
             interaction.hoverComment(null);
           }
@@ -243,7 +247,7 @@ export function CommentLeaf(props: PlateLeafProps) {
       }}
       className={cn(
         "rounded-[2px] border-b-2 transition-colors",
-        isInteractive && "cursor-pointer",
+        isInteractive && "cursor-text",
         isAiOrigin
           ? isActive
             ? "bg-[#A7EAD4]/80 border-[#129472]"

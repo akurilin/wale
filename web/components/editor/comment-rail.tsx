@@ -413,8 +413,14 @@ function CommentBubbleCard({
         e.stopPropagation();
         onSelect();
       }}
-      onMouseEnter={() => onHover(true)}
-      onMouseLeave={() => onHover(false)}
+      onMouseEnter={(e) => {
+        if (e.buttons !== 0) return;
+        onHover(true);
+      }}
+      onMouseLeave={(e) => {
+        if (e.buttons !== 0) return;
+        onHover(false);
+      }}
       className={cn(
         "cursor-pointer rounded-xl border p-3 transition-shadow",
         isAi

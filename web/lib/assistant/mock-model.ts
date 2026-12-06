@@ -282,6 +282,25 @@ function buildRequestedOperations(
     readResult.blocks.find((block) => block.type === "p") ??
     readResult.blocks[0];
 
+  const replaceAllMatch = userText.match(
+    /replace all "([^"]+)" with "([^"]*)"/i,
+  );
+  if (replaceAllMatch) {
+    const target = replaceAllMatch[1];
+    const replacement = replaceAllMatch[2];
+    const matchingBlocks = readResult.blocks.filter((block) =>
+      block.text.includes(target),
+    );
+    if (matchingBlocks.length > 0) {
+      return matchingBlocks.map((block) => ({
+        type: "replace_substring" as const,
+        blockId: block.id,
+        target,
+        replacement,
+      }));
+    }
+  }
+
   const replaceSubstringMatch = userText.match(
     /replace "([^"]+)" with "([^"]*)"/i,
   );

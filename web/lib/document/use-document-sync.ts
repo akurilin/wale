@@ -66,6 +66,7 @@ export function useDocumentSync({
   initialRevision,
   docId,
   useTempStorage,
+  pauseExternalSync = false,
   onBeforeExternalSync,
   onExternalSync,
 }: {
@@ -75,6 +76,7 @@ export function useDocumentSync({
   initialRevision: string;
   docId: string;
   useTempStorage: boolean;
+  pauseExternalSync?: boolean;
   onBeforeExternalSync?: (
     prevDoc: Value,
     nextDoc: Value,
@@ -96,6 +98,8 @@ export function useDocumentSync({
   const syncQueuedRef = useRef(false);
   const pendingAgentSyncRef = useRef(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
+  const pauseExternalSyncRef = useRef(pauseExternalSync);
+  pauseExternalSyncRef.current = pauseExternalSync;
   const onBeforeExternalSyncRef = useRef(onBeforeExternalSync);
   onBeforeExternalSyncRef.current = onBeforeExternalSync;
   const onExternalSyncRef = useRef(onExternalSync);
@@ -339,8 +343,10 @@ export function useDocumentSync({
               pendingAgentSyncRef.current ? "agent" : source;
             pendingAgentSyncRef.current = false;
 
-            // Never pull while conflicted, debouncing, saving, or locally dirty.
+            // Never pull while review mode is active, conflicted, debouncing,
+            // saving, or locally dirty.
             if (
+              pauseExternalSyncRef.current ||
               pendingComments.current.length > 0 ||
               conflictRef.current !== null ||
               debounceTimerRef.current !== null ||
@@ -366,6 +372,7 @@ export function useDocumentSync({
             if (!fetched) continue;
 
             if (
+              pauseExternalSyncRef.current ||
               epochRef.current !== pollEpoch ||
               pendingComments.current.length > 0 ||
               conflictRef.current !== null ||
@@ -611,6 +618,15 @@ export function useDocumentSync({
     return () => clearInterval(interval);
   }, [syncFromServer]);
 
+  const hasLocalEdits = useCallback(
+    () =>
+      conflictRef.current !== null ||
+      debounceTimerRef.current !== null ||
+      activeSavePromiseRef.current !== null ||
+      canonicalJsonString(editor.children) !== lastSavedRef.current,
+    [editor],
+  );
+
   return {
     saveStatus,
     conflict,
@@ -622,5 +638,6 @@ export function useDocumentSync({
     preserveDraft,
     loadLatestFromConflict,
     keepLocalDraft,
+    hasLocalEdits,
   };
 }

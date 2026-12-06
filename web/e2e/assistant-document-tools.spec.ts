@@ -777,4 +777,98 @@ test.describe("Assistant Document Tools", () => {
       });
     }).toPass({ timeout: 10_000 });
   });
+
+  test("reviews multi-paragraph AI edits hunk-by-hunk, keeping one and rejecting another", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "p1",
+          type: "p",
+          children: [
+            { text: "We are entering a playful DJ remix phase of software." },
+          ],
+        },
+        {
+          id: "p2",
+          type: "p",
+          children: [
+            { text: "This middle paragraph stays " },
+            { text: "untouched", bold: true },
+            { text: "." },
+          ],
+        },
+        {
+          id: "p3",
+          type: "p",
+          children: [
+            { text: "Later on, that DJ remix energy defines the whole scene." },
+          ],
+        },
+      ],
+      "Review Mode Draft",
+    );
+
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // Enable Review changes mode in the composer
+    const reviewToggle = page.getByTestId("review-mode-toggle");
+    await expect(reviewToggle).toHaveAttribute("aria-pressed", "false");
+    await reviewToggle.click();
+    await expect(reviewToggle).toHaveAttribute("aria-pressed", "true");
+
+    // Ask the assistant to edit two separate paragraphs
+    await page
+      .getByLabel("Message input")
+      .fill('Please replace all "DJ remix" with "SoundCloud era".');
+    await page.getByLabel("Send message").click();
+
+    // Review surface opens with inline red/green diffs and composer disabled
+    await expect(page.getByTestId("proposal-review-paper")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("proposal-review-bar")).toContainText(
+      "2 of 2 changes to review",
+    );
+    await expect(page.getByLabel("Message input")).toBeDisabled();
+    await expect(page.locator('[data-review-diff="removed"]')).toHaveCount(2);
+    await expect(page.locator('[data-review-diff="added"]')).toHaveCount(2);
+
+    // Reject the first hunk via mouse button, then accept the second via `y`
+    await page.getByTestId("review-hunk-reject").click();
+    await expect(page.getByTestId("proposal-review-bar")).toContainText(
+      "1 of 2 changes to review",
+    );
+
+    await page.keyboard.press("y");
+    await expect(page.getByTestId("proposal-review-bar")).toContainText(
+      "All 2 reviewed (1 kept, 1 rejected)",
+    );
+
+    // Finish review -> returns to live editor with mixed decisions saved
+    await page.getByTestId("review-done").click();
+    await expect(page.getByTestId("proposal-review-paper")).toHaveCount(0);
+    await expect(page.getByTestId("plate-editor")).toBeVisible();
+    await expect(page.getByLabel("Message input")).toBeEnabled();
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      expect(getNodeText(value)).toContain("playful DJ remix phase");
+      expect(getNodeText(value)).toContain("that SoundCloud era energy");
+    }).toPass({ timeout: 10_000 });
+
+    // Confirm the mixed review outcome persisted to Postgres across reload
+    await expect(page.getByTestId("save-status")).toHaveText("Saved", {
+      timeout: 10_000,
+    });
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const persistedText = getNodeText(await getEditorValue(page));
+    expect(persistedText).toContain("playful DJ remix phase");
+    expect(persistedText).toContain("This middle paragraph stays untouched.");
+    expect(persistedText).toContain("that SoundCloud era energy");
+  });
 });

@@ -35,6 +35,11 @@ import {
   getCommentOrigin,
 } from "@/components/editor/comment-context";
 import { CommentRail } from "@/components/editor/comment-rail";
+import {
+  ProposalReviewBar,
+  ProposalReviewPaper,
+  useProposalReviewState,
+} from "@/components/editor/proposal-review";
 import { waleEditorPlugins } from "@/components/editor/plate-plugins";
 import { WaleEditor } from "@/components/editor/wale-editor";
 import { FileExplorer } from "@/components/file-explorer";
@@ -47,6 +52,12 @@ import {
   computeDocumentEditDiff,
   type TextRangeHighlight,
 } from "@/lib/document/agent-edit-diff";
+import {
+  buildReviewSession,
+  materializeReviewedDoc,
+  type ReviewDecision,
+  type ReviewSession,
+} from "@/lib/document/review-hunks";
 import {
   applyDraftCommentMark,
   clearDraftCommentMark,
@@ -75,6 +86,7 @@ import { Assistant } from "./assistant";
 
 const LAST_DOC_KEY = "wale:lastOpenedDocId";
 const LAYOUT_STORAGE_KEY = "wale:layout";
+const REVIEW_MODE_STORAGE_KEY = "wale:reviewMode";
 const useIsomorphicLayoutEffect =
   typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
@@ -240,8 +252,20 @@ export function EditorPageClient({
   const [commentsOpen, setCommentsOpen] = useState(true);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [pageWidth, setPageWidth] = useState<PageWidthMode>("narrow");
+  const [reviewMode, setReviewMode] = useState(false);
+  const [reviewSession, setReviewSession] = useState<ReviewSession | null>(null);
+  const reviewModeRef = useRef(reviewMode);
+  reviewModeRef.current = reviewMode;
+  const reviewSnapshotRef = useRef<Value | null>(null);
   const [layoutHydrated, setLayoutHydrated] = useState(false);
   const didPersist = useRef(false);
+
+  const handleReviewModeChange = useCallback((enabled: boolean) => {
+    setReviewMode(enabled);
+    try {
+      localStorage.setItem(REVIEW_MODE_STORAGE_KEY, enabled ? "true" : "false");
+    } catch {}
+  }, []);
 
   const persistLayout = useCallback(
     (next: {
@@ -274,6 +298,9 @@ export function EditorPageClient({
           setCommentsOpen(parsed.commentsOpen);
         }
         if (isPageWidthMode(parsed.pageWidth)) setPageWidth(parsed.pageWidth);
+      }
+      if (localStorage.getItem(REVIEW_MODE_STORAGE_KEY) === "true") {
+        setReviewMode(true);
       }
     } catch {
       // Ignore malformed stored layout
@@ -471,6 +498,7 @@ export function EditorPageClient({
     preserveDraft,
     loadLatestFromConflict,
     keepLocalDraft,
+    hasLocalEdits,
   } = useDocumentSync({
     editor,
     initialCanonical,
@@ -478,6 +506,7 @@ export function EditorPageClient({
     initialRevision,
     docId,
     useTempStorage,
+    pauseExternalSync: reviewSession !== null,
     onBeforeExternalSync: handleBeforeExternalDocumentSync,
     onExternalSync: handleExternalDocumentSync,
   });
@@ -495,6 +524,16 @@ export function EditorPageClient({
     await Promise.all([save(), saveChecklist()]);
   }, [save, saveChecklist]);
 
+  const handleBeforeAssistantRun = useCallback(() => {
+    if (!reviewModeRef.current) {
+      reviewSnapshotRef.current = null;
+      return;
+    }
+    if (reviewSnapshotRef.current === null) {
+      reviewSnapshotRef.current = structuredClone(editor.children);
+    }
+  }, [editor]);
+
   const handleAssistantRunningChange = useCallback((running: boolean) => {
     isAssistantRunningRef.current = running;
   }, []);
@@ -511,10 +550,6 @@ export function EditorPageClient({
   );
 
   const [usageVersion, setUsageVersion] = useState(0);
-  const handleAssistantRunEnd = useCallback(() => {
-    setUsageVersion((v) => v + 1);
-    void syncFromServer({ source: "agent" }).then(() => refreshComments());
-  }, [refreshComments, syncFromServer]);
 
   const handleEditorChange = useCallback(
     (value: Value) => {
@@ -593,7 +628,66 @@ export function EditorPageClient({
     };
   }, []);
 
+  const handleAssistantRunEnd = useCallback(() => {
+    setUsageVersion((v) => v + 1);
+    void syncFromServer({ source: "agent" }).then(() => {
+      void refreshComments();
+      // Wait for all concurrent chat tabs to settle before opening review.
+      if (isAssistantRunningRef.current) return;
+      const baseDoc = reviewSnapshotRef.current;
+      reviewSnapshotRef.current = null;
+      if (!baseDoc || hasLocalEdits()) return;
+
+      const nextSession = buildReviewSession(baseDoc, editor.children);
+      if (nextSession.hunks.length > 0) {
+        captureScrollAnchor();
+        setDraftComment(null);
+        setActiveCommentId(null);
+        setPanel(null);
+        setReviewSession(nextSession);
+      }
+    });
+  }, [
+    captureScrollAnchor,
+    editor,
+    hasLocalEdits,
+    refreshComments,
+    syncFromServer,
+  ]);
+
+  const handleFinishReview = useCallback(
+    (decisions: ReadonlyMap<string, ReviewDecision>) => {
+      if (!reviewSession) return;
+      const hasRejections = reviewSession.hunks.some(
+        (h) => decisions.get(h.id) === "rejected",
+      );
+      const finalDoc = hasRejections
+        ? materializeReviewedDoc(reviewSession.segments, decisions)
+        : null;
+
+      captureScrollAnchor();
+      setReviewSession(null);
+
+      if (finalDoc) {
+        editor.tf.setValue(finalDoc);
+        const canonical = canonicalJsonString(editor.children);
+        lastEditorDocRef.current = canonical;
+        setWordStats(getDocumentWordStats(editor.children));
+        setActiveAnchorIds(getActiveCommentIds(editor.children));
+        setLayoutVersion((v) => v + 1);
+        void save().catch(() => {});
+      }
+    },
+    [captureScrollAnchor, editor, reviewSession, save],
+  );
+
+  const reviewState = useProposalReviewState({
+    session: reviewSession,
+    onFinish: handleFinishReview,
+  });
+
   const startDraftComment = useCallback(() => {
+    if (reviewSession) return;
     if (!editor.selection || editor.api.isCollapsed()) return;
     const quotedText = editor.api.string(editor.selection).trim();
     if (!quotedText) return;
@@ -955,6 +1049,8 @@ export function EditorPageClient({
     async (targetId: string | null) => {
       setPanel(null);
       if (targetId === docId) return;
+      setReviewSession(null);
+      reviewSnapshotRef.current = null;
       try {
         await saveArticle();
       } catch {
@@ -1009,6 +1105,8 @@ export function EditorPageClient({
 
   const handleRestoredRevision = useCallback(
     (doc: Value, revision: string) => {
+      setReviewSession(null);
+      reviewSnapshotRef.current = null;
       applyServerDoc(doc, revision, { broadcast: true, source: "restore" });
     },
     [applyServerDoc],
@@ -1066,11 +1164,12 @@ export function EditorPageClient({
     [selectionText],
   );
 
+  const isReviewing = reviewSession !== null && reviewState !== null;
   const hasComments = anchoredComments.length > 0 || draftComment !== null;
   const showDocuments = compact ? panel === "documents" : leftOpen;
   const showAssistant = compact ? panel === "assistant" : rightOpen;
-  const showCommentsSheet = compact && panel === "comments";
-  const showMarginRail = !compact && commentsOpen && hasComments;
+  const showCommentsSheet = !isReviewing && compact && panel === "comments";
+  const showMarginRail = !isReviewing && !compact && commentsOpen && hasComments;
   const showCommentsToggle = compact ? showCommentsSheet : commentsOpen;
   const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
@@ -1098,7 +1197,7 @@ export function EditorPageClient({
     if (Math.abs(delta) > 0.5) {
       canvas.scrollTop = Math.max(0, canvas.scrollTop + delta);
     }
-  }, [showMarginRail]);
+  }, [showMarginRail, isReviewing]);
 
   return (
     <div className="flex h-dvh flex-col">
@@ -1167,8 +1266,12 @@ export function EditorPageClient({
             ref={canvasRef}
             data-testid="editor-canvas"
             tabIndex={-1}
-            className="wale-canvas relative flex-1 overflow-y-auto px-6 py-10 outline-none max-lg:p-0"
+            className={cn(
+              "wale-canvas relative flex-1 overflow-y-auto px-6 py-10 outline-none max-lg:p-0",
+              isReviewing && "pb-24 max-lg:pb-24",
+            )}
             onMouseDown={(e) => {
+              if (isReviewing) return;
               const target = e.target as HTMLElement | null;
               if (
                 target?.closest(
@@ -1227,18 +1330,27 @@ export function EditorPageClient({
                   >
                     <PageWidthIcon mode={pageWidth} />
                   </button>
-                  <WaleEditor
-                    editor={editor}
-                    readOnly={!!conflict}
-                    onChange={handleEditorChange}
-                    onSelectionChange={handleSelectionChange}
-                  />
-                  <BlurredSelectionOverlay
-                    editor={editor}
-                    paperRef={paperRef}
-                    layoutVersion={layoutVersion}
-                  />
-                  <AgentEditOverlay editor={editor} />
+                  {isReviewing ? (
+                    <ProposalReviewPaper
+                      session={reviewSession}
+                      review={reviewState}
+                    />
+                  ) : (
+                    <>
+                      <WaleEditor
+                        editor={editor}
+                        readOnly={!!conflict}
+                        onChange={handleEditorChange}
+                        onSelectionChange={handleSelectionChange}
+                      />
+                      <BlurredSelectionOverlay
+                        editor={editor}
+                        paperRef={paperRef}
+                        layoutVersion={layoutVersion}
+                      />
+                      <AgentEditOverlay editor={editor} />
+                    </>
+                  )}
                 </div>
 
                 {(showMarginRail || showCommentsSheet) && (
@@ -1269,6 +1381,12 @@ export function EditorPageClient({
               </div>
             </CommentInteractionProvider>
           </div>
+          {isReviewing && (
+            <ProposalReviewBar
+              session={reviewSession}
+              review={reviewState}
+            />
+          )}
         </div>
 
         <TokenUsage
@@ -1296,7 +1414,11 @@ export function EditorPageClient({
             initialSettings={initialSettings}
             initialModelTier={initialModelTier}
             selectionText={selectionText}
+            reviewMode={reviewMode}
+            onReviewModeChange={handleReviewModeChange}
+            isReviewing={isReviewing}
             onFlushDocument={save}
+            onBeforeAssistantRun={handleBeforeAssistantRun}
             onAssistantRunEnd={handleAssistantRunEnd}
             onAssistantRunningChange={handleAssistantRunningChange}
             onDocumentToolComplete={handleAssistantDocumentToolComplete}

@@ -176,39 +176,35 @@ type TextDiffResult = {
   removed: Array<{ start: number; end: number; text: string; kind: "inline-delete" | "inline-replace" }>;
 };
 
+export type TextDiffHunk = {
+  oldStart: number;
+  oldEnd: number;
+  newStart: number;
+  newEnd: number;
+};
+
+export type TextDiffSegment = {
+  kind: "equal" | "removed" | "added";
+  text: string;
+};
+
 /**
- * Computes word/punctuation-level added and removed spans between `oldText` and
+ * Computes ordered, paired, untrimmed edit hunks between `oldText` and
  * `newText`. Trims identical prefix/suffix first for O(n) fast paths, then runs
  * token LCS on the changed middle region with a size cap fallback.
  */
-export function diffBlockText(oldText: string, newText: string): TextDiffResult {
-  if (oldText === newText) {
-    return { added: [], removed: [] };
-  }
+export function computeTextDiffHunks(
+  oldText: string,
+  newText: string,
+): TextDiffHunk[] {
+  if (oldText === newText) return [];
 
   if (oldText.length === 0) {
-    const trimmed = trimSpanWhitespace(newText, 0, newText.length);
-    return {
-      added: trimmed ? [trimmed] : [],
-      removed: [],
-    };
+    return [{ oldStart: 0, oldEnd: 0, newStart: 0, newEnd: newText.length }];
   }
 
   if (newText.length === 0) {
-    const trimmed = trimSpanWhitespace(oldText, 0, oldText.length);
-    return {
-      added: [],
-      removed: trimmed
-        ? [
-            {
-              start: trimmed.start,
-              end: trimmed.end,
-              text: oldText.slice(trimmed.start, trimmed.end),
-              kind: "inline-delete",
-            },
-          ]
-        : [],
-    };
+    return [{ oldStart: 0, oldEnd: oldText.length, newStart: 0, newEnd: 0 }];
   }
 
   // Find longest common prefix and suffix at character level, then back off to
@@ -231,10 +227,7 @@ export function diffBlockText(oldText: string, newText: string): TextDiffResult 
   ) {
     suffix++;
   }
-  while (
-    suffix > 0 &&
-    /\w/.test(oldText[oldText.length - suffix])
-  ) {
+  while (suffix > 0 && /\w/.test(oldText[oldText.length - suffix])) {
     suffix--;
   }
 
@@ -249,41 +242,19 @@ export function diffBlockText(oldText: string, newText: string): TextDiffResult 
   const oldTokens = tokenize(oldMid, oldMidStart);
   const newTokens = tokenize(newMid, newMidStart);
 
-  const added: Array<{ start: number; end: number }> = [];
-  const removed: Array<{
-    start: number;
-    end: number;
-    text: string;
-    kind: "inline-delete" | "inline-replace";
-  }> = [];
-
-  const emitHunk = (remStart: number, remEnd: number, addStart: number, addEnd: number) => {
-    const trimmedAdd =
-      addEnd > addStart ? trimSpanWhitespace(newText, addStart, addEnd) : null;
-    const trimmedRem =
-      remEnd > remStart ? trimSpanWhitespace(oldText, remStart, remEnd) : null;
-
-    if (trimmedAdd) {
-      added.push(trimmedAdd);
-    }
-    if (trimmedRem) {
-      removed.push({
-        start: trimmedRem.start,
-        end: trimmedRem.end,
-        text: oldText.slice(trimmedRem.start, trimmedRem.end),
-        kind: trimmedAdd ? "inline-replace" : "inline-delete",
-      });
-    }
-  };
-
-  if (oldTokens.length === 0 || newTokens.length === 0) {
-    emitHunk(oldMidStart, oldMidEnd, newMidStart, newMidEnd);
-    return { added, removed };
-  }
-
-  if (oldTokens.length * newTokens.length > MAX_LCS_CELLS) {
-    emitHunk(oldMidStart, oldMidEnd, newMidStart, newMidEnd);
-    return { added, removed };
+  if (
+    oldTokens.length === 0 ||
+    newTokens.length === 0 ||
+    oldTokens.length * newTokens.length > MAX_LCS_CELLS
+  ) {
+    return [
+      {
+        oldStart: oldMidStart,
+        oldEnd: oldMidEnd,
+        newStart: newMidStart,
+        newEnd: newMidEnd,
+      },
+    ];
   }
 
   // Standard LCS DP over the differing middle tokens.
@@ -307,26 +278,37 @@ export function diffBlockText(oldText: string, newText: string): TextDiffResult 
     }
   }
 
-  // Walk LCS table collecting grouped edit hunks.
+  // Walk LCS table collecting paired, untrimmed edit hunks.
+  const hunks: TextDiffHunk[] = [];
   let i = 0;
   let j = 0;
-  let hunkRemStart = -1;
-  let hunkRemEnd = -1;
-  let hunkAddStart = -1;
-  let hunkAddEnd = -1;
+  let oldCursor = oldMidStart;
+  let newCursor = newMidStart;
+  let hunkOpen = false;
+  let hunkOldStart = oldCursor;
+  let hunkOldEnd = oldCursor;
+  let hunkNewStart = newCursor;
+  let hunkNewEnd = newCursor;
+
+  const openHunk = () => {
+    if (!hunkOpen) {
+      hunkOpen = true;
+      hunkOldStart = oldCursor;
+      hunkOldEnd = oldCursor;
+      hunkNewStart = newCursor;
+      hunkNewEnd = newCursor;
+    }
+  };
 
   const flushHunk = () => {
-    if (hunkRemStart !== -1 || hunkAddStart !== -1) {
-      emitHunk(
-        hunkRemStart === -1 ? 0 : hunkRemStart,
-        hunkRemEnd === -1 ? 0 : hunkRemEnd,
-        hunkAddStart === -1 ? 0 : hunkAddStart,
-        hunkAddEnd === -1 ? 0 : hunkAddEnd,
-      );
-      hunkRemStart = -1;
-      hunkRemEnd = -1;
-      hunkAddStart = -1;
-      hunkAddEnd = -1;
+    if (hunkOpen) {
+      hunks.push({
+        oldStart: hunkOldStart,
+        oldEnd: hunkOldEnd,
+        newStart: hunkNewStart,
+        newEnd: hunkNewEnd,
+      });
+      hunkOpen = false;
     }
   };
 
@@ -336,42 +318,132 @@ export function diffBlockText(oldText: string, newText: string): TextDiffResult 
       // so consecutive edited words read as one smooth phrase instead of choppy
       // word-by-word islands.
       const isPureSpace = /^\s+$/.test(oldTokens[i].text);
-      const hasOpenHunk = hunkRemStart !== -1 || hunkAddStart !== -1;
       const nextAlsoDiffers =
         i + 1 < m &&
         j + 1 < n &&
         oldTokens[i + 1].text !== newTokens[j + 1].text;
 
-      if (isPureSpace && hasOpenHunk && nextAlsoDiffers) {
-        if (hunkRemStart !== -1) hunkRemEnd = oldTokens[i].end;
-        if (hunkAddStart !== -1) hunkAddEnd = newTokens[j].end;
+      if (isPureSpace && hunkOpen && nextAlsoDiffers) {
+        hunkOldEnd = oldTokens[i].end;
+        hunkNewEnd = newTokens[j].end;
       } else {
         flushHunk();
       }
+      oldCursor = oldTokens[i].end;
+      newCursor = newTokens[j].end;
       i++;
       j++;
     } else if (dp[(i + 1) * stride + j] >= dp[i * stride + (j + 1)]) {
-      if (hunkRemStart === -1) hunkRemStart = oldTokens[i].start;
-      hunkRemEnd = oldTokens[i].end;
+      openHunk();
+      hunkOldEnd = oldTokens[i].end;
+      oldCursor = oldTokens[i].end;
       i++;
     } else {
-      if (hunkAddStart === -1) hunkAddStart = newTokens[j].start;
-      hunkAddEnd = newTokens[j].end;
+      openHunk();
+      hunkNewEnd = newTokens[j].end;
+      newCursor = newTokens[j].end;
       j++;
     }
   }
 
   while (i < m) {
-    if (hunkRemStart === -1) hunkRemStart = oldTokens[i].start;
-    hunkRemEnd = oldTokens[i].end;
+    openHunk();
+    hunkOldEnd = oldTokens[i].end;
+    oldCursor = oldTokens[i].end;
     i++;
   }
   while (j < n) {
-    if (hunkAddStart === -1) hunkAddStart = newTokens[j].start;
-    hunkAddEnd = newTokens[j].end;
+    openHunk();
+    hunkNewEnd = newTokens[j].end;
+    newCursor = newTokens[j].end;
     j++;
   }
   flushHunk();
+
+  return hunks;
+}
+
+/**
+ * Produces lossless ordered `equal` / `removed` / `added` segments covering
+ * every character of `oldText` and `newText` for inline diff rendering.
+ */
+export function diffBlockTextSegments(
+  oldText: string,
+  newText: string,
+): TextDiffSegment[] {
+  const hunks = computeTextDiffHunks(oldText, newText);
+  if (hunks.length === 0) {
+    return newText.length > 0 ? [{ kind: "equal", text: newText }] : [];
+  }
+
+  const segments: TextDiffSegment[] = [];
+  let oldPos = 0;
+
+  for (const hunk of hunks) {
+    if (hunk.oldStart > oldPos) {
+      segments.push({
+        kind: "equal",
+        text: oldText.slice(oldPos, hunk.oldStart),
+      });
+    }
+    if (hunk.oldEnd > hunk.oldStart) {
+      segments.push({
+        kind: "removed",
+        text: oldText.slice(hunk.oldStart, hunk.oldEnd),
+      });
+    }
+    if (hunk.newEnd > hunk.newStart) {
+      segments.push({
+        kind: "added",
+        text: newText.slice(hunk.newStart, hunk.newEnd),
+      });
+    }
+    oldPos = hunk.oldEnd;
+  }
+
+  if (oldPos < oldText.length) {
+    segments.push({ kind: "equal", text: oldText.slice(oldPos) });
+  }
+
+  return segments;
+}
+
+/**
+ * Computes word/punctuation-level added and removed spans between `oldText` and
+ * `newText` for transient edit-flash highlights.
+ */
+export function diffBlockText(oldText: string, newText: string): TextDiffResult {
+  const hunks = computeTextDiffHunks(oldText, newText);
+  const added: Array<{ start: number; end: number }> = [];
+  const removed: Array<{
+    start: number;
+    end: number;
+    text: string;
+    kind: "inline-delete" | "inline-replace";
+  }> = [];
+
+  for (const hunk of hunks) {
+    const trimmedAdd =
+      hunk.newEnd > hunk.newStart
+        ? trimSpanWhitespace(newText, hunk.newStart, hunk.newEnd)
+        : null;
+    const trimmedRem =
+      hunk.oldEnd > hunk.oldStart
+        ? trimSpanWhitespace(oldText, hunk.oldStart, hunk.oldEnd)
+        : null;
+
+    if (trimmedAdd) {
+      added.push(trimmedAdd);
+    }
+    if (trimmedRem) {
+      removed.push({
+        start: trimmedRem.start,
+        end: trimmedRem.end,
+        text: oldText.slice(trimmedRem.start, trimmedRem.end),
+        kind: trimmedAdd ? "inline-replace" : "inline-delete",
+      });
+    }
+  }
 
   return { added, removed };
 }
@@ -422,7 +494,7 @@ function getBlockStructureSignature(block: TElement): string {
   ].join("|");
 }
 
-function diffFormattingRanges(
+export function diffFormattingRanges(
   prevBlock: TElement,
   nextBlock: TElement,
   textLength: number,

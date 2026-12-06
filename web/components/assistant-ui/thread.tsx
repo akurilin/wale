@@ -25,6 +25,7 @@ import {
   ChevronLeftIcon,
   ChevronRightIcon,
   CopyIcon,
+  FileDiffIcon,
   FileTextIcon,
   GlobeIcon,
   LoaderIcon,
@@ -384,6 +385,9 @@ export const Thread: FC<{
   fastModelId: string;
   deepModelId: string;
   onModelTierChange: (tier: AssistantModelTier) => void;
+  reviewMode: boolean;
+  onReviewModeChange: (enabled: boolean) => void;
+  isReviewing?: boolean;
   onOpenSettings?: () => void;
 }> = ({
   selectionText,
@@ -391,6 +395,9 @@ export const Thread: FC<{
   fastModelId,
   deepModelId,
   onModelTierChange,
+  reviewMode,
+  onReviewModeChange,
+  isReviewing = false,
   onOpenSettings,
 }) => {
   return (
@@ -420,7 +427,12 @@ export const Thread: FC<{
 
         <ThreadPrimitive.ViewportFooter className="aui-thread-viewport-footer sticky bottom-0 mx-auto mt-auto flex w-full max-w-(--thread-max-width) flex-col gap-4 overflow-visible rounded-t-(--composer-radius) bg-background pb-4 md:pb-6">
           <ThreadScrollToBottom />
-          <Composer selectionText={selectionText} />
+          <Composer
+            selectionText={selectionText}
+            reviewMode={reviewMode}
+            onReviewModeChange={onReviewModeChange}
+            isReviewing={isReviewing}
+          />
           <div className="px-0.5">
             <ModelTierToggle
               tier={modelTier}
@@ -487,18 +499,37 @@ const SelectionChip: FC<{ text: string }> = ({ text }) => {
  * Wraps the assistant-ui composer with the local visual styling used in the
  * sidebar.
  */
-const Composer: FC<{ selectionText?: string }> = ({ selectionText }) => {
+const Composer: FC<{
+  selectionText?: string;
+  reviewMode: boolean;
+  onReviewModeChange: (enabled: boolean) => void;
+  isReviewing: boolean;
+}> = ({ selectionText, reviewMode, onReviewModeChange, isReviewing }) => {
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
-      <div className="flex w-full flex-col gap-2 rounded-(--composer-radius) border bg-background p-(--composer-padding) transition-shadow focus-within:border-ring/75 focus-within:ring-2 focus-within:ring-ring/20">
-        {selectionText && <SelectionChip text={selectionText} />}
+      <div
+        className={cn(
+          "flex w-full flex-col gap-2 rounded-(--composer-radius) border bg-background p-(--composer-padding) transition-shadow focus-within:border-ring/75 focus-within:ring-2 focus-within:ring-ring/20",
+          isReviewing && "opacity-70",
+        )}
+      >
+        {selectionText && !isReviewing && <SelectionChip text={selectionText} />}
         <ComposerPrimitive.Input
-          placeholder="Send a message..."
-          className="aui-composer-input max-h-32 min-h-10 w-full resize-none bg-transparent px-1.75 py-1 text-sm outline-none placeholder:text-muted-foreground/80"
+          placeholder={
+            isReviewing
+              ? "Finish reviewing changes to continue…"
+              : "Send a message..."
+          }
+          disabled={isReviewing}
+          className="aui-composer-input max-h-32 min-h-10 w-full resize-none bg-transparent px-1.75 py-1 text-sm outline-none placeholder:text-muted-foreground/80 disabled:cursor-not-allowed"
           rows={1}
           aria-label="Message input"
         />
-        <ComposerAction />
+        <ComposerAction
+          reviewMode={reviewMode}
+          onReviewModeChange={onReviewModeChange}
+          isReviewing={isReviewing}
+        />
       </div>
     </ComposerPrimitive.Root>
   );
@@ -506,27 +537,56 @@ const Composer: FC<{ selectionText?: string }> = ({ selectionText }) => {
 
 /**
  * Swaps the composer action between send and cancel depending on whether the
- * assistant is currently streaming.
+ * assistant is currently streaming, paired with the Review-changes mode pill.
  */
-const ComposerAction: FC = () => {
+const ComposerAction: FC<{
+  reviewMode: boolean;
+  onReviewModeChange: (enabled: boolean) => void;
+  isReviewing: boolean;
+}> = ({ reviewMode, onReviewModeChange, isReviewing }) => {
   return (
-    <div className="aui-composer-action-wrapper relative flex items-center justify-end">
-      <AuiIf condition={(s) => !s.thread.isRunning}>
-        <ComposerPrimitive.Send
-          className="size-8 rounded-full bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary/90"
-          aria-label="Send message"
-        >
-          <ArrowUpIcon className="size-4" />
-        </ComposerPrimitive.Send>
-      </AuiIf>
-      <AuiIf condition={(s) => s.thread.isRunning}>
-        <ComposerPrimitive.Cancel
-          className="size-8 rounded-full bg-primary text-primary-foreground flex items-center justify-center hover:bg-primary/90"
-          aria-label="Stop generating"
-        >
-          <SquareIcon className="size-3 fill-current" />
-        </ComposerPrimitive.Cancel>
-      </AuiIf>
+    <div className="aui-composer-action-wrapper relative flex items-center justify-between gap-2">
+      <button
+        type="button"
+        data-testid="review-mode-toggle"
+        aria-pressed={reviewMode}
+        disabled={isReviewing}
+        onClick={() => onReviewModeChange(!reviewMode)}
+        title={
+          reviewMode
+            ? "Review changes: inspect and approve/reject AI edits one by one"
+            : "Enable Review changes to inspect and approve/reject AI edits one by one"
+        }
+        className={cn(
+          "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+          reviewMode
+            ? "border-[#129472]/45 bg-[#d6f5ea]/75 text-[#0a5c46] hover:bg-[#c2f0e0]"
+            : "border-border bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground",
+        )}
+      >
+        <FileDiffIcon className="size-3.5 shrink-0" aria-hidden="true" />
+        <span>Review changes</span>
+      </button>
+
+      <div>
+        <AuiIf condition={(s) => !s.thread.isRunning}>
+          <ComposerPrimitive.Send
+            disabled={isReviewing}
+            className="flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-40"
+            aria-label="Send message"
+          >
+            <ArrowUpIcon className="size-4" />
+          </ComposerPrimitive.Send>
+        </AuiIf>
+        <AuiIf condition={(s) => s.thread.isRunning}>
+          <ComposerPrimitive.Cancel
+            className="flex size-8 items-center justify-center rounded-full bg-primary text-primary-foreground hover:bg-primary/90"
+            aria-label="Stop generating"
+          >
+            <SquareIcon className="size-3 fill-current" />
+          </ComposerPrimitive.Cancel>
+        </AuiIf>
+      </div>
     </div>
   );
 };

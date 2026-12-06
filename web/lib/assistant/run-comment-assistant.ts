@@ -130,7 +130,7 @@ export async function runCommentAssistant({
     ...sharedCapabilities.tools,
     replace_highlighted_text: tool({
       description:
-        "Propose a replacement for the exact text highlighted by this inline comment using prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Applied to the editor when the reply returns.",
+        "Replace the exact text highlighted by this inline comment using prose or inline Markdown (including `[label](https://...)` clickable links, **bold**, *italic*, `code`). Only call this tool when the writer explicitly asks you to edit or modify the highlighted text—never for questions, discussion, or feedback. Applied to the editor when the reply returns.",
       inputSchema: z.object({
         newText: z
           .string()

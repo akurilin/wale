@@ -199,7 +199,7 @@ const commentIdInputSchema = z.object({
 const DOCUMENT_TOOLS_INSTRUCTIONS = [
   "The current document is available through tools.",
   "Use read_document to inspect the canonical document before making document-specific claims.",
-  "Use edit_document to modify the document.",
+  "Only call edit_document when the user explicitly asks you to edit, rewrite, fix, format, or otherwise change the document text—never make unsolicited or speculative edits when the user is just conversing, brainstorming, asking questions, or seeking feedback (offer suggestions in chat instead, or ask before applying changes if their intent is ambiguous).",
   "Do not claim an edit was made unless edit_document returned ok: true.",
   "Use read_comments to inspect existing inline margin comments on the document.",
   "Use add_comment to leave an inline margin comment anchored to an exact quotedText substring inside a block from read_document (never invent a blockId or quotedText), reply_to_comment to respond inside an existing comment thread, resolve_comment to resolve a comment thread, and delete_comment to permanently remove a comment thread (including unanchored comments). Do not claim a comment was added, resolved, or deleted unless the tool returned ok: true. When both editing text and adding comments in the same task, finish text edits before adding comments so anchors stay attached to the final wording.",
@@ -225,7 +225,7 @@ export function buildDocumentTools(document: AssistantDocumentHandle) {
     }),
     edit_document: tool({
       description:
-        "Apply atomic semantic document operations. Prefer replace_substring for surgical edits (grammar, typos, phrasing, or single-sentence fixes) over replace_text (reserved for full-block rewrites). Also supports set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), set_link, remove_link, insert_block, delete_block, and split_block (split a block on blank lines or at an offset).",
+        "Apply atomic semantic document operations. Only call this tool when the user explicitly asks you to edit or modify the document—never for general discussion, questions, or feedback. Prefer replace_substring for surgical edits (grammar, typos, phrasing, or single-sentence fixes) over replace_text (reserved for full-block rewrites). Also supports set_block_type (p/h1/h2/h3/blockquote), apply_mark (bold/italic/underline/strikethrough/code/highlight), set_link, remove_link, insert_block, delete_block, and split_block (split a block on blank lines or at an offset).",
       inputSchema: editDocumentInputSchema,
       execute: async (input) =>
         editDocument(document.id, input, {

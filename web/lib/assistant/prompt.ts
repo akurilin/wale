@@ -28,6 +28,7 @@ function buildBasePrompt(modelId: string): string {
     "You are Wale, an AI writing assistant embedded in a document editor.",
     `You are running as the model "${modelId}", served through OpenRouter.`,
     "Help the user with their writing clearly, accurately, and concisely.",
+    "Never edit or modify the document text unless the user explicitly asks you to make edits. When the user is having a conversation, brainstorming, asking questions, or requesting feedback—or whenever it is unclear whether they want you to change the text—reply conversationally (suggesting wording in chat if helpful) without editing the document, and ask before making changes if unsure.",
     "Use the provided document context when it is relevant, and say when context is missing instead of inventing it.",
     "Only cite or insert URLs that came from the user, the current document, the sidebar conversation, or your web tool results—never invent URLs or placeholder links (such as `YOUR-USERNAME`).",
   ].join(" ");
@@ -190,9 +191,9 @@ export function buildCommentSystemPrompt({
     buildBasePrompt(modelId),
     [
       "You are responding inside an inline margin comment (like Google Docs). Keep replies brief, thoughtful, and directly tied to the highlighted passage.",
-      "When the writer asks you to rewrite, tighten, fix, rephrase, link, or modify the highlighted text, call the `replace_highlighted_text` tool with the exact replacement for that highlighted span (do not include surrounding unhighlighted text).",
+      "Only call the `replace_highlighted_text` tool when the writer explicitly asks you to edit, rewrite, tighten, fix, rephrase, link, or modify the highlighted text—passing the exact replacement for that highlighted span (do not include surrounding unhighlighted text).",
       "In `replace_highlighted_text`, inline Markdown such as `[link text](https://example.com)`, `**bold**`, `*italic*`, and `` `code` `` is automatically converted into rich clickable links and formatting in the editor.",
-      "When they are only asking a question or seeking feedback, answer concisely without calling the tool.",
+      "Never call `replace_highlighted_text` speculatively when the writer is asking a question, discussing an idea, seeking feedback, or when their intent is ambiguous—answer conversationally without calling the tool, and suggest wording in your reply if helpful.",
     ].join(" "),
     ...capabilityInstructions,
     `${HIGHLIGHTED_TEXT_HEADING}\n"""\n${highlightedText}\n"""`,

@@ -200,11 +200,14 @@ function DraftCommentBubble({
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // Focus once the bubble is actually visible (browsers ignore `.focus()`
-  // while an ancestor has `visibility: hidden`).
+  // while an ancestor has `visibility: hidden`). Pass `preventScroll: true` so
+  // focusing never yanks the article canvas away from the highlighted passage.
   useEffect(() => {
     if (!isVisible) return;
-    inputRef.current?.focus();
-    const raf = requestAnimationFrame(() => inputRef.current?.focus());
+    inputRef.current?.focus({ preventScroll: true });
+    const raf = requestAnimationFrame(() =>
+      inputRef.current?.focus({ preventScroll: true }),
+    );
     return () => cancelAnimationFrame(raf);
   }, [isVisible]);
 
@@ -335,7 +338,7 @@ function CommentBubbleCard({
   useEffect(() => {
     if (editingMessageId && editTextareaRef.current) {
       const el = editTextareaRef.current;
-      el.focus();
+      el.focus({ preventScroll: true });
       el.setSelectionRange(el.value.length, el.value.length);
     }
   }, [editingMessageId]);
@@ -798,18 +801,35 @@ export function CommentRail({
   }, [recomputePositions, layoutVersion, comments]);
 
   // Enable smooth gliding only AFTER a card's initial position has painted,
-  // so brand-new bubbles appear right beside their anchor instead of flying
-  // down from y=0.
+  // so brand-new bubbles appear right beside their anchor instead of sliding
+  // down from y=0. Prune unmounted IDs (especially `"draft"`) immediately so
+  // subsequent drafts also mount without animating from the top.
   useEffect(() => {
+    const currentIds = new Set(Object.keys(positions));
+    const hasStale = Array.from(animatedIds).some((id) => !currentIds.has(id));
     const newlyPositioned = Object.keys(positions).filter(
       (id) => !animatedIds.has(id),
     );
+    if (!hasStale && newlyPositioned.length === 0) return;
+
+    if (hasStale) {
+      setAnimatedIds((prev) => {
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (currentIds.has(id)) next.add(id);
+        }
+        return next;
+      });
+    }
+
     if (newlyPositioned.length === 0) return;
 
     const raf = requestAnimationFrame(() => {
       setAnimatedIds((prev) => {
         const next = new Set(prev);
-        for (const id of newlyPositioned) next.add(id);
+        for (const id of newlyPositioned) {
+          if (currentIds.has(id)) next.add(id);
+        }
         return next;
       });
     });
@@ -913,12 +933,12 @@ export function CommentRail({
             inert={pendingNotes.includes(comment)}
             ref={setCardRef(comment.id)}
             style={compact ? undefined : {
-              transform: `translateY(${y ?? 0}px)`,
+              top: `${y ?? 0}px`,
               visibility: y === undefined ? "hidden" : "visible",
             }}
             className={cn(
-              compact ? "mb-3" : "absolute top-0 right-0 left-0",
-              canAnimate && "transition-transform duration-150 ease-out",
+              compact ? "mb-3" : "absolute right-0 left-0",
+              canAnimate && "transition-[top] duration-150 ease-out",
             )}
           >
             {compact && (
@@ -959,13 +979,13 @@ export function CommentRail({
         <div
           ref={setCardRef("draft")}
           style={compact ? undefined : {
-            transform: `translateY(${positions["draft"] ?? 0}px)`,
+            top: `${positions["draft"] ?? 0}px`,
             visibility: positions["draft"] === undefined ? "hidden" : "visible",
           }}
           className={cn(
-            compact ? "mb-3" : "absolute top-0 right-0 left-0",
+            compact ? "mb-3" : "absolute right-0 left-0",
             animatedIds.has("draft") &&
-              "transition-transform duration-150 ease-out",
+              "transition-[top] duration-150 ease-out",
           )}
         >
           <DraftCommentBubble

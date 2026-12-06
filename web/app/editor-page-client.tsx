@@ -550,6 +550,49 @@ export function EditorPageClient({
 
   const tmpSuffix = useTempStorage ? "?tmp=true" : "";
 
+  const pendingScrollAnchorRef = useRef<{
+    blockId: string;
+    viewportOffset: number;
+  } | null>(null);
+
+  const captureScrollAnchor = useCallback((preferredBlockId?: string) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    const canvasTop = canvas.getBoundingClientRect().top;
+    let targetEl: HTMLElement | null = null;
+
+    if (preferredBlockId) {
+      const escaped =
+        typeof CSS !== "undefined" && typeof CSS.escape === "function"
+          ? CSS.escape(preferredBlockId)
+          : preferredBlockId.replace(/"/g, '\\"');
+      targetEl = canvas.querySelector<HTMLElement>(
+        `[data-block-id="${escaped}"]`,
+      );
+    }
+
+    if (!targetEl) {
+      const blocks = canvas.querySelectorAll<HTMLElement>("[data-block-id]");
+      for (const el of blocks) {
+        const rect = el.getBoundingClientRect();
+        if (rect.height === 0 && rect.width === 0) continue;
+        if (rect.bottom > canvasTop) {
+          targetEl = el;
+          break;
+        }
+      }
+    }
+
+    const blockId = targetEl?.getAttribute("data-block-id");
+    if (!targetEl || !blockId) return;
+
+    pendingScrollAnchorRef.current = {
+      blockId,
+      viewportOffset: targetEl.getBoundingClientRect().top - canvasTop,
+    };
+  }, []);
+
   const startDraftComment = useCallback(() => {
     if (!editor.selection || editor.api.isCollapsed()) return;
     const quotedText = editor.api.string(editor.selection).trim();
@@ -559,6 +602,13 @@ export function EditorPageClient({
       anchor: { ...editor.selection.anchor },
       focus: { ...editor.selection.focus },
     };
+
+    const anchorBlock = editor.children[range.anchor.path[0]] as
+      | { id?: string }
+      | undefined;
+    captureScrollAnchor(
+      typeof anchorBlock?.id === "string" ? anchorBlock.id : undefined,
+    );
 
     clearDraftCommentMark(editor);
     applyDraftCommentMark(editor, range);
@@ -572,6 +622,7 @@ export function EditorPageClient({
     setActiveCommentId(null);
     setLayoutVersion((v) => v + 1);
   }, [
+    captureScrollAnchor,
     commentsOpen,
     compact,
     editor,
@@ -583,6 +634,7 @@ export function EditorPageClient({
 
   const toggleComments = useCallback(() => {
     if (compact) return togglePanel("comments");
+    captureScrollAnchor();
     const next = !commentsOpen;
     setCommentsOpen(next);
     persistLayout({ leftOpen, rightOpen, commentsOpen: next, pageWidth });
@@ -596,6 +648,7 @@ export function EditorPageClient({
     }
     setLayoutVersion((v) => v + 1);
   }, [
+    captureScrollAnchor,
     commentsOpen,
     compact,
     draftComment,
@@ -608,11 +661,12 @@ export function EditorPageClient({
   ]);
 
   const cancelDraftComment = useCallback(() => {
+    captureScrollAnchor();
     clearDraftCommentMark(editor);
     setPanel(null);
     setDraftComment(null);
     setLayoutVersion((v) => v + 1);
-  }, [editor]);
+  }, [captureScrollAnchor, editor]);
 
   const askWaleInComment = useCallback(
     async (commentId: string, pendingText?: string) => {
@@ -715,6 +769,7 @@ export function EditorPageClient({
 
       const id = `c_${crypto.randomUUID()}`;
       commitCommentMark(editor, draftComment.range, id);
+      setActiveAnchorIds(getActiveCommentIds(editor.children));
       const now = new Date().toISOString();
       setPendingNotes((prev) => [...prev, {
         id,
@@ -801,13 +856,14 @@ export function EditorPageClient({
 
   const closeComment = useCallback(
     async (id: string, type: "resolve" | "delete") => {
+      captureScrollAnchor();
       removeCommentMark(editor, id);
       setActiveCommentId((active) => active === id ? null : active);
       await save({ comment: { id, type } }).catch(() => {
         // The save queue retains the action for Retry.
       });
     },
-    [editor, save],
+    [captureScrollAnchor, editor, save],
   );
 
   const handleUndoEdit = useCallback(() => {
@@ -1013,6 +1069,32 @@ export function EditorPageClient({
   const showMarginRail = !compact && commentsOpen && hasComments;
   const showCommentsToggle = compact ? showCommentsSheet : commentsOpen;
   const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
+
+  // Keep the highlighted/visible paragraph pinned at the exact same viewport
+  // position when opening or closing the margin rail narrows or widens the page.
+  useLayoutEffect(() => {
+    const anchor = pendingScrollAnchorRef.current;
+    if (!anchor) return;
+    pendingScrollAnchorRef.current = null;
+
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const escaped =
+      typeof CSS !== "undefined" && typeof CSS.escape === "function"
+        ? CSS.escape(anchor.blockId)
+        : anchor.blockId.replace(/"/g, '\\"');
+    const blockEl = canvas.querySelector<HTMLElement>(
+      `[data-block-id="${escaped}"]`,
+    );
+    if (!blockEl) return;
+
+    const canvasTop = canvas.getBoundingClientRect().top;
+    const currentOffset = blockEl.getBoundingClientRect().top - canvasTop;
+    const delta = currentOffset - anchor.viewportOffset;
+    if (Math.abs(delta) > 0.5) {
+      canvas.scrollTop = Math.max(0, canvas.scrollTop + delta);
+    }
+  }, [showMarginRail]);
 
   return (
     <div className="flex h-dvh flex-col">

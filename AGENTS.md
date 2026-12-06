@@ -7,6 +7,7 @@ Wale is a web-based document editor — a reimagining of Kale (an Electron markd
 - don't bother with unit tests and integration tests
 - only implement a few solid high-leverag e2e smoke tests to validate you didn't break core flows
 - never let Playwright open its HTML report (`localhost:9323`) in the default browser — keep `open: "never"` in `playwright.config.ts` and/or pass `--reporter=list`
+- never run manual testing against deployed/official production versions of the product — always test locally or against isolated temporary storage so you never pollute or accidentally delete real user content
 
 ### Temporary Files
 

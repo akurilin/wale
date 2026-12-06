@@ -481,6 +481,108 @@ test.describe("Inline Comments", () => {
     await expect(link).toHaveAttribute("href", "https://example.com/style");
     await expect(bubble).not.toContainText("**Lead");
   });
+
+  test("preserves scroll position when creating comments in the middle of a long article", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 800 });
+
+    const paragraphs: PlateValue = Array.from({ length: 45 }, (_, i) => ({
+      id: `p-${i}`,
+      type: "p",
+      children: [
+        {
+          text:
+            i === 20
+              ? "Paragraph 20 has a first target passage right in the middle of a long essay so we can comment on it without losing our scroll position."
+              : i === 24
+                ? "Paragraph 24 has a second target passage further down the same long essay to confirm repeated drafts never jump back to the top."
+                : `Paragraph ${i} fills vertical space in this long-form essay with realistic prose that pushes the middle sections well below the initial fold.`,
+        },
+      ],
+    }));
+
+    const doc = await seedDocument(paragraphs, "Long Essay Scroll Test");
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const canvas = page.getByTestId("editor-canvas");
+
+    const getViewportTop = (blockId: string) =>
+      page.evaluate((id) => {
+        const el = document.querySelector('[data-testid="editor-canvas"]') as HTMLElement;
+        const target = document.querySelector(`[data-block-id="${id}"]`) as HTMLElement | null;
+        if (!target) return null;
+        return Math.round(
+          target.getBoundingClientRect().top - el.getBoundingClientRect().top,
+        );
+      }, blockId);
+
+    // Scroll to the middle of the article around paragraph 20
+    const scrollBeforeFirst = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="editor-canvas"]') as HTMLElement;
+      const target = document.querySelector('[data-block-id="p-20"]') as HTMLElement;
+      const elRect = el.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      el.scrollTop = Math.max(0, el.scrollTop + (targetRect.top - elRect.top) - 200);
+      return Math.round(el.scrollTop);
+    });
+    expect(scrollBeforeFirst).toBeGreaterThan(600);
+    const p20Before = await getViewportTop("p-20");
+    expect(p20Before).not.toBeNull();
+
+    // Select text in paragraph 20 and open the draft comment via FloatingToolbar
+    await selectSubstring(page, "first target passage");
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+
+    const draft = page.getByTestId("draft-comment-bubble");
+    await expect(draft).toBeVisible();
+    await expect(draft.getByLabel("New comment")).toBeFocused();
+    await page.waitForTimeout(250);
+
+    // The highlighted paragraph and draft bubble stay anchored right in view
+    // (never jumping back to the top of the article when the rail opens)
+    const p20WhileDrafting = await getViewportTop("p-20");
+    expect(Math.abs((p20WhileDrafting ?? 0) - (p20Before ?? 0))).toBeLessThan(20);
+    const scrollWhileDraftingFirst = await canvas.evaluate((el) =>
+      Math.round(el.scrollTop),
+    );
+    expect(scrollWhileDraftingFirst).toBeGreaterThan(600);
+
+    // Type and submit the first comment
+    await page.keyboard.type("Tighten this section");
+    await draft.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(page.getByText("Tighten this section", { exact: true })).toBeVisible();
+
+    await page.waitForTimeout(250);
+    const p20AfterSubmit = await getViewportTop("p-20");
+    expect(Math.abs((p20AfterSubmit ?? 0) - (p20Before ?? 0))).toBeLessThan(20);
+    const scrollAfterSubmittingFirst = await canvas.evaluate((el) =>
+      Math.round(el.scrollTop),
+    );
+
+    // Now create a SECOND comment further down (tests stale animatedIds / repeated draft focus)
+    const p24Before = await getViewportTop("p-24");
+    await selectSubstring(page, "second target passage");
+    await page
+      .getByTestId("floating-toolbar")
+      .getByRole("button", { name: "Comment" })
+      .click();
+
+    await expect(draft).toBeVisible();
+    await expect(draft.getByLabel("New comment")).toBeFocused();
+
+    await page.waitForTimeout(250);
+    const p24WhileDrafting = await getViewportTop("p-24");
+    expect(Math.abs((p24WhileDrafting ?? 0) - (p24Before ?? 0))).toBeLessThan(20);
+    const scrollWhileDraftingSecond = await canvas.evaluate((el) =>
+      Math.round(el.scrollTop),
+    );
+    expect(Math.abs(scrollWhileDraftingSecond - scrollAfterSubmittingFirst)).toBeLessThan(20);
+  });
 });
 
 test.describe("Portrait editor", () => {

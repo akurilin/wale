@@ -1,5 +1,6 @@
 import { withAuth } from "@/lib/auth/server";
 import { runAssistant } from "@/lib/assistant/run-assistant";
+import { describeAssistantStreamError } from "@/lib/assistant/stream-errors";
 import {
   AssistantRequestError,
   parseAssistantRequest,
@@ -25,8 +26,11 @@ export const POST = withAuth(async (req: Request) => {
     const result = await runAssistant(request);
 
     // Re-encode the model stream as the UI message protocol assistant-ui reads.
+    // onError replaces the SDK's generic "An error occurred." with the real
+    // cause (e.g. OpenRouter out of credits) in the chat error bubble.
     return result.toUIMessageStreamResponse({
       headers: SSE_STREAM_HEADERS,
+      onError: describeAssistantStreamError,
     });
   } catch (error) {
     if (

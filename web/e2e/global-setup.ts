@@ -1,3 +1,5 @@
+import { assertTestDatabase } from "./helpers/database";
+import { closeSql } from "../lib/db/client";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -22,6 +24,11 @@ export const E2E_STORAGE_STATE_PATH = path.join(
  * writes a Playwright storageState file under `/tmp/wale/`.
  */
 export default async function globalSetup() {
+  try {
+    await assertTestDatabase();
+  } finally {
+    await closeSql();
+  }
   process.env.APP_URL = E2E_APP_URL;
   process.env.ALLOWED_EMAIL = E2E_ALLOWED_EMAIL;
   process.env.AUTH_SECRET = E2E_AUTH_SECRET;

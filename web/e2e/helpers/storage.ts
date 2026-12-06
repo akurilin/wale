@@ -2,6 +2,7 @@ import type {
   PersistedChatSession,
   PersistedChatSessions,
 } from "../../lib/assistant/chat-session";
+import { assertTestDatabase } from "./database";
 import type { DocumentMeta } from "../../lib/document/envelope";
 import {
   createEmptyDocument,
@@ -71,5 +72,6 @@ export async function readStoredDocumentMeta(id: string): Promise<DocumentMeta> 
 
 /** Removes every scratch document and temporary settings after a test finishes. */
 export async function resetTemporaryDocuments(): Promise<void> {
+  await assertTestDatabase();
   await Promise.all([clearTemporaryDocuments(), clearTemporaryAppSettings()]);
 }

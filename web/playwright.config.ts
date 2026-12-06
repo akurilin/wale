@@ -10,9 +10,18 @@ import {
   E2E_STORAGE_STATE_PATH,
 } from "./e2e/global-setup";
 
-// Specs seed and read documents through the storage layer directly, so the
-// test process needs DATABASE_URL from web/.env just like the dev server.
+import { TEST_DATABASE } from "./e2e/helpers/database";
+
+// Use the same isolated database for migrations, fixtures and the web server.
+// Never fall back to a remote workspace when local credentials are missing.
 loadEnvConfig(__dirname);
+const database = new URL(process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL ?? "");
+if (!["127.0.0.1", "localhost", "[::1]"].includes(database.hostname) ||
+    (process.env.TEST_DATABASE_URL && database.pathname !== `/${TEST_DATABASE}`)) {
+  throw new Error("Playwright requires a local wale_test database.");
+}
+database.pathname = `/${TEST_DATABASE}`;
+process.env.DATABASE_URL = database.href;
 
 const workspaceRoot = path.resolve(__dirname, "..");
 
@@ -81,11 +90,12 @@ export default defineConfig({
   ],
   webServer: {
     command:
-      "NEXT_DIST_DIR=.next-playwright PORT=3100 WALE_ASSISTANT_MODEL=mock-document-edit npm run dev",
+      "npm run db:migrate && NEXT_DIST_DIR=.next-playwright PORT=3100 WALE_ASSISTANT_MODEL=mock-document-edit npm run dev",
     url: `${E2E_APP_URL}/api/health`,
     reuseExistingServer: false,
     timeout: 120_000,
     env: {
+      DATABASE_URL: database.href,
       APP_URL: E2E_APP_URL,
       ALLOWED_EMAIL: E2E_ALLOWED_EMAIL,
       AUTH_SECRET: E2E_AUTH_SECRET,

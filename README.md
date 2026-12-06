@@ -95,6 +95,13 @@ make test-ui   # Open Playwright interactive runner
 
 ## Testing
 
+Create a separate local Postgres database named `wale_test` once, owned by
+the application role (for example, `createdb -O wale wale_test` as a local
+administrator). Playwright uses the local `DATABASE_URL` credentials with
+that database name, or an explicit loopback `TEST_DATABASE_URL` pointing to
+`wale_test`. The test server migrates it automatically. Its contents are
+disposable and are reset between tests.
+
 Playwright end-to-end smoke tests live in `web/e2e/` and run sequentially by default for predictable local results.
 
 ## How The App Works Today

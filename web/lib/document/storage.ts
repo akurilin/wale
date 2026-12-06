@@ -268,18 +268,19 @@ async function recordConflictDraftRevision(
   `;
 }
 
-async function loadRow(
+async function loadColumn<K extends "doc" | "meta" | "messages">(
+  column: K,
   id: string,
   options: DocumentStorageOptions,
-): Promise<DocumentRow> {
+): Promise<DocumentRow[K]> {
   const sql = getSql();
-  const [row] = await sql<DocumentRow[]>`
-    select id, title, doc, meta, messages from documents
+  const [row] = await sql<Pick<DocumentRow, K>[]>`
+    select ${sql(column)} from documents
     where id = ${id} and is_temporary = ${isTemporary(options)} and deleted_at is null
     limit 1
   `;
   if (!row) throw new DocumentNotFoundError(id);
-  return row;
+  return row[column];
 }
 
 /** Creates a new document with a random ID and freeform title. */
@@ -356,7 +357,7 @@ export async function readDocumentValue(
   id: string,
   options: DocumentStorageOptions = {},
 ): Promise<PlateValue> {
-  const { doc } = await loadRow(id, options);
+  const doc = await loadColumn("doc", id, options);
   return normalizeDocument(doc);
 }
 
@@ -373,8 +374,7 @@ export async function readDocumentMeta(
   id: string,
   options: DocumentStorageOptions = {},
 ): Promise<DocumentMeta> {
-  const { meta } = await loadRow(id, options);
-  return meta;
+  return loadColumn("meta", id, options);
 }
 
 /** Append to History only. A snapshot must never update the live article. */
@@ -415,6 +415,7 @@ export async function writeDocument(
   options: DocumentStorageOptions & {
     revisionReason?: RevisionReason;
     expectedRevision?: string;
+    applyComments?: (tx: DbTransaction) => Promise<void>;
   } = {},
 ): Promise<WriteDocumentResult> {
   const normalized = normalizeDocument(content);
@@ -426,8 +427,8 @@ export async function writeDocument(
     async ({ doc, title, tx }) => {
       const currentRevision = getDocumentRevision(doc);
 
-      // Identical content is always a no-op (also makes lost-response retries safe).
-      if (incomingRevision === currentRevision) {
+      // Matching prose alone cannot prove that a thread action was committed.
+      if (incomingRevision === currentRevision && !options.applyComments) {
         return {
           result: { ok: true, revision: currentRevision },
         };
@@ -452,6 +453,8 @@ export async function writeDocument(
         };
       }
 
+      // Both writes roll back together if a thread mutation or snapshot fails.
+      await options.applyComments?.(tx);
       return {
         nextDoc: normalized,
         result: { ok: true, revision: incomingRevision },
@@ -595,7 +598,7 @@ export async function readDocumentChatSession(
   id: string,
   options: DocumentStorageOptions = {},
 ): Promise<PersistedChatSession> {
-  const { messages } = await loadRow(id, options);
+  const messages = await loadColumn("messages", id, options);
   return normalizePersistedChatSession(messages);
 }
 

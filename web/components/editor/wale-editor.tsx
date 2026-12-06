@@ -20,7 +20,7 @@ export function WaleEditor({
     <Plate
       editor={editor}
       readOnly={readOnly}
-      onChange={({ value }) => onChange(value)}
+      onValueChange={({ value }) => onChange(value)}
       onSelectionChange={onSelectionChange}
     >
       <LinkPopoverProvider>

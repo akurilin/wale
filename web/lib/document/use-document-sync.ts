@@ -10,6 +10,7 @@ import {
   saveDocumentToApi,
   SessionExpiredError,
 } from "./api";
+import type { CommentAction, DocumentComment } from "./comments";
 import { replaceEditorDocument } from "./replace-editor-document";
 import { canonicalJsonString } from "./canonical-json";
 
@@ -60,7 +61,8 @@ function createSyncChannel(
  */
 export function useDocumentSync({
   editor,
-  initialValue,
+  initialCanonical,
+  onCommentsSaved,
   initialRevision,
   docId,
   useTempStorage,
@@ -68,7 +70,8 @@ export function useDocumentSync({
   onExternalSync,
 }: {
   editor: PlateEditor;
-  initialValue: Value;
+  initialCanonical: string;
+  onCommentsSaved: (actions: CommentAction[], created: DocumentComment[]) => void;
   initialRevision: string;
   docId: string;
   useTempStorage: boolean;
@@ -79,7 +82,10 @@ export function useDocumentSync({
   ) => void;
   onExternalSync?: (doc: Value, meta: { source: ExternalSyncSource }) => void;
 }) {
-  const lastSavedRef = useRef<string>(canonicalJsonString(initialValue));
+  const lastSavedRef = useRef(initialCanonical);
+  // The next PUT takes the actions corresponding to its snapshot. Retain them
+  // until acknowledged so Retry and Keep mine can also commit the threads.
+  const pendingComments = useRef<CommentAction[]>([]);
   const baseRevisionRef = useRef<string>(initialRevision);
   const [conflictError, setConflictError] = useState(false);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -135,6 +141,7 @@ export function useDocumentSync({
       conflictRef.current = null;
       setConflict(null);
       setConflictError(false);
+      pendingComments.current = [];
       baseRevisionRef.current = revision;
       lastSavedRef.current = canonicalJsonString(doc);
       const prevDoc = editor.children;
@@ -177,7 +184,11 @@ export function useDocumentSync({
   );
 
   const save = useCallback(
-    async ({ keepalive = false }: { keepalive?: boolean } = {}) => {
+    async ({ keepalive = false, comment }: {
+      keepalive?: boolean;
+      comment?: CommentAction;
+    } = {}) => {
+      if (comment) pendingComments.current.push(comment);
       clearPendingTimer();
 
       if (conflictRef.current) {
@@ -197,12 +208,6 @@ export function useDocumentSync({
         return activeSavePromiseRef.current;
       }
 
-      if (canonicalJsonString(editor.children) === lastSavedRef.current) {
-        setSaveStatus("saved");
-        pendingKeepaliveRef.current = false;
-        return;
-      }
-
       let settled = false;
       const run = (async () => {
         try {
@@ -217,7 +222,8 @@ export function useDocumentSync({
 
             const content = editor.children;
             const canonical = canonicalJsonString(content);
-            if (canonical === lastSavedRef.current) {
+            const actions = pendingComments.current.slice();
+            if (!actions.length && canonical === lastSavedRef.current) {
               setSaveStatus("saved");
               break;
             }
@@ -236,10 +242,15 @@ export function useDocumentSync({
                 {
                   baseRevision: baseRevisionRef.current,
                   keepalive: useKeepalive,
+                  commentActions: actions.length ? actions : undefined,
                 },
               );
               baseRevisionRef.current = result.revision;
               lastSavedRef.current = canonical;
+              if (actions.length) {
+                pendingComments.current.splice(0, actions.length);
+                onCommentsSaved(actions, result.created);
+              }
               broadcastSaved(result.revision);
             } catch (err) {
               if (err instanceof DocumentConflictError) {
@@ -248,7 +259,7 @@ export function useDocumentSync({
               throw err;
             }
 
-            if (canonicalJsonString(editor.children) === canonical) {
+            if (!pendingComments.current.length && editor.children === content) {
               setSaveStatus("saved");
               break;
             }
@@ -275,11 +286,11 @@ export function useDocumentSync({
       }
       return run;
     },
-    [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, useTempStorage],
+    [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, onCommentsSaved, useTempStorage],
   );
 
   const handleChange = useCallback(
-    (value: Value) => {
+    (canonical: string) => {
       epochRef.current += 1;
 
       // While conflicted, keep the user's edits safely in the editor and pause
@@ -290,9 +301,7 @@ export function useDocumentSync({
         return;
       }
 
-      const canonical = canonicalJsonString(value);
-
-      if (canonical === lastSavedRef.current) {
+      if (!pendingComments.current.length && canonical === lastSavedRef.current) {
         clearPendingTimer();
         setSaveStatus("saved");
         return;
@@ -332,6 +341,7 @@ export function useDocumentSync({
 
             // Never pull while conflicted, debouncing, saving, or locally dirty.
             if (
+              pendingComments.current.length > 0 ||
               conflictRef.current !== null ||
               debounceTimerRef.current !== null ||
               activeSavePromiseRef.current !== null ||
@@ -343,7 +353,7 @@ export function useDocumentSync({
             const pollEpoch = epochRef.current;
             let fetched: { doc: Value; revision: string } | null = null;
             try {
-              fetched = await fetchDocumentFromApi(docId, useTempStorage);
+              fetched = await fetchDocumentFromApi(docId, useTempStorage, baseRevisionRef.current);
             } catch (err) {
               if (err instanceof SessionExpiredError) {
                 setSaveStatus("expired");
@@ -352,10 +362,12 @@ export function useDocumentSync({
               // Silently skip transient network failures
               return;
             }
-            if (!fetched) return;
+            // An unchanged poll may have an assistant or tab refresh queued behind it.
+            if (!fetched) continue;
 
             if (
               epochRef.current !== pollEpoch ||
+              pendingComments.current.length > 0 ||
               conflictRef.current !== null ||
               debounceTimerRef.current !== null ||
               activeSavePromiseRef.current !== null ||
@@ -427,6 +439,7 @@ export function useDocumentSync({
 
     clearPendingTimer();
     const content = editor.children;
+    const actions = pendingComments.current.slice();
     const canonical = canonicalJsonString(content);
     epochRef.current += 1;
     setSaveStatus("saving");
@@ -435,8 +448,13 @@ export function useDocumentSync({
       const result = await saveDocumentToApi(docId, useTempStorage, content, {
         baseRevision: activeConflict.serverRevision,
         conflictOverride: true,
+        commentActions: actions.length ? actions : undefined,
       });
 
+      if (actions.length) {
+        pendingComments.current.splice(0, actions.length);
+        onCommentsSaved(actions, result.created);
+      }
       conflictRef.current = null;
       setConflict(null);
       setConflictError(false);
@@ -444,7 +462,7 @@ export function useDocumentSync({
       lastSavedRef.current = canonical;
       broadcastSaved(result.revision);
 
-      if (canonicalJsonString(editor.children) !== canonical) {
+      if (pendingComments.current.length || editor.children !== content) {
         save().catch(() => {});
       } else {
         setSaveStatus("saved");
@@ -461,7 +479,7 @@ export function useDocumentSync({
     } finally {
       resolvingConflictRef.current = false;
     }
-  }, [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, save, useTempStorage]);
+  }, [broadcastSaved, clearPendingTimer, docId, editor, enterConflict, onCommentsSaved, save, useTempStorage]);
 
   // Same-browser cross-tab notification channel
   useEffect(() => {
@@ -507,6 +525,7 @@ export function useDocumentSync({
     void syncFromServer();
 
     const hasUnsavedChanges = () =>
+      pendingComments.current.length > 0 ||
       canonicalJsonString(editor.children) !== lastSavedRef.current ||
       activeSavePromiseRef.current !== null ||
       conflictRef.current !== null ||
@@ -518,7 +537,7 @@ export function useDocumentSync({
       if (conflictRef.current) {
         // Retry an interrupted backup without touching the live document.
         void preserveDraft().catch(() => {});
-      } else if (canonicalJsonString(editor.children) !== lastSavedRef.current) {
+      } else if (pendingComments.current.length || canonicalJsonString(editor.children) !== lastSavedRef.current) {
         save({ keepalive: true }).catch(() => {});
       }
     };
@@ -529,7 +548,7 @@ export function useDocumentSync({
           setSaveStatus("conflict");
           return;
         }
-        if (canonicalJsonString(editor.children) !== lastSavedRef.current) {
+        if (pendingComments.current.length || canonicalJsonString(editor.children) !== lastSavedRef.current) {
           save().catch(() => {});
         } else {
           void syncFromServer();

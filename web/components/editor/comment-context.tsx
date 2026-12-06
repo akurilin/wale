@@ -19,6 +19,7 @@ export type CommentInteractionContextValue = {
   commentsInteractive: boolean;
   activeCommentId: string | null;
   hoveredCommentId: string | null;
+  openCommentIds: ReadonlySet<string>;
   aiCommentIds: ReadonlySet<string>;
   selectComment: (id: string | null) => void;
   hoverComment: (id: string | null) => void;

@@ -13,7 +13,7 @@ import { useRouter } from "next/navigation";
 import type { TRange, Value } from "platejs";
 import { type PlateEditor, usePlateEditor } from "platejs/react";
 import { ArticleChecklist } from "@/components/article-checklist";
-import type { Checklist } from "@/lib/document/envelope";
+import type { Checklist, DocumentMeta } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
 import { AppTopBar } from "@/components/app-top-bar";
 import { DocumentHistoryModal } from "@/components/document-history-modal";
@@ -56,7 +56,7 @@ import {
   removeCommentMark,
   replaceCommentedRange,
 } from "@/lib/document/comment-editor-ops";
-import type { CommentEdit, DocumentComment } from "@/lib/document/comments";
+import type { CommentAction, CommentEdit, DocumentComment } from "@/lib/document/comments";
 import {
   type ExternalSyncSource,
   useDocumentSync,
@@ -199,6 +199,7 @@ export function EditorPageClient({
   initialRevision,
   initialComments,
   initialChecklist,
+  initialUsage,
   initialChatSession,
   initialSettings,
   initialModelTier,
@@ -210,6 +211,7 @@ export function EditorPageClient({
   initialRevision: string;
   initialComments: DocumentComment[];
   initialChecklist?: Checklist;
+  initialUsage: DocumentMeta["usage"];
   initialChatSession: PersistedChatSession;
   initialSettings: AppSettings;
   initialModelTier: AssistantModelTier;
@@ -317,6 +319,13 @@ export function EditorPageClient({
 
   // Inline comments state
   const [comments, setComments] = useState<DocumentComment[]>(initialComments);
+  // Keep unsaved notes visible through outages and background thread refreshes.
+  const [pendingNotes, setPendingNotes] = useState<DocumentComment[]>([]);
+  const onCommentsSaved = useCallback((actions: CommentAction[], created: DocumentComment[]) => {
+    const ids = new Set(actions.map((action) => action.id));
+    setPendingNotes((prev) => prev.filter((note) => !ids.has(note.id)));
+    setComments((prev) => [...prev.filter((c) => !ids.has(c.id)), ...created]);
+  }, []);
   const [activeAnchorIds, setActiveAnchorIds] = useState<Set<string>>(() =>
     getActiveCommentIds(initialValue),
   );
@@ -371,7 +380,8 @@ export function EditorPageClient({
     }
   }, [docId, editor, useTempStorage]);
 
-  const lastEditorDocRef = useRef<string>(canonicalJsonString(initialValue));
+  const [initialCanonical] = useState(() => canonicalJsonString(initialValue));
+  const lastEditorDocRef = useRef(initialCanonical);
   const isAssistantRunningRef = useRef(false);
   const pendingAgentFlashRef = useRef<{
     addedRanges: TextRangeHighlight[];
@@ -416,6 +426,7 @@ export function EditorPageClient({
       // Draft comment ranges are Slate paths into the previous document tree;
       // drop any uncommitted draft comment when an external update lands.
       setDraftComment(null);
+      setPendingNotes([]);
       setLayoutVersion((v) => v + 1);
 
       const pendingFlash = pendingAgentFlashRef.current;
@@ -462,7 +473,8 @@ export function EditorPageClient({
     keepLocalDraft,
   } = useDocumentSync({
     editor,
-    initialValue,
+    initialCanonical,
+    onCommentsSaved,
     initialRevision,
     docId,
     useTempStorage,
@@ -498,17 +510,17 @@ export function EditorPageClient({
     [refreshComments, syncFromServer],
   );
 
+  const [usageVersion, setUsageVersion] = useState(0);
   const handleAssistantRunEnd = useCallback(() => {
+    setUsageVersion((v) => v + 1);
     void syncFromServer({ source: "agent" }).then(() => refreshComments());
   }, [refreshComments, syncFromServer]);
 
   const handleEditorChange = useCallback(
     (value: Value) => {
-      handleChange(value);
-
-      // Plate's `onChange` also fires on pure selection moves; skip comment
-      // rail state/layout updates unless the document tree actually changed.
+      // Share one snapshot between autosave and the editor decorations.
       const canonical = canonicalJsonString(value);
+      handleChange(canonical);
       if (canonical === lastEditorDocRef.current) return;
       lastEditorDocRef.current = canonical;
       clearAgentEditFlashIfDocChanged(editor, canonical);
@@ -531,10 +543,9 @@ export function EditorPageClient({
 
   const anchoredComments = useMemo(
     () =>
-      comments.filter(
-        (c) => c.status === "open" && activeAnchorIds.has(c.id),
-      ),
-    [comments, activeAnchorIds],
+      [...comments, ...pendingNotes.filter((note) => !comments.some((c) => c.id === note.id))]
+        .filter((c) => c.status === "open" && activeAnchorIds.has(c.id)),
+    [comments, pendingNotes, activeAnchorIds],
   );
 
   const tmpSuffix = useTempStorage ? "?tmp=true" : "";
@@ -643,6 +654,7 @@ export function EditorPageClient({
         );
 
         if (chatRes.ok) {
+          setUsageVersion((v) => v + 1);
           const { comment, appliedEdit } = (await chatRes.json()) as {
             comment: DocumentComment;
             appliedEdit: CommentEdit | null;
@@ -701,34 +713,38 @@ export function EditorPageClient({
     async (message: string, askWale: boolean) => {
       if (!draftComment) return;
 
-      const res = await fetch(`/api/comments${tmpSuffix}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          docId,
-          quotedText: draftComment.quotedText,
-          initialMessage: message,
-        }),
-      });
-
-      if (!res.ok) return;
-
-      const { comment } = (await res.json()) as { comment: DocumentComment };
-      commitCommentMark(editor, draftComment.range, comment.id);
-
+      const id = `c_${crypto.randomUUID()}`;
+      commitCommentMark(editor, draftComment.range, id);
+      const now = new Date().toISOString();
+      setPendingNotes((prev) => [...prev, {
+        id,
+        documentId: docId,
+        status: "open",
+        quotedText: draftComment.quotedText,
+        messages: [{ id, role: "user", content: message, createdAt: now }],
+        createdAt: now,
+        updatedAt: now,
+      }]);
       setDraftComment(null);
-      setComments((prev) => [...prev, comment]);
-      setActiveAnchorIds(getActiveCommentIds(editor.children));
-      setActiveCommentId(comment.id);
-      setLayoutVersion((v) => v + 1);
+      setActiveCommentId(id);
 
-      await save();
-
-      if (askWale) {
-        await askWaleInComment(comment.id);
+      try {
+        await save({
+          comment: {
+            type: "create",
+            id,
+            quotedText: draftComment.quotedText,
+            initialMessage: message,
+          },
+        });
+      } catch {
+        // The save banner offers Retry or conflict resolution for both writes.
+        return;
       }
+
+      if (askWale) await askWaleInComment(id);
     },
-    [draftComment, docId, editor, save, tmpSuffix, askWaleInComment],
+    [draftComment, docId, editor, save, askWaleInComment],
   );
 
   const replyToComment = useCallback(
@@ -783,42 +799,15 @@ export function EditorPageClient({
     [tmpSuffix],
   );
 
-  const resolveComment = useCallback(
-    async (commentId: string) => {
-      removeCommentMark(editor, commentId);
-      setActiveAnchorIds(getActiveCommentIds(editor.children));
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
-      if (activeCommentId === commentId) setActiveCommentId(null);
-      setLayoutVersion((v) => v + 1);
-
-      await Promise.all([
-        save(),
-        fetch(`/api/comments/${commentId}${tmpSuffix}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ status: "resolved" }),
-        }),
-      ]);
+  const closeComment = useCallback(
+    async (id: string, type: "resolve" | "delete") => {
+      removeCommentMark(editor, id);
+      setActiveCommentId((active) => active === id ? null : active);
+      await save({ comment: { id, type } }).catch(() => {
+        // The save queue retains the action for Retry.
+      });
     },
-    [activeCommentId, editor, save, tmpSuffix],
-  );
-
-  const deleteCommentThread = useCallback(
-    async (commentId: string) => {
-      removeCommentMark(editor, commentId);
-      setActiveAnchorIds(getActiveCommentIds(editor.children));
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
-      if (activeCommentId === commentId) setActiveCommentId(null);
-      setLayoutVersion((v) => v + 1);
-
-      await Promise.all([
-        save(),
-        fetch(`/api/comments/${commentId}${tmpSuffix}`, {
-          method: "DELETE",
-        }),
-      ]);
-    },
-    [activeCommentId, editor, save, tmpSuffix],
+    [editor, save],
   );
 
   const handleUndoEdit = useCallback(() => {
@@ -965,6 +954,10 @@ export function EditorPageClient({
     [applyServerDoc],
   );
 
+  const openCommentIds = useMemo(
+    () => new Set(anchoredComments.map((c) => c.id)),
+    [anchoredComments],
+  );
   const aiCommentIds = useMemo(() => {
     const ids = new Set<string>();
     for (const comment of comments) {
@@ -981,6 +974,7 @@ export function EditorPageClient({
       activeCommentId,
       hoveredCommentId,
       aiCommentIds,
+      openCommentIds,
       selectComment: (id: string | null) => {
         if (compact) {
           setActiveCommentId(id);
@@ -999,6 +993,7 @@ export function EditorPageClient({
     [
       activeCommentId,
       aiCommentIds,
+      openCommentIds,
       commentsOpen,
       compact,
       hoveredCommentId,
@@ -1163,6 +1158,7 @@ export function EditorPageClient({
                     onClose={() => setPanel(null)}
                     paperRef={paperRef}
                     comments={anchoredComments}
+                    pendingNotes={pendingNotes}
                     draftQuotedText={draftComment?.quotedText ?? null}
                     activeCommentId={activeCommentId}
                     hoveredCommentId={hoveredCommentId}
@@ -1175,8 +1171,8 @@ export function EditorPageClient({
                     onReply={replyToComment}
                     onEditMessage={editCommentMessage}
                     onAskWale={askWaleInComment}
-                    onResolve={resolveComment}
-                    onDelete={deleteCommentThread}
+                    onResolve={(id) => closeComment(id, "resolve")}
+                    onDelete={(id) => closeComment(id, "delete")}
                     onUndoEdit={handleUndoEdit}
                   />
                 )}
@@ -1185,7 +1181,12 @@ export function EditorPageClient({
           </div>
         </div>
 
-        <TokenUsage docId={docId} useTempStorage={useTempStorage} />
+        <TokenUsage
+          docId={docId}
+          useTempStorage={useTempStorage}
+          initialUsage={initialUsage}
+          usageVersion={usageVersion}
+        />
 
         <div
           data-testid="assistant-panel"

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { randomBytes } from "crypto";
 import { getSql } from "@/lib/db/client";
 import { DocumentNotFoundError } from "./errors";
@@ -46,6 +47,45 @@ type CommentRow = {
 };
 
 const VALID_COMMENT_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/;
+
+const commentId = z.string().regex(VALID_COMMENT_ID_RE);
+export const commentActionsSchema = z.array(z.discriminatedUnion("type", [
+  z.object({
+    type: z.literal("create"),
+    id: commentId,
+    quotedText: z.string(),
+    initialMessage: z.string().trim().min(1),
+  }),
+  z.object({ type: z.enum(["resolve", "delete"]), id: commentId }),
+]));
+export type CommentAction = z.infer<typeof commentActionsSchema>[number];
+
+export async function applyCommentActions(
+  actions: CommentAction[],
+  docId: string,
+  temporary: boolean,
+  tx: DbTransaction,
+) {
+  const scope = { docId, temporary, tx };
+  const created: DocumentComment[] = [];
+  for (const action of actions) {
+    if (action.type === "create") {
+      // Keep mine may retry a create whose original response was lost.
+      const [existing] = await tx<CommentRow[]>`
+        select * from document_comments
+        where id = ${action.id} and document_id = ${docId}
+      `;
+      created.push(existing
+        ? toComment(existing)
+        : await createComment({ ...scope, ...action }));
+    } else if (action.type === "resolve") {
+      await updateCommentStatus(action.id, "resolved", scope);
+    } else {
+      await deleteComment(action.id, scope);
+    }
+  }
+  return created;
+}
 
 export function generateCommentId(): string {
   return `c_${randomBytes(6).toString("base64url")}`;

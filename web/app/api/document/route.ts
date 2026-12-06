@@ -1,3 +1,4 @@
+import { applyCommentActions, commentActionsSchema, type DocumentComment } from "@/lib/document/comments";
 import { withAuth } from "@/lib/auth/server";
 import { isValidPlateDocumentInput } from "@/lib/document/plate-doc";
 import {
@@ -9,6 +10,7 @@ import {
 import { DocumentNotFoundError } from "@/lib/document/errors";
 import { type NextRequest, NextResponse } from "next/server";
 
+const NOT_MODIFIED = 304;
 const INVALID_ID = NextResponse.json(
   { error: "Invalid document id." },
   { status: 400 },
@@ -32,10 +34,17 @@ export const GET = withAuth(async (req: NextRequest) => {
   try {
     const doc = await readDocumentValue(id, { temporary: useTempStorage });
     const revision = getDocumentRevision(doc);
+    const headers = revisionHeaders(revision);
+    if (req.headers.get("if-none-match") === headers.ETag) {
+      return new NextResponse(null, {
+        status: NOT_MODIFIED,
+        headers,
+      });
+    }
     return new NextResponse(JSON.stringify(doc), {
       headers: {
         "Content-Type": "application/json",
-        ...revisionHeaders(revision),
+        ...headers,
       },
     });
   } catch (error: unknown) {
@@ -63,6 +72,7 @@ export const PUT = withAuth(async (req: NextRequest) => {
   let body: {
     content?: unknown;
     conflictOverride?: unknown;
+    commentActions?: unknown;
   };
   try {
     body = await req.json();
@@ -85,13 +95,24 @@ export const PUT = withAuth(async (req: NextRequest) => {
     );
   }
 
+  const actions = commentActionsSchema.safeParse(body.commentActions ?? []);
+  if (!actions.success) {
+    return NextResponse.json({ error: "Invalid comment actions." }, { status: 400 });
+  }
+
   const revisionReason =
     body.conflictOverride === true ? "conflict" : "autosave";
 
   try {
+    let created: DocumentComment[] | undefined;
     const result = await writeDocument(id, body.content, {
       temporary: useTempStorage,
       expectedRevision,
+      applyComments: actions.data.length
+        ? async (tx) => {
+            created = await applyCommentActions(actions.data, id, useTempStorage, tx);
+          }
+        : undefined,
       revisionReason,
     });
 
@@ -110,7 +131,7 @@ export const PUT = withAuth(async (req: NextRequest) => {
     }
 
     return NextResponse.json(
-      { ok: true },
+      { ok: true, created },
       { headers: revisionHeaders(result.revision) },
     );
   } catch (error: unknown) {

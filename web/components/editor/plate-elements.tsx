@@ -2,7 +2,6 @@
 
 import type { ReactNode } from "react";
 import {
-  getCommentCount,
   getCommentKeyId,
   getCommentKeys,
   getDraftCommentKey,
@@ -177,10 +176,14 @@ export function CommentLeaf(props: PlateLeafProps) {
 
   const commentIds = getCommentKeys(leaf)
     .filter((key) => key !== draftKey && leaf[key] === true)
-    .map(getCommentKeyId);
+    .map(getCommentKeyId)
+    .filter((id) => !interaction || interaction.openCommentIds.has(id));
+
+  // Undo or history can restore old marks after the thread was closed.
+  if (!isDraft && !commentIds.length) return <PlateLeaf {...props} />;
 
   const primaryId = isDraft ? "draft" : (commentIds.at(-1) ?? null);
-  const overlapCount = getCommentCount(leaf);
+  const overlapCount = commentIds.length;
 
   const isInteractive = interaction?.commentsInteractive ?? true;
 

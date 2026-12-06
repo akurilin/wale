@@ -1,9 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
+import { listComments } from "../lib/document/comments";
 import os from "os";
 import type { PlateValue } from "../lib/document/plate-doc";
 import {
   getNodeText,
   readStoredChatSession,
+  readStoredDocument,
   resetTemporaryDocuments,
   seedDocument,
 } from "./helpers/storage";
@@ -46,6 +48,58 @@ async function getEditorValue(page: Page): Promise<PlateValue> {
 test.describe("Inline Comments", () => {
   test.afterEach(async () => {
     await resetTemporaryDocuments();
+  });
+
+  test("retries a failed resolve with its highlight and never shows a closed thread on undo", async ({ page }) => {
+    const doc = await seedDocument([{ id: "b1", type: "p", children: [{ text: "Keep this phrase." }] }]);
+    await page.goto(`/?doc=${doc.id}&tmp=true`);
+    await page.waitForFunction(() => !!window.waleEditor);
+    await selectSubstring(page, "this phrase");
+    await page.getByTestId("floating-toolbar").getByRole("button", { name: "Comment" }).click();
+    const draft = page.getByTestId("draft-comment-bubble");
+    await draft.getByLabel("New comment").fill("Check this");
+    let offline = true;
+    await page.route(`**/api/document?id=${doc.id}&tmp=true`, (route) =>
+      offline && route.request().method() === "PUT" ? route.abort() : route.continue(),
+    );
+    await draft.getByRole("button", { name: "Comment", exact: true }).click();
+    await expect(page.getByTestId("retry-save-button")).toBeVisible();
+    await expect(page.getByText("Check this", { exact: true })).toBeVisible();
+    expect(await listComments(doc.id, { temporary: true })).toHaveLength(0);
+    offline = false;
+    await page.getByTestId("retry-save-button").click();
+    await expect(page.getByTestId("save-status")).toHaveText("Saved");
+    const resolve = page.getByRole("button", { name: "Resolve comment" });
+    await expect(resolve).toBeVisible();
+    const [thread] = await listComments(doc.id, { temporary: true });
+    const mark = `comment_${thread.id}`;
+
+    // Matching document content alone cannot authorize a stale thread action.
+    const CONFLICT = 409;
+    const stale = await page.request.put(`/api/document?id=${doc.id}&tmp=true`, {
+      headers: { origin: new URL(page.url()).origin, "If-Match": '"stale"' },
+      data: {
+        content: await readStoredDocument(doc.id),
+        commentActions: [{ type: "delete", id: thread.id }],
+      },
+    });
+    expect(stale.status()).toBe(CONFLICT);
+
+    // Reject the write before it reaches Postgres. Neither half may disappear.
+    offline = true;
+    await resolve.click();
+    await expect(page.getByTestId("retry-save-button")).toBeVisible();
+    expect(JSON.stringify(await readStoredDocument(doc.id))).toContain(mark);
+    expect(await listComments(doc.id, { temporary: true })).toHaveLength(1);
+
+    offline = false;
+    await page.getByTestId("retry-save-button").click();
+    await expect(page.getByTestId("save-status")).toHaveText("Saved");
+    expect(JSON.stringify(await readStoredDocument(doc.id))).not.toContain(mark);
+    expect(await listComments(doc.id, { temporary: true })).toHaveLength(0);
+    await page.getByTestId("plate-editor").click();
+    await page.keyboard.press(`${mod}+z`);
+    await expect(page.locator("[data-comment-id]")).toHaveCount(0);
   });
 
   test("creates a margin comment without auto-reply, tracks vertical position, and lets Wale edit + undo", async ({

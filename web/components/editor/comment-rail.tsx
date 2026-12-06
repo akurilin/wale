@@ -687,6 +687,7 @@ export function CommentRail({
   layoutVersion,
   onSelectComment,
   onHoverComment,
+  pendingNotes,
   onSubmitDraft,
   onCancelDraft,
   onReply,
@@ -708,6 +709,7 @@ export function CommentRail({
   layoutVersion: number;
   onSelectComment: (id: string | null) => void;
   onHoverComment: (id: string | null) => void;
+  pendingNotes: DocumentComment[];
   onSubmitDraft: (message: string, askWale: boolean) => Promise<void>;
   onCancelDraft: () => void;
   onReply: (commentId: string, text: string) => Promise<void>;
@@ -908,6 +910,7 @@ export function CommentRail({
         return (
           <div
             key={comment.id}
+            inert={pendingNotes.includes(comment)}
             ref={setCardRef(comment.id)}
             style={compact ? undefined : {
               transform: `translateY(${y ?? 0}px)`,

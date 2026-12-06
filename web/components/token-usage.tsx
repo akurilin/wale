@@ -3,8 +3,6 @@
 import { useEffect, useState } from "react";
 import type { DocumentMeta } from "@/lib/document/envelope";
 
-const POLL_INTERVAL_MS = 5000;
-
 /**
  * Sums the dollar cost OpenRouter reported across all models used on this
  * document. Usage recorded before cost tracking existed simply adds nothing.
@@ -25,16 +23,20 @@ function formatTokens(n: number): string {
 
 /**
  * Shows cumulative token usage and actual cost for the current document.
- * Polls the document usage API and displays a small overlay in the editor.
+ * Refresh after either assistant finishes or the writer returns to this tab.
  */
 export function TokenUsage({
   docId,
   useTempStorage,
+  initialUsage,
+  usageVersion,
 }: {
+  initialUsage: DocumentMeta["usage"];
+  usageVersion: number;
   docId: string;
   useTempStorage: boolean;
 }) {
-  const [usage, setUsage] = useState<DocumentMeta["usage"] | null>(null);
+  const [usage, setUsage] = useState(initialUsage);
 
   useEffect(() => {
     const params = new URLSearchParams({ id: docId });
@@ -43,7 +45,8 @@ export function TokenUsage({
 
     let cancelled = false;
 
-    const poll = async () => {
+    const refresh = async () => {
+      if (document.hidden) return;
       try {
         const res = await fetch(url);
         if (res.ok && !cancelled) {
@@ -51,17 +54,19 @@ export function TokenUsage({
           setUsage(meta.usage);
         }
       } catch {
-        // Silently skip failed polls
+        // Keep the last known totals on transient errors.
       }
     };
 
-    poll();
-    const interval = setInterval(poll, POLL_INTERVAL_MS);
+    if (usageVersion) void refresh();
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("focus", refresh);
     return () => {
       cancelled = true;
-      clearInterval(interval);
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("focus", refresh);
     };
-  }, [docId, useTempStorage]);
+  }, [docId, useTempStorage, usageVersion]);
 
   if (!usage || Object.keys(usage).length === 0) return null;
 

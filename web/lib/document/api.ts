@@ -1,3 +1,4 @@
+import type { CommentAction, DocumentComment } from "./comments";
 import type { Value } from "platejs";
 
 const UNAUTHORIZED = 401;
@@ -64,9 +65,11 @@ function fitsKeepalive(body: string) {
 export async function fetchDocumentFromApi(
   docId: string,
   useTempStorage: boolean,
+  knownRevision?: string,
 ): Promise<{ doc: Value; revision: string } | null> {
   const response = await fetch(getDocumentApiUrl(docId, useTempStorage), {
     cache: "no-store",
+    headers: knownRevision ? { "If-None-Match": `"${knownRevision}"` } : undefined,
   });
 
   if (response.status === UNAUTHORIZED) {
@@ -93,13 +96,15 @@ export async function saveDocumentToApi(
     baseRevision,
     keepalive = false,
     conflictOverride = false,
+    commentActions,
   }: {
     baseRevision: string;
     keepalive?: boolean;
     conflictOverride?: boolean;
+    commentActions?: CommentAction[];
   },
-): Promise<{ revision: string }> {
-  const body = JSON.stringify({ content, conflictOverride });
+): Promise<{ revision: string; created: DocumentComment[] }> {
+  const body = JSON.stringify({ content, conflictOverride, commentActions });
   const response = await fetch(getDocumentApiUrl(docId, useTempStorage), {
     method: "PUT",
     headers: {
@@ -127,7 +132,8 @@ export async function saveDocumentToApi(
     throw new Error(`PUT failed: ${response.status}`);
   }
 
-  return { revision: extractRevisionHeader(response.headers) };
+  const created = commentActions?.length ? (await response.json()).created : [];
+  return { revision: extractRevisionHeader(response.headers), created };
 }
 
 /** Archive edits typed while the rejected save was in flight, without a live write. */

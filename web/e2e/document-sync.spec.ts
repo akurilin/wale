@@ -155,6 +155,8 @@ test.describe("Document Sync", () => {
         res.url().includes(`/api/document?id=${id}&`),
     );
     await poll.finished();
+    const NOT_MODIFIED = 304;
+    expect(poll.status()).toBe(NOT_MODIFIED);
     const afterPollSelection = await page.evaluate(
       () => window.getSelection()?.toString() ?? "",
     );

@@ -8,12 +8,8 @@ import { canonicalJsonString } from "./canonical-json";
 
 export type ReviewDecision = "pending" | "accepted" | "rejected";
 
-export type ReviewBlockState =
-  | "modified"
-  | "added"
-  | "removed"
-  | "accepted"
-  | "rejected";
+// Only pending hunks are tagged; decided hunks render as plain prose.
+export type ReviewBlockState = "modified" | "added" | "removed";
 
 export type ReviewHunk = {
   id: string;
@@ -577,8 +573,9 @@ function buildInlineDiffBlock(
  * - Unchanged blocks pass through cleanly.
  * - Pending single-block edits show inline red strikethrough + green additions.
  * - Pending structural edits show removed base blocks above added blocks.
- * - Accepted / rejected hunks resolve immediately to their chosen prose while
- *   remaining clickable in case the user wants to revisit a decision.
+ * - Accepted / rejected hunks resolve immediately to their chosen prose as
+ *   plain, untagged blocks, so a decided change leaves the review surface
+ *   (Undo in the review bar brings it back).
  */
 export function buildReviewDisplayDoc(
   segments: readonly ReviewSegment[],
@@ -595,25 +592,10 @@ export function buildReviewDisplayDoc(
     const { hunk } = seg;
     const decision = decisions.get(hunk.id) ?? "pending";
 
-    if (decision === "accepted") {
-      for (const block of hunk.proposedBlocks) {
-        const clone = structuredClone(block) as TElement &
-          Record<string, unknown>;
-        clone.reviewHunkId = hunk.id;
-        clone.reviewBlockState = "accepted";
-        blocks.push(clone);
-      }
-      continue;
-    }
-
-    if (decision === "rejected") {
-      for (const block of hunk.baseBlocks) {
-        const clone = structuredClone(block) as TElement &
-          Record<string, unknown>;
-        clone.reviewHunkId = hunk.id;
-        clone.reviewBlockState = "rejected";
-        blocks.push(clone);
-      }
+    if (decision !== "pending") {
+      const chosen =
+        decision === "accepted" ? hunk.proposedBlocks : hunk.baseBlocks;
+      blocks.push(...chosen.map((b) => structuredClone(b)));
       continue;
     }
 

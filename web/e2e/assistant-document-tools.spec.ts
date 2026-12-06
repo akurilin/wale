@@ -834,14 +834,12 @@ test.describe("Assistant Document Tools", () => {
     await expect(page.getByTestId("proposal-review-bar")).toContainText(
       "1 of 2 changes to review",
     );
+    // The rejected change leaves the review surface as plain original prose
+    await expect(page.locator('[data-review-diff="removed"]')).toHaveCount(1);
+    await expect(page.locator("[data-review-hunk-id]")).toHaveCount(1);
 
+    // Deciding the last change closes review and returns to the live editor
     await page.keyboard.press("y");
-    await expect(page.getByTestId("proposal-review-bar")).toContainText(
-      "All 2 reviewed (1 kept, 1 rejected)",
-    );
-
-    // Finish review -> returns to live editor with mixed decisions saved
-    await page.getByTestId("review-done").click();
     await expect(page.getByTestId("proposal-review-paper")).toHaveCount(0);
     await expect(page.getByTestId("plate-editor")).toBeVisible();
     await expect(composer).toBeEnabled();

@@ -148,14 +148,6 @@ const ReviewHunkWrapper: RenderNodeWrapper = (props) => {
             (isActive
               ? "border-l-[#d44466] bg-[#fde8ee]/95 ring-1 ring-[#e66a86]/40"
               : "border-l-[#e66a86]/75 bg-[#fef2f5]/85 hover:bg-[#fde8ee]/80"),
-          state === "accepted" &&
-            (isActive
-              ? "border-l-[#129472] bg-[#f2fbf7] ring-1 ring-[#129472]/25"
-              : "border-l-[#129472]/30 hover:bg-[#f5fbf8]"),
-          state === "rejected" &&
-            (isActive
-              ? "border-l-[#607285] bg-[#f4f7fb] ring-1 ring-[#607285]/25"
-              : "border-l-[#98abc0]/45 hover:bg-[#f6f8fb]"),
         )}
       >
         {children}
@@ -289,21 +281,23 @@ export function useProposalReviewState({
     setActiveHunkId(id);
   }, []);
 
+  // Decided hunks render as plain prose, so navigation only cycles through
+  // the ones still awaiting a decision.
   const stepHunk = useCallback(
     (delta: 1 | -1) => {
-      if (!session || session.hunks.length === 0) return;
+      if (!session) return;
+      const pending = session.hunks.filter(
+        (h) => (decisions.get(h.id) ?? "pending") === "pending",
+      );
+      if (pending.length === 0) return;
       setActiveHunkId((current) => {
-        const idx = current
-          ? session.hunks.findIndex((h) => h.id === current)
-          : -1;
+        const idx = current ? pending.findIndex((h) => h.id === current) : -1;
         const nextIdx =
-          idx === -1
-            ? 0
-            : (idx + delta + session.hunks.length) % session.hunks.length;
-        return session.hunks[nextIdx].id;
+          idx === -1 ? 0 : (idx + delta + pending.length) % pending.length;
+        return pending[nextIdx].id;
       });
     },
-    [session],
+    [decisions, session],
   );
 
   const decideHunk = useCallback(
@@ -312,23 +306,25 @@ export function useProposalReviewState({
       const previous = decisions.get(id) ?? "pending";
       const nextMap = new Map(decisions);
       nextMap.set(id, decision);
-      setDecisions(nextMap);
-      setHistory((prev) => [...prev, { hunkId: id, previous }]);
 
       // Advance focus to the next still-pending hunk (wrapping around).
       const currentIdx = session.hunks.findIndex((h) => h.id === id);
-      if (currentIdx !== -1) {
-        const total = session.hunks.length;
-        for (let step = 1; step < total; step++) {
-          const candidate = session.hunks[(currentIdx + step) % total];
-          if ((nextMap.get(candidate.id) ?? "pending") === "pending") {
-            setActiveHunkId(candidate.id);
-            return;
-          }
+      const total = session.hunks.length;
+      for (let step = 1; step < total; step++) {
+        const candidate = session.hunks[(currentIdx + step) % total];
+        if ((nextMap.get(candidate.id) ?? "pending") === "pending") {
+          setDecisions(nextMap);
+          setHistory((prev) => [...prev, { hunkId: id, previous }]);
+          setActiveHunkId(candidate.id);
+          return;
         }
       }
+
+      // That was the last undecided change: apply the decisions and leave
+      // review, e.g. rejecting a lone 1/1 change restores the original text.
+      onFinish(nextMap);
     },
-    [decisions, session],
+    [decisions, onFinish, session],
   );
 
   const undoDecision = useCallback(() => {
@@ -533,12 +529,13 @@ export function ProposalReviewPaper({
     [review.activeHunkId, review.selectHunk],
   );
 
+  // The popover counts only undecided changes, e.g. "2/3" = second of three left.
+  const pendingHunks = session.hunks.filter(
+    (h) => (review.decisions.get(h.id) ?? "pending") === "pending",
+  );
   const activeIndex = review.activeHunkId
-    ? session.hunks.findIndex((h) => h.id === review.activeHunkId)
+    ? pendingHunks.findIndex((h) => h.id === review.activeHunkId)
     : -1;
-  const activeDecision = review.activeHunkId
-    ? (review.decisions.get(review.activeHunkId) ?? "pending")
-    : "pending";
 
   return (
     <ReviewUIContext.Provider value={uiContext}>
@@ -564,20 +561,8 @@ export function ProposalReviewPaper({
             className="absolute z-30 flex items-center gap-1 rounded-lg border border-[#d6e4f0] bg-white/95 px-1.5 py-1 text-xs shadow-md backdrop-blur select-none"
           >
             <span className="px-1 font-medium text-muted-foreground tabular-nums">
-              {activeIndex + 1}/{session.hunks.length}
+              {activeIndex + 1}/{pendingHunks.length}
             </span>
-            {activeDecision !== "pending" && (
-              <span
-                className={cn(
-                  "rounded px-1.5 py-0.5 text-[10px] font-medium",
-                  activeDecision === "accepted"
-                    ? "bg-[#d6f5ea] text-[#0a5c46]"
-                    : "bg-[#fdebf0] text-[#a83353]",
-                )}
-              >
-                {activeDecision === "accepted" ? "Kept" : "Rejected"}
-              </span>
-            )}
             <button
               type="button"
               data-testid="review-hunk-accept"
@@ -598,7 +583,7 @@ export function ProposalReviewPaper({
               <X className="size-3" />
               Reject
             </button>
-            {session.hunks.length > 1 && (
+            {pendingHunks.length > 1 && (
               <div className="ml-0.5 flex items-center border-l border-border pl-0.5">
                 <button
                   type="button"
@@ -638,15 +623,10 @@ export function ProposalReviewBar({
   session: ReviewSession;
   review: ProposalReviewState;
 }) {
-  let pendingCount = 0;
-  let acceptedCount = 0;
-  let rejectedCount = 0;
-  for (const hunk of session.hunks) {
-    const decision = review.decisions.get(hunk.id) ?? "pending";
-    if (decision === "pending") pendingCount += 1;
-    else if (decision === "accepted") acceptedCount += 1;
-    else rejectedCount += 1;
-  }
+  // Review closes itself once nothing is pending, so this is always >= 1.
+  const pendingCount = session.hunks.filter(
+    (h) => (review.decisions.get(h.id) ?? "pending") === "pending",
+  ).length;
 
   return (
     <div
@@ -660,9 +640,7 @@ export function ProposalReviewBar({
           data-testid="review-bar-status"
           className="font-medium text-foreground tabular-nums"
         >
-          {pendingCount > 0
-            ? `${pendingCount} of ${session.hunks.length} ${session.hunks.length === 1 ? "change" : "changes"} to review`
-            : `All ${session.hunks.length} reviewed (${acceptedCount} kept, ${rejectedCount} rejected)`}
+          {`${pendingCount} of ${session.hunks.length} ${session.hunks.length === 1 ? "change" : "changes"} to review`}
         </span>
 
         <span className="hidden text-[11px] text-muted-foreground sm:inline">
@@ -692,26 +670,20 @@ export function ProposalReviewBar({
             Reject all
           </button>
 
-          {pendingCount > 0 && (
-            <button
-              type="button"
-              data-testid="review-accept-all"
-              onClick={review.acceptAll}
-              className="cursor-pointer rounded-md border border-[#129472]/35 bg-[#d6f5ea]/80 px-2.5 py-1 font-medium text-[#0a5c46] transition-colors hover:bg-[#d6f5ea]"
-            >
-              Accept all
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="review-accept-all"
+            onClick={review.acceptAll}
+            className="cursor-pointer rounded-md border border-[#129472]/35 bg-[#d6f5ea]/80 px-2.5 py-1 font-medium text-[#0a5c46] transition-colors hover:bg-[#d6f5ea]"
+          >
+            Accept all
+          </button>
 
           <button
             type="button"
             data-testid="review-done"
             onClick={review.finish}
-            title={
-              pendingCount > 0
-                ? "Keep accepted & undecided changes, revert rejected (Esc)"
-                : "Finish review (Esc)"
-            }
+            title="Keep accepted & undecided changes, revert rejected (Esc)"
             className="cursor-pointer rounded-md bg-[#129472] px-3 py-1 font-medium text-white transition-colors hover:bg-[#0e7a5e]"
           >
             Done

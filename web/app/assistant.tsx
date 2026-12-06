@@ -39,6 +39,7 @@ const AssistantSession = ({
   docId,
   useTempStorage,
   initialSession,
+  initialComposerText,
   skipInitialFetch,
   selectionText,
   modelId,
@@ -57,6 +58,7 @@ const AssistantSession = ({
   docId: string;
   useTempStorage: boolean;
   initialSession: PersistedChatSession;
+  initialComposerText?: string;
   skipInitialFetch: boolean;
   selectionText?: string;
   modelId: string;
@@ -69,7 +71,7 @@ const AssistantSession = ({
   onAssistantRunEnd?: () => void;
   onAssistantRunningChange?: (running: boolean) => void;
   onDocumentToolComplete?: (toolName: string) => void;
-  onSessionReset: () => void;
+  onSessionReset: (draftText: string) => void;
 }) => {
   const initialMessages = useMemo(
     () => getActiveSessionMessages(initialSession),
@@ -123,12 +125,21 @@ const AssistantSession = ({
     onDocumentToolComplete,
   });
 
+  // Restore any queued composer draft carried over from a session reset.
+  const appliedInitialDraftRef = useRef(false);
+  useEffect(() => {
+    if (appliedInitialDraftRef.current || !initialComposerText) return;
+    appliedInitialDraftRef.current = true;
+    runtime.thread.composer.setText(initialComposerText);
+  }, [initialComposerText, runtime]);
+
   const handleResetSession = useCallback(async () => {
     const didReset = await resetSession();
     if (didReset) {
-      onSessionReset();
+      const draftText = runtime.thread.composer.getState().text;
+      onSessionReset(draftText);
     }
-  }, [onSessionReset, resetSession]);
+  }, [onSessionReset, resetSession, runtime]);
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -185,10 +196,12 @@ export const Assistant = ({
     key: number;
     session: PersistedChatSession;
     skipInitialFetch: boolean;
+    initialComposerText: string;
   }>(() => ({
     key: 0,
     session: initialChatSession,
     skipInitialFetch: false,
+    initialComposerText: "",
   }));
 
   useEffect(() => {
@@ -238,11 +251,12 @@ export const Assistant = ({
     [docId, settings, useTempStorage],
   );
 
-  const handleSessionReset = useCallback(() => {
+  const handleSessionReset = useCallback((draftText: string) => {
     setSessionState((prev) => ({
       key: prev.key + 1,
       session: EMPTY_CHAT_SESSION,
       skipInitialFetch: true,
+      initialComposerText: draftText,
     }));
   }, []);
 
@@ -253,6 +267,7 @@ export const Assistant = ({
       docId={docId}
       useTempStorage={useTempStorage}
       initialSession={sessionState.session}
+      initialComposerText={sessionState.initialComposerText}
       skipInitialFetch={sessionState.skipInitialFetch}
       selectionText={selectionText}
       modelId={activeModelId}

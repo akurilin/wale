@@ -124,7 +124,10 @@ test.describe("Chat Sessions", () => {
       "First session question",
     ]);
 
-    // Confirming clears the session in UI and Postgres
+    // Type a queued draft before resetting to confirm New session keeps it intact
+    await composer.fill("Queued prompt for the fresh session");
+
+    // Confirming clears the session in UI and Postgres without wiping the composer draft
     await page.getByTestId("reset-session-button").click();
     await page.getByTestId("confirm-reset-session").click();
 
@@ -132,6 +135,9 @@ test.describe("Chat Sessions", () => {
     await expect(page.locator('[data-role="assistant"]')).toHaveCount(0);
     await expect(page.getByText("Hello there!")).toBeVisible();
     await expect(page.getByTestId("reset-session-button")).toBeDisabled();
+    await expect(page.locator(".aui-composer-input").first()).toHaveValue(
+      "Queued prompt for the fresh session",
+    );
 
     await expect(async () => {
       const session = await readStoredChatSession(doc.id);

@@ -327,7 +327,6 @@ export async function updateShareLink(
     from documents d
     where sl.id = ${linkId}
       and d.id = sl.document_id
-      and d.is_temporary = false
       and d.deleted_at is null
     returning sl.id, sl.document_id
   `;
@@ -349,7 +348,6 @@ export async function deleteShareLink(linkId: string): Promise<boolean> {
     using documents d
     where sl.id = ${linkId}
       and d.id = sl.document_id
-      and d.is_temporary = false
       and d.deleted_at is null
     returning sl.id
   `;
@@ -366,7 +364,6 @@ export async function countOpenFeedbackForDocument(docId: string): Promise<numbe
     join documents d on d.id = fc.document_id
     where fc.document_id = ${docId}
       and fc.status = 'open'
-      and d.is_temporary = false
       and d.deleted_at is null
   `;
   return Number(row?.count ?? 0);
@@ -385,7 +382,7 @@ export async function readDocumentFeedbackPayload(
 
   const [docRow] = await sql<{ id: string; title: string }[]>`
     select id, title from documents
-    where id = ${docId} and is_temporary = false and deleted_at is null
+    where id = ${docId} and deleted_at is null
     limit 1
   `;
   if (!docRow) return null;
@@ -583,7 +580,6 @@ export async function replyToFeedbackAsOwner(
       join documents d on d.id = fc.document_id
       where fc.id = ${commentId}
         and fc.status <> 'deleted'
-        and d.is_temporary = false
         and d.deleted_at is null
       for update of fc
     `;
@@ -647,7 +643,6 @@ export async function editOwnerFeedbackReply(
       join documents d on d.id = fc.document_id
       where fc.id = ${commentId}
         and fc.status <> 'deleted'
-        and d.is_temporary = false
         and d.deleted_at is null
       for update of fc
     `;
@@ -692,7 +687,6 @@ export async function updateFeedbackStatus(
     where fc.id = ${commentId}
       and fc.status <> 'deleted'
       and d.id = fc.document_id
-      and d.is_temporary = false
       and d.deleted_at is null
     returning fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
   `;
@@ -709,7 +703,6 @@ export async function deleteFeedbackCommentAsOwner(commentId: string): Promise<b
     using documents d
     where fc.id = ${commentId}
       and d.id = fc.document_id
-      and d.is_temporary = false
       and d.deleted_at is null
     returning fc.id
   `;
@@ -757,7 +750,6 @@ export async function resolveActiveShareLinkMetaByToken(token: string): Promise<
     join documents d on d.id = sl.document_id
     where sl.id = ${parsed.linkId}
       and sl.revoked_at is null
-      and d.is_temporary = false
       and d.deleted_at is null
     limit 1
   `;
@@ -797,7 +789,6 @@ export async function resolveActiveShareLinkByToken(token: string): Promise<Reso
     join documents d on d.id = sl.document_id
     where sl.id = ${parsed.linkId}
       and sl.revoked_at is null
-      and d.is_temporary = false
       and d.deleted_at is null
     limit 1
   `;

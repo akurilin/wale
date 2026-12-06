@@ -265,7 +265,7 @@ async function loadColumn<K extends "doc" | "meta" | "messages">(
   const sql = getSql();
   const [row] = await sql<Pick<DocumentRow, K>[]>`
     select ${sql(column)} from documents
-    where id = ${id} and is_temporary = false and deleted_at is null
+    where id = ${id} and deleted_at is null
     limit 1
   `;
   if (!row) throw new DocumentNotFoundError(id);
@@ -299,7 +299,7 @@ export async function documentExists(id: string): Promise<boolean> {
   const sql = getSql();
   const rows = await sql`
     select 1 from documents
-    where id = ${id} and is_temporary = false and deleted_at is null
+    where id = ${id} and deleted_at is null
   `;
   return rows.length > 0;
 }
@@ -319,7 +319,7 @@ export async function readDocumentRecord(id: string): Promise<{
     Pick<DocumentRow, "id" | "title" | "doc" | "meta" | "messages">[]
   >`
     select id, title, doc, meta, messages from documents
-    where id = ${id} and is_temporary = false and deleted_at is null
+    where id = ${id} and deleted_at is null
     limit 1
   `;
   if (!row) return null;
@@ -460,7 +460,7 @@ export async function withLockedDocument<T>(
   return getSql().begin(async (tx) => {
     const [row] = await tx<Pick<DocumentRow, "title" | "doc">[]>`
       select title, doc from documents
-      where id = ${id} and is_temporary = false and deleted_at is null
+      where id = ${id} and deleted_at is null
       for update
     `;
     if (!row) throw new DocumentNotFoundError(id);
@@ -480,7 +480,7 @@ export async function withLockedDocument<T>(
       await tx`
         update documents
         set doc = ${tx.json(normalized as never)}, updated_at = now()
-        where id = ${id} and is_temporary = false and deleted_at is null
+        where id = ${id} and deleted_at is null
       `;
     }
 
@@ -499,7 +499,7 @@ export async function updateDocumentMeta(
   await getSql().begin(async (tx) => {
     const [row] = await tx<Pick<DocumentRow, "meta">[]>`
       select meta from documents
-      where id = ${id} and is_temporary = false and deleted_at is null
+      where id = ${id} and deleted_at is null
       for update
     `;
     if (!row) throw new DocumentNotFoundError(id);
@@ -510,7 +510,7 @@ export async function updateDocumentMeta(
     await tx`
       update documents
       set meta = ${tx.json(meta as never)}, updated_at = now()
-      where id = ${id} and is_temporary = false and deleted_at is null
+      where id = ${id} and deleted_at is null
     `;
   });
 }
@@ -520,7 +520,7 @@ export async function listDocuments(): Promise<DocumentSummary[]> {
   const sql = getSql();
   return sql<DocumentSummary[]>`
     select id, title from documents
-    where is_temporary = false and deleted_at is null
+    where deleted_at is null
     order by created_at asc, id asc
   `;
 }
@@ -535,7 +535,7 @@ export async function renameDocument(
   const [row] = await sql<DocumentSummary[]>`
     update documents
     set title = ${cleanTitle}, updated_at = now()
-    where id = ${id} and is_temporary = false and deleted_at is null
+    where id = ${id} and deleted_at is null
     returning id, title
   `;
   if (!row) throw new DocumentNotFoundError(id);
@@ -552,7 +552,7 @@ export async function deleteDocument(id: string): Promise<void> {
   const rows = await sql`
     update documents
     set deleted_at = now(), updated_at = now()
-    where id = ${id} and is_temporary = false and deleted_at is null
+    where id = ${id} and deleted_at is null
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
@@ -580,7 +580,7 @@ export async function writeDocumentChatSessions(
   const rows = await sql`
     update documents
     set messages = ${sql.json(payload as never)}, updated_at = now()
-    where id = ${id} and is_temporary = false and deleted_at is null
+    where id = ${id} and deleted_at is null
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
@@ -696,7 +696,7 @@ export async function listDocumentsForExport(): Promise<ExportableDocument[]> {
   >`
     select id, title, doc, meta, messages, created_at, updated_at
     from documents
-    where is_temporary = false and deleted_at is null
+    where deleted_at is null
     order by created_at asc, id asc
   `;
 
@@ -716,8 +716,7 @@ export async function listDocumentsForExport(): Promise<ExportableDocument[]> {
     select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
     from document_comments c
     join documents d on d.id = c.document_id
-    where d.is_temporary = false
-      and d.deleted_at is null
+    where d.deleted_at is null
       and c.status <> 'deleted'
     order by c.created_at asc, c.id asc
   `;

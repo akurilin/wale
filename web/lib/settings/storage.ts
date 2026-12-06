@@ -14,8 +14,6 @@ export async function readAppSettings(): Promise<AppSettings> {
   const rows = await sql<{ settings: unknown }[]>`
     select settings
     from app_settings
-    where is_temporary = false
-    limit 1
   `;
 
   if (rows.length === 0) {
@@ -47,9 +45,9 @@ export async function updateAppSettings(
 
   const sql = getSql();
   await sql`
-    insert into app_settings (is_temporary, settings, updated_at)
-    values (false, ${sql.json(next)}, now())
-    on conflict (is_temporary) do update
+    insert into app_settings (settings)
+    values (${sql.json(next)})
+    on conflict (singleton) do update
     set settings = excluded.settings,
         updated_at = now()
   `;

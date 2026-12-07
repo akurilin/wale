@@ -159,7 +159,7 @@ export function FloatingToolbar() {
         );
       })}
 
-      {commentInteraction && (
+      {commentInteraction?.startDraftComment && (
         <>
           <div className="mx-1 h-4 w-px bg-[#E1EBF4]" />
           <button
@@ -168,7 +168,7 @@ export function FloatingToolbar() {
             aria-label="Comment"
             onMouseDown={(e) => {
               e.preventDefault();
-              commentInteraction.startDraftComment();
+              commentInteraction.startDraftComment?.();
             }}
             className="max-lg:order-first max-lg:shrink-0 flex h-7 items-center gap-1.5 rounded-md px-2 text-xs font-medium text-[#A83353] transition-colors hover:bg-[#FDEBF0]"
           >

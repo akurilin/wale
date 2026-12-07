@@ -44,6 +44,7 @@ export function ReadOnlyFeedbackPaper({
   doc,
   mode,
   compact,
+  splitLayout = false,
   sheetOpen,
   onCloseSheet,
   threads,
@@ -68,6 +69,7 @@ export function ReadOnlyFeedbackPaper({
   doc: Value;
   mode: "reviewer" | "owner";
   compact: boolean;
+  splitLayout?: boolean;
   sheetOpen: boolean;
   onCloseSheet: () => void;
   threads: FeedbackRailThread[];
@@ -138,7 +140,7 @@ export function ReadOnlyFeedbackPaper({
   useEffect(() => {
     setFeedbackDecorations(editor, decorationsByBlock);
     setLayoutVersion((v) => v + 1);
-  }, [editor, decorationsByBlock]);
+  }, [editor, decorationsByBlock, splitLayout]);
 
   // Reviewer selection capture for the floating "Add comment" pill.
   const updateSelectionPill = useCallback(() => {
@@ -265,14 +267,22 @@ export function ReadOnlyFeedbackPaper({
         className={cn(
           "mx-auto w-full",
           showDesktopRail
-            ? "flex max-w-[1040px] items-start justify-center gap-5"
+            ? cn(
+                "flex items-start justify-center",
+                splitLayout
+                  ? "max-w-[980px] gap-3.5 xl:gap-4"
+                  : "max-w-[1040px] gap-5",
+              )
             : "max-w-[720px]",
         )}
       >
         <div
           ref={paperRef}
           data-testid="readonly-feedback-paper"
-          className="paper relative min-w-0 flex-1 max-w-[720px]"
+          className={cn(
+            "paper relative min-w-0 flex-1 max-w-[720px]",
+            splitLayout && "paper-split",
+          )}
         >
           {mode === "reviewer" && pillState && onStartDraft && (
             pillState.capture.kind === "ok" ? (
@@ -324,6 +334,7 @@ export function ReadOnlyFeedbackPaper({
           <FeedbackRail
             mode={mode}
             compact={compact}
+            splitLayout={splitLayout}
             open={sheetOpen}
             onClose={onCloseSheet}
             paperRef={paperRef}

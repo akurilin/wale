@@ -1,6 +1,9 @@
 import { notFound } from "next/navigation";
 import { requirePageAuth } from "@/lib/auth/server";
-import { isValidDocumentId } from "@/lib/document/storage";
+import {
+  isValidDocumentId,
+  readDocumentRecord,
+} from "@/lib/document/storage";
 import { docPath, feedbackPath } from "@/lib/routes";
 import {
   isValidShareLinkId,
@@ -52,10 +55,13 @@ export default async function DocumentFeedbackPage({
     selectedLinkId = linkParam;
   }
 
-  const payload = await readDocumentFeedbackPayload(docId, {
-    selectedLinkId,
-  });
-  if (!payload) {
+  const [payload, record] = await Promise.all([
+    readDocumentFeedbackPayload(docId, {
+      selectedLinkId,
+    }),
+    readDocumentRecord(docId),
+  ]);
+  if (!payload || !record) {
     notFound();
   }
 
@@ -64,6 +70,8 @@ export default async function DocumentFeedbackPage({
   return (
     <FeedbackPageClient
       initialPayload={payload}
+      initialDoc={record.value}
+      initialRevision={record.revision}
       backHref={backHref}
     />
   );

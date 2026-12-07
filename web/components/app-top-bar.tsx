@@ -10,6 +10,7 @@ import {
   Share2,
   Users,
 } from "lucide-react";
+import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { WaleLogo } from "@/components/wale-logo";
 import type { SaveStatus } from "@/lib/document/use-document-sync";
 import type { DocumentWordStats } from "@/lib/document/word-count";
@@ -178,87 +179,13 @@ export function AppTopBar({
               {title}
             </span>
             {saveStatus && (
-              <span
-                data-testid="save-status"
-                title={
-                  saveStatus === "conflict"
-                    ? "This document was edited in another tab or session. Your draft is preserved here and in Version History."
-                    : undefined
-                }
-                className={cn(
-                  "shrink-0 text-[11px] transition-opacity max-lg:mr-1",
-                  saveStatus === "error" ||
-                    saveStatus === "expired" ||
-                    saveStatus === "conflict"
-                    ? "text-[#D44466]"
-                    : "text-muted-foreground/65 max-sm:hidden",
-                )}
-              >
-                {saveStatus === "saving" ? (
-                  "Saving…"
-                ) : saveStatus === "conflict" ? (
-                  <>
-                    Updated elsewhere
-                    {onConflictLoadLatest && (
-                      <>
-                        {" — "}
-                        <button
-                          type="button"
-                          data-testid="conflict-load-latest"
-                          onClick={onConflictLoadLatest}
-                          className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-                        >
-                          Load latest
-                        </button>
-                      </>
-                    )}
-                    {onConflictKeepMine && (
-                      <>
-                        {" · "}
-                        <button
-                          type="button"
-                          data-testid="conflict-keep-mine"
-                          onClick={onConflictKeepMine}
-                          className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-                        >
-                          Keep mine
-                        </button>
-                      </>
-                    )}
-                  </>
-                ) : saveStatus === "expired" ? (
-                  <>
-                    Signed out —{" "}
-                    <a
-                      href="/login"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="underline underline-offset-2 hover:text-foreground"
-                    >
-                      Sign in
-                    </a>
-                  </>
-                ) : saveStatus === "error" ? (
-                  <>
-                    Save failed
-                    {onRetrySave && (
-                      <>
-                        {" — "}
-                        <button
-                          type="button"
-                          data-testid="retry-save-button"
-                          onClick={onRetrySave}
-                          className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-                        >
-                          Retry
-                        </button>
-                      </>
-                    )}
-                  </>
-                ) : (
-                  "Saved"
-                )}
-              </span>
+              <SaveStatusIndicator
+                saveStatus={saveStatus}
+                onRetrySave={onRetrySave}
+                onConflictLoadLatest={onConflictLoadLatest}
+                onConflictKeepMine={onConflictKeepMine}
+                className="max-lg:mr-1"
+              />
             )}
           </>
         )}

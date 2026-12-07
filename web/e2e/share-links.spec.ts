@@ -377,4 +377,267 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
     await philContext.close();
     await sarahContext.close();
   });
+
+  test("supports desktop side-by-side editing (comment-free, synced scroll, preserved marks) and mobile flip with scroll alignment on /d/[docId]/feedback", async ({
+    page,
+    browser,
+  }) => {
+    // Seed a multi-paragraph article with an existing inline comment mark so we
+    // can test scroll alignment and verify inline comments stay hidden yet intact.
+    const blocks = Array.from({ length: 28 }, (_, i) => ({
+      id: `blk_${i + 1}`,
+      type: "p",
+      children:
+        i === 0
+          ? [
+              { text: "Opening line with " },
+              {
+                text: "private author note",
+                comment: true,
+                comment_c_keep1: true,
+              },
+              { text: " in the live draft." },
+            ]
+          : [
+              {
+                text: `Paragraph ${i + 1}: Long-form essay prose about personal software, craftsmanship, and rapid iteration across multiple lines so the article scrolls comfortably on both desktop and mobile viewports.`,
+              },
+            ],
+    }));
+
+    const doc = await seedDocument(blocks, "Side-by-Side Essay");
+
+    // Create a locked share link and have a reviewer leave a comment.
+    await page.goto(`/d/${doc.id}`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    await page.getByTestId("share-button").click();
+    await page.getByTestId("share-link-label-input").fill("Ibrahim");
+    await page.getByTestId("create-share-link-button").click();
+    const shareUrl =
+      (await page.locator('[data-testid^="share-link-url-"]').first().textContent())?.trim() ??
+      "";
+    const sharePath = new URL(shareUrl).pathname;
+    await page.keyboard.press("Escape");
+
+    const reviewerContext = await browser.newContext({
+      storageState: { cookies: [], origins: [] },
+    });
+    const reviewerPage = await reviewerContext.newPage();
+    await reviewerPage.goto(sharePath);
+    await reviewerPage.getByTestId("reviewer-name-input").fill("Ibrahim");
+    await reviewerPage.getByTestId("reviewer-identity-submit").click();
+    await selectReadOnlyText(reviewerPage, "Paragraph 14:");
+    await reviewerPage.getByTestId("reviewer-comment-pill").click();
+    await reviewerPage
+      .getByTestId("feedback-draft-bubble")
+      .locator("textarea")
+      .fill("Expand on this middle paragraph.");
+    await reviewerPage.getByTestId("feedback-draft-submit").click();
+    await expect(
+      reviewerPage.locator('[data-testid^="feedback-bubble-"]'),
+    ).toHaveCount(1);
+    await reviewerContext.close();
+
+    // 1. Desktop feedback page starts in Reviewer-only view
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(`/d/${doc.id}/feedback`);
+    await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
+    await expect(page.getByTestId("feedback-editor-canvas")).toBeHidden();
+    await expect(page.getByTestId("feedback-filter-sidebar")).toBeVisible();
+
+    // Scroll reviewer view down to Paragraph 14 before toggling to Side by side
+    await expect(
+      page
+        .getByTestId("feedback-main-canvas")
+        .locator('[data-block-id="blk_14"]'),
+    ).toBeVisible();
+    const initialReviewScrollTop = await page.evaluate(() => {
+      const review = document.querySelector<HTMLElement>(
+        '[data-testid="feedback-main-canvas"]',
+      )!;
+      const blk = review.querySelector<HTMLElement>('[data-block-id="blk_14"]')!;
+      const delta =
+        blk.getBoundingClientRect().top - review.getBoundingClientRect().top;
+      review.scrollTop += delta;
+      return review.scrollTop;
+    });
+    expect(initialReviewScrollTop).toBeGreaterThan(100);
+
+    // 2. Toggle to Side by side: active editor appears on the left, synced to blk_14
+    await page.getByTestId("feedback-view-split").click();
+    await expect(page.getByTestId("feedback-editor-canvas")).toBeVisible();
+    await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
+    // Filter sidebar collapses automatically in split mode and opens on demand
+    await expect(page.getByTestId("feedback-filter-sidebar")).toBeHidden();
+    await page.getByTestId("feedback-filters-toggle").click();
+    await expect(page.getByTestId("feedback-filter-sidebar")).toBeVisible();
+    await page.getByTestId("feedback-filters-toggle").click();
+    await expect(page.getByTestId("feedback-filter-sidebar")).toBeHidden();
+
+    // Verify active document on the left is to the left of reviewer view and aligned near blk_14
+    const splitMetrics = await page.evaluate(() => {
+      const editorCanvas = document.querySelector<HTMLElement>(
+        '[data-testid="feedback-editor-canvas"]',
+      )!;
+      const reviewCanvas = document.querySelector<HTMLElement>(
+        '[data-testid="feedback-main-canvas"]',
+      )!;
+      const editorBlk = editorCanvas.querySelector<HTMLElement>(
+        '[data-block-id="blk_14"]',
+      )!;
+      const reviewBlk = reviewCanvas.querySelector<HTMLElement>(
+        '[data-block-id="blk_14"]',
+      )!;
+      return {
+        editorLeft: editorCanvas.getBoundingClientRect().left,
+        reviewLeft: reviewCanvas.getBoundingClientRect().left,
+        editorScrollTop: editorCanvas.scrollTop,
+        editorBlkOffset:
+          editorBlk.getBoundingClientRect().top -
+          editorCanvas.getBoundingClientRect().top,
+        reviewBlkOffset:
+          reviewBlk.getBoundingClientRect().top -
+          reviewCanvas.getBoundingClientRect().top,
+      };
+    });
+    expect(splitMetrics.editorLeft).toBeLessThan(splitMetrics.reviewLeft);
+    expect(splitMetrics.editorScrollTop).toBeGreaterThan(100);
+    expect(
+      Math.abs(splitMetrics.editorBlkOffset - splitMetrics.reviewBlkOffset),
+    ).toBeLessThan(40);
+
+    // Inline comments are hidden in the active editor on the left
+    const activeEditor = page
+      .getByTestId("feedback-active-editor-paper")
+      .getByTestId("plate-editor");
+    await expect(activeEditor.locator("[data-comment-id]")).toHaveCount(0);
+
+    // Live scroll sync: scrolling reviewer pane to blk_20 syncs the left editor to blk_20
+    await page.evaluate(() => {
+      const review = document.querySelector<HTMLElement>(
+        '[data-testid="feedback-main-canvas"]',
+      )!;
+      const blk = review.querySelector<HTMLElement>('[data-block-id="blk_20"]')!;
+      review.scrollTop +=
+        blk.getBoundingClientRect().top - review.getBoundingClientRect().top;
+    });
+    await expect
+      .poll(async () => {
+        return page.evaluate(() => {
+          const editorCanvas = document.querySelector<HTMLElement>(
+            '[data-testid="feedback-editor-canvas"]',
+          )!;
+          const reviewCanvas = document.querySelector<HTMLElement>(
+            '[data-testid="feedback-main-canvas"]',
+          )!;
+          const editorBlk = editorCanvas.querySelector<HTMLElement>(
+            '[data-block-id="blk_20"]',
+          )!;
+          const reviewBlk = reviewCanvas.querySelector<HTMLElement>(
+            '[data-block-id="blk_20"]',
+          )!;
+          return Math.abs(
+            editorBlk.getBoundingClientRect().top -
+              editorCanvas.getBoundingClientRect().top -
+              (reviewBlk.getBoundingClientRect().top -
+                reviewCanvas.getBoundingClientRect().top),
+          );
+        });
+      })
+      .toBeLessThan(40);
+
+    // Edit the active document on the left; autosaves without mutating the frozen snapshot
+    await activeEditor.click();
+    await page.keyboard.press("Meta+ArrowUp");
+    await page.keyboard.type("APPLIED_FEEDBACK_EDIT ");
+    await expect(page.getByTestId("save-status")).toHaveText("Saved", {
+      timeout: 10_000,
+    });
+    await expect(page.getByTestId("readonly-plate-editor")).not.toContainText(
+      "APPLIED_FEEDBACK_EDIT",
+    );
+
+    // Verify stored document has the edit AND preserved the hidden inline comment mark
+    const storedAfterEdit = JSON.stringify(await readStoredDocument(doc.id));
+    expect(storedAfterEdit).toContain("APPLIED_FEEDBACK_EDIT");
+    expect(storedAfterEdit).toContain("comment_c_keep1");
+
+    // 3. Mobile viewport: quick flip between Reviewer and My draft keeps scroll position
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.getByTestId("feedback-mobile-view-toggle")).toBeVisible();
+    await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
+    await expect(page.getByTestId("feedback-editor-canvas")).toBeHidden();
+
+    // Scroll Reviewer pane down to blk_15, then flip to My draft
+    await page.evaluate(() => {
+      const review = document.querySelector<HTMLElement>(
+        '[data-testid="feedback-main-canvas"]',
+      )!;
+      const blk = review.querySelector<HTMLElement>('[data-block-id="blk_15"]')!;
+      review.scrollTop +=
+        blk.getBoundingClientRect().top - review.getBoundingClientRect().top;
+    });
+
+    await page.getByTestId("feedback-mobile-tab-editor").click();
+    await expect(page.getByTestId("feedback-editor-canvas")).toBeVisible();
+    await expect(page.getByTestId("feedback-main-canvas")).toBeHidden();
+
+    const mobileEditorAligned = await page.evaluate(() => {
+      const editorCanvas = document.querySelector<HTMLElement>(
+        '[data-testid="feedback-editor-canvas"]',
+      )!;
+      const blk = editorCanvas.querySelector<HTMLElement>(
+        '[data-block-id="blk_15"]',
+      )!;
+      return {
+        scrollTop: editorCanvas.scrollTop,
+        blkOffset:
+          blk.getBoundingClientRect().top -
+          editorCanvas.getBoundingClientRect().top,
+      };
+    });
+    expect(mobileEditorAligned.scrollTop).toBeGreaterThan(200);
+    expect(Math.abs(mobileEditorAligned.blkOffset)).toBeLessThan(40);
+
+    // Scroll My draft further down to blk_22, then flip back to Reviewer
+    await page.evaluate(() => {
+      const editorCanvas = document.querySelector<HTMLElement>(
+        '[data-testid="feedback-editor-canvas"]',
+      )!;
+      const blk = editorCanvas.querySelector<HTMLElement>(
+        '[data-block-id="blk_22"]',
+      )!;
+      editorCanvas.scrollTop +=
+        blk.getBoundingClientRect().top -
+        editorCanvas.getBoundingClientRect().top;
+    });
+
+    await page.getByTestId("feedback-mobile-tab-review").click();
+    await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
+
+    const mobileReviewAligned = await page.evaluate(() => {
+      const reviewCanvas = document.querySelector<HTMLElement>(
+        '[data-testid="feedback-main-canvas"]',
+      )!;
+      const blk = reviewCanvas.querySelector<HTMLElement>(
+        '[data-block-id="blk_22"]',
+      )!;
+      return {
+        scrollTop: reviewCanvas.scrollTop,
+        blkOffset:
+          blk.getBoundingClientRect().top -
+          reviewCanvas.getBoundingClientRect().top,
+      };
+    });
+    expect(mobileReviewAligned.scrollTop).toBeGreaterThan(400);
+    expect(Math.abs(mobileReviewAligned.blkOffset)).toBeLessThan(40);
+
+    // Clicking Back to Editor returns to /d/[docId] with our edits visible
+    await page.getByTestId("feedback-back-to-editor").click();
+    await expect(page).toHaveURL(new RegExp(`/d/${doc.id}$`));
+    await expect(page.getByTestId("plate-editor")).toContainText(
+      "APPLIED_FEEDBACK_EDIT",
+    );
+  });
 });

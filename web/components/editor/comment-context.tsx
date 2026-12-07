@@ -23,7 +23,7 @@ export type CommentInteractionContextValue = {
   aiCommentIds: ReadonlySet<string>;
   selectComment: (id: string | null) => void;
   hoverComment: (id: string | null) => void;
-  startDraftComment: () => void;
+  startDraftComment?: () => void;
 };
 
 const CommentInteractionContext =

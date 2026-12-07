@@ -11,7 +11,6 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import type { TRange, Value } from "platejs";
-import { type PlateEditor, usePlateEditor } from "platejs/react";
 import { ArticleChecklist } from "@/components/article-checklist";
 import type { Checklist, DocumentMeta } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
@@ -26,11 +25,7 @@ import {
   triggerAgentEditFlash,
   type RemovedGhost,
 } from "@/components/editor/agent-edit-flash";
-import {
-  BlurredSelectionOverlay,
-  refreshBlurredSelection,
-  setBlurredSelectionSuppressed,
-} from "@/components/editor/blurred-selection";
+import { setBlurredSelectionSuppressed } from "@/components/editor/blurred-selection";
 import {
   CommentInteractionProvider,
   getCommentOrigin,
@@ -41,8 +36,11 @@ import {
   ProposalReviewPaper,
   useProposalReviewState,
 } from "@/components/editor/proposal-review";
-import { waleEditorPlugins } from "@/components/editor/plate-plugins";
-import { WaleEditor } from "@/components/editor/wale-editor";
+import {
+  deselectEditorOnCanvasMouseDown,
+  useWaleEditor,
+  WaleDocumentPaper,
+} from "@/components/editor/wale-editor";
 import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
 import type { PersistedChatSessions } from "@/lib/assistant/chat-session";
@@ -193,12 +191,6 @@ function PageWidthIcon({ mode }: { mode: PageWidthMode }) {
 
 function isPageWidthMode(value: unknown): value is PageWidthMode {
   return value === "narrow" || value === "medium" || value === "full";
-}
-
-declare global {
-  interface Window {
-    waleEditor?: PlateEditor;
-  }
 }
 
 type DraftCommentState = {
@@ -360,23 +352,10 @@ export function EditorPageClient({
   );
   const [layoutVersion, setLayoutVersion] = useState(0);
 
-  const editor = usePlateEditor({
-    plugins: waleEditorPlugins,
-    value: initialValue,
-    nodeId: {
-      filterText: true,
-    },
+  const { editor, handleSelectionChange } = useWaleEditor({
+    initialValue,
+    onSelectionTextChange: setSelectionText,
   });
-
-  const handleSelectionChange = useCallback(() => {
-    if (!editor.selection || editor.api.isCollapsed()) {
-      setSelectionText(undefined);
-    } else {
-      const text = editor.api.string(editor.selection).trim();
-      setSelectionText(text.length > 0 ? text : undefined);
-    }
-    refreshBlurredSelection(editor);
-  }, [editor]);
 
   useEffect(() => {
     setBlurredSelectionSuppressed(editor, draftComment !== null);
@@ -1016,15 +995,6 @@ export function EditorPageClient({
     }
   }, [docId]);
 
-  useEffect(() => {
-    if (process.env.NODE_ENV !== "production") {
-      window.waleEditor = editor;
-    }
-    return () => {
-      delete window.waleEditor;
-    };
-  }, [editor]);
-
   // Auto-focus the editor only when starting at the top of an article;
   // focusing moves the caret to block 0 and scrolls a restored view back up.
   useEffect(() => {
@@ -1302,19 +1272,9 @@ export function EditorPageClient({
             )}
             onMouseDown={(e) => {
               if (isReviewing) return;
-              const target = e.target as HTMLElement | null;
-              if (
-                target?.closest(
-                  '[data-testid="plate-editor"], [data-testid^="comment-bubble-"], [data-testid="draft-comment-bubble"], [data-testid="floating-toolbar"], [data-testid="link-popover"], [data-testid="link-preview-bar"], [data-testid="page-width-toggle"]',
-                )
-              ) {
-                return;
-              }
-              if (editor.selection && !editor.api.isCollapsed()) {
-                editor.tf.deselect();
-                setSelectionText(undefined);
-                refreshBlurredSelection(editor);
-              }
+              deselectEditorOnCanvasMouseDown(e, editor, () =>
+                setSelectionText(undefined),
+              );
             }}
             onClick={() => {
               const domSelection = window.getSelection();
@@ -1334,54 +1294,45 @@ export function EditorPageClient({
                     : widthConfig.containerMaxClass,
                 )}
               >
-                <div
-                  ref={paperRef}
-                  data-testid="editor-paper"
-                  className={cn(
-                    "paper relative min-w-0 flex-1",
-                    widthConfig.paperMaxClass,
-                  )}
-                >
-                  {/* Width toggle sits in the paper's top-right padding so it
-                      reads as a property of the page, not the whole canvas. */}
-                  <button
-                    type="button"
-                    data-testid="page-width-toggle"
-                    data-page-width={pageWidth}
-                    // Keep the editor's selection/focus when clicking the toggle
-                    onMouseDown={(e) => e.preventDefault()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      cyclePageWidth();
-                    }}
-                    title={`Page width: ${widthConfig.label} — click for ${widthConfig.nextLabel}`}
-                    aria-label={`Page width: ${widthConfig.label}`}
-                    className="max-lg:hidden absolute top-3 right-3 z-10 inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground select-none"
-                  >
-                    <PageWidthIcon mode={pageWidth} />
-                  </button>
-                  {isReviewing ? (
-                    <ProposalReviewPaper
-                      session={reviewSession}
-                      review={reviewState}
-                    />
-                  ) : (
-                    <>
-                      <WaleEditor
-                        editor={editor}
-                        readOnly={!!conflict}
-                        onChange={handleEditorChange}
-                        onSelectionChange={handleSelectionChange}
+                <WaleDocumentPaper
+                  editor={editor}
+                  readOnly={!!conflict}
+                  onChange={handleEditorChange}
+                  onSelectionChange={handleSelectionChange}
+                  inheritCommentContext
+                  paperRef={paperRef}
+                  layoutVersion={layoutVersion}
+                  paperClassName={widthConfig.paperMaxClass}
+                  topRightControl={
+                    /* Width toggle sits in the paper's top-right padding so it
+                       reads as a property of the page, not the whole canvas. */
+                    <button
+                      type="button"
+                      data-testid="page-width-toggle"
+                      data-page-width={pageWidth}
+                      // Keep the editor's selection/focus when clicking the toggle
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        cyclePageWidth();
+                      }}
+                      title={`Page width: ${widthConfig.label} — click for ${widthConfig.nextLabel}`}
+                      aria-label={`Page width: ${widthConfig.label}`}
+                      className="max-lg:hidden absolute top-3 right-3 z-10 inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground select-none"
+                    >
+                      <PageWidthIcon mode={pageWidth} />
+                    </button>
+                  }
+                  contentOverride={
+                    isReviewing ? (
+                      <ProposalReviewPaper
+                        session={reviewSession}
+                        review={reviewState}
                       />
-                      <BlurredSelectionOverlay
-                        editor={editor}
-                        paperRef={paperRef}
-                        layoutVersion={layoutVersion}
-                      />
-                      <AgentEditOverlay editor={editor} />
-                    </>
-                  )}
-                </div>
+                    ) : undefined
+                  }
+                  overlay={<AgentEditOverlay editor={editor} />}
+                />
 
                 {(showMarginRail || showCommentsSheet) && (
                   <CommentRail

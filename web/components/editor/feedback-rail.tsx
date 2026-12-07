@@ -624,6 +624,7 @@ export function FeedbackThreadCard({
 export function FeedbackRail({
   mode,
   compact,
+  splitLayout = false,
   open,
   onClose,
   paperRef,
@@ -646,6 +647,7 @@ export function FeedbackRail({
 }: {
   mode: "reviewer" | "owner";
   compact: boolean;
+  splitLayout?: boolean;
   open: boolean;
   onClose: () => void;
   paperRef: RefObject<HTMLDivElement | null>;
@@ -706,7 +708,8 @@ export function FeedbackRail({
       style={compact ? undefined : { minHeight }}
       onClick={(e) => e.stopPropagation()}
       className={cn(
-        "wale-comments relative w-[280px] shrink-0 self-stretch",
+        "wale-comments relative shrink-0 self-stretch",
+        splitLayout ? "w-[228px] xl:w-[260px]" : "w-[280px]",
         "max-lg:fixed max-lg:inset-x-0 max-lg:bottom-0 max-lg:z-40 max-lg:max-h-[65dvh] max-lg:w-full max-lg:overflow-y-auto max-lg:overscroll-contain max-lg:rounded-t-2xl max-lg:border-t max-lg:bg-white max-lg:px-4 max-lg:pb-[max(1rem,env(safe-area-inset-bottom))] max-lg:shadow-[0_-4px_24px_#1b283820]",
         !open && "max-lg:hidden",
       )}

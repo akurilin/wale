@@ -3,29 +3,50 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   useSyncExternalStore,
+  type MouseEvent as ReactMouseEvent,
 } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  ArrowUpDown,
+  Columns2,
   Eye,
   Filter,
   Link2,
   Lock,
   MessageSquare,
+  MessageSquareText,
+  PencilLine,
   Users,
   X,
 } from "lucide-react";
+import type { Value } from "platejs";
 import {
   FeedbackThreadCard,
   type FeedbackRailThread,
 } from "@/components/editor/feedback-rail";
 import { ReadOnlyFeedbackPaper } from "@/components/editor/readonly-feedback-paper";
+import {
+  deselectEditorOnCanvasMouseDown,
+  useWaleEditor,
+  WaleDocumentPaper,
+} from "@/components/editor/wale-editor";
+import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { ShareLinksModal } from "@/components/share-links-modal";
 import { WaleLogo } from "@/components/wale-logo";
+import { canonicalJsonString } from "@/lib/document/canonical-json";
+import {
+  captureScrollMetrics,
+  computeSyncedScrollTop,
+  type ScrollMetricsSnapshot,
+} from "@/lib/document/scroll-sync";
+import { useDocumentSync } from "@/lib/document/use-document-sync";
 import { getReviewerPalette } from "@/lib/share/colors";
 import type {
   DocumentFeedbackPayload,
@@ -34,8 +55,26 @@ import type {
 import { cn } from "@/lib/utils";
 
 const COMPACT_QUERY = "(width < 64rem)";
+const FEEDBACK_LAYOUT_STORAGE_KEY = "wale:feedbackLayout";
+
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 type StatusFilter = "open" | "resolved" | "all";
+type DesktopViewMode = "review" | "split";
+type MobilePane = "review" | "editor";
+
+type PendingScrollTransition =
+  | {
+      kind: "mobile-flip";
+      target: MobilePane;
+      sourceMetrics: ScrollMetricsSnapshot;
+    }
+  | {
+      kind: "desktop-toggle";
+      toSplit: boolean;
+      reviewMetrics: ScrollMetricsSnapshot;
+    };
 
 function subscribeToWidth(update: () => void) {
   const media = window.matchMedia(COMPACT_QUERY);
@@ -91,12 +130,18 @@ function toOwnerRailThread(
 
 export function FeedbackPageClient({
   initialPayload,
+  initialDoc,
+  initialRevision,
   backHref,
 }: {
   initialPayload: DocumentFeedbackPayload;
+  initialDoc: Value;
+  initialRevision: string;
   backHref: string;
 }) {
-  const canvasRef = useRef<HTMLDivElement>(null);
+  const router = useRouter();
+  const editorCanvasRef = useRef<HTMLDivElement>(null);
+  const reviewCanvasRef = useRef<HTMLDivElement>(null);
   const compact = useSyncExternalStore(
     subscribeToWidth,
     () => window.matchMedia(COMPACT_QUERY).matches,
@@ -119,10 +164,328 @@ export function FeedbackPageClient({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [desktopView, setDesktopView] = useState<DesktopViewMode>("review");
+  const [mobilePane, setMobilePane] = useState<MobilePane>("review");
+  const [scrollSyncEnabled, setScrollSyncEnabled] = useState(true);
+  const [splitFiltersOpen, setSplitFiltersOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+
+  const persistFeedbackLayout = useCallback(
+    (next: { desktopView: DesktopViewMode; scrollSyncEnabled: boolean }) => {
+      try {
+        localStorage.setItem(FEEDBACK_LAYOUT_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+    },
+    [],
+  );
+
+  // Restore saved desktop feedback view pre-paint after mount (avoids SSR hydration mismatch).
+  useIsomorphicLayoutEffect(() => {
+    try {
+      const raw = localStorage.getItem(FEEDBACK_LAYOUT_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as {
+        desktopView?: unknown;
+        scrollSyncEnabled?: unknown;
+      };
+      if (parsed.desktopView === "review" || parsed.desktopView === "split") {
+        setDesktopView(parsed.desktopView);
+      }
+      if (typeof parsed.scrollSyncEnabled === "boolean") {
+        setScrollSyncEnabled(parsed.scrollSyncEnabled);
+      }
+    } catch {
+      // Ignore malformed stored layout
+    }
+  }, []);
+
+  // Reuses the exact same Plate editor setup as the primary document view.
+  const { editor, handleSelectionChange } = useWaleEditor({
+    initialValue: initialDoc,
+  });
+
+  const [initialCanonical] = useState(() => canonicalJsonString(initialDoc));
+  const noopCommentsSaved = useCallback(() => {}, []);
+
+  const {
+    saveStatus,
+    conflict,
+    conflictError,
+    handleChange,
+    save,
+    getRevision,
+    loadLatestFromConflict,
+    keepLocalDraft,
+  } = useDocumentSync({
+    editor,
+    initialCanonical,
+    onCommentsSaved: noopCommentsSaved,
+    initialRevision,
+    docId: payload.documentId,
+  });
+
+  const handleEditorChange = useCallback(
+    (value: Value) => {
+      handleChange(canonicalJsonString(value));
+    },
+    [handleChange],
+  );
+
+  const handleBackToEditor = useCallback(
+    async (e: ReactMouseEvent<HTMLAnchorElement>) => {
+      if (
+        e.metaKey ||
+        e.ctrlKey ||
+        e.shiftKey ||
+        e.altKey ||
+        e.button !== 0
+      ) {
+        return;
+      }
+      e.preventDefault();
+      try {
+        await save();
+      } catch {
+        // Keep the page mounted when flush fails so save status / conflict UI stays visible.
+        return;
+      }
+      router.push(backHref);
+    },
+    [backHref, router, save],
+  );
+
+  const handleBeforeCreateShareLink = useCallback(async () => {
+    await save();
+    return getRevision();
+  }, [getRevision, save]);
+
+  const handleRetrySave = useCallback(() => {
+    void save().catch(() => {});
+  }, [save]);
+
+  // Scroll synchronization & transition preservation across desktop split & mobile flip.
+  const pendingScrollRef = useRef<PendingScrollTransition | null>(null);
+  const programmaticScrollRef = useRef<{
+    editor: { top: number; at: number } | null;
+    review: { top: number; at: number } | null;
+  }>({ editor: null, review: null });
+  const activeLeaderRef = useRef<"editor" | "review" | null>(null);
+  const lastLeaderScrollAtRef = useRef(0);
+
+  const applyProgrammaticScroll = useCallback(
+    (pane: "editor" | "review", el: HTMLElement, targetTop: number) => {
+      el.scrollTop = targetTop;
+      programmaticScrollRef.current[pane] = {
+        top: el.scrollTop,
+        at: performance.now(),
+      };
+    },
+    [],
+  );
+
+  const isDesktopSplit = !compact && desktopView === "split";
+  const showEditorPane = compact
+    ? mobilePane === "editor"
+    : desktopView === "split";
+  const showReviewPane = compact ? mobilePane === "review" : true;
+  const filtersAsOverlay = compact || isDesktopSplit;
+  const showFilters = compact
+    ? mobileFiltersOpen
+    : isDesktopSplit
+      ? splitFiltersOpen
+      : true;
+
+  const handleSelectDesktopView = useCallback(
+    (next: DesktopViewMode) => {
+      if (next === desktopView) return;
+      const reviewEl = reviewCanvasRef.current;
+      if (reviewEl) {
+        pendingScrollRef.current = {
+          kind: "desktop-toggle",
+          toSplit: next === "split",
+          reviewMetrics: captureScrollMetrics(reviewEl),
+        };
+      }
+      if (next === "split") {
+        setSplitFiltersOpen(false);
+      }
+      setDesktopView(next);
+      persistFeedbackLayout({ desktopView: next, scrollSyncEnabled });
+    },
+    [desktopView, persistFeedbackLayout, scrollSyncEnabled],
+  );
+
+  const handleSelectMobilePane = useCallback(
+    (next: MobilePane) => {
+      if (next === mobilePane) return;
+      const sourceEl =
+        mobilePane === "editor"
+          ? editorCanvasRef.current
+          : reviewCanvasRef.current;
+      if (sourceEl) {
+        pendingScrollRef.current = {
+          kind: "mobile-flip",
+          target: next,
+          sourceMetrics: captureScrollMetrics(sourceEl),
+        };
+      }
+      if (next === "editor") {
+        setMobileFiltersOpen(false);
+        setMobileSheetOpen(false);
+      }
+      setMobilePane(next);
+    },
+    [mobilePane],
+  );
+
+  const handleToggleScrollSync = useCallback(() => {
+    setScrollSyncEnabled((prev) => {
+      const next = !prev;
+      persistFeedbackLayout({ desktopView, scrollSyncEnabled: next });
+      return next;
+    });
+  }, [desktopView, persistFeedbackLayout]);
+
+  // Apply scroll alignment synchronously pre-paint after toggling split view or flipping on mobile.
+  useLayoutEffect(() => {
+    const pending = pendingScrollRef.current;
+    if (!pending) return;
+    pendingScrollRef.current = null;
+
+    if (pending.kind === "mobile-flip") {
+      const targetEl =
+        pending.target === "editor"
+          ? editorCanvasRef.current
+          : reviewCanvasRef.current;
+      if (!targetEl) return;
+      const targetMetrics = captureScrollMetrics(targetEl);
+      const nextTop = computeSyncedScrollTop(
+        pending.sourceMetrics,
+        targetMetrics,
+      );
+      applyProgrammaticScroll(pending.target, targetEl, nextTop);
+      return;
+    }
+
+    const reviewEl = reviewCanvasRef.current;
+    if (reviewEl) {
+      const afterReview = captureScrollMetrics(reviewEl);
+      const nextReviewTop = computeSyncedScrollTop(
+        pending.reviewMetrics,
+        afterReview,
+      );
+      applyProgrammaticScroll("review", reviewEl, nextReviewTop);
+    }
+
+    if (pending.toSplit) {
+      const editorEl = editorCanvasRef.current;
+      if (editorEl) {
+        const afterEditor = captureScrollMetrics(editorEl);
+        const nextEditorTop = computeSyncedScrollTop(
+          pending.reviewMetrics,
+          afterEditor,
+        );
+        applyProgrammaticScroll("editor", editorEl, nextEditorTop);
+      }
+    }
+  }, [applyProgrammaticScroll, compact, desktopView, mobilePane]);
+
+  // Live linked scroll synchronization in desktop Side-by-side mode.
+  useEffect(() => {
+    if (!isDesktopSplit || !scrollSyncEnabled) return;
+    const editorEl = editorCanvasRef.current;
+    const reviewEl = reviewCanvasRef.current;
+    if (!editorEl || !reviewEl) return;
+
+    let rafId: number | null = null;
+    let pendingSource: "editor" | "review" | null = null;
+
+    const claimEditor = () => {
+      activeLeaderRef.current = "editor";
+      lastLeaderScrollAtRef.current = performance.now();
+    };
+    const claimReview = () => {
+      activeLeaderRef.current = "review";
+      lastLeaderScrollAtRef.current = performance.now();
+    };
+
+    const flushSync = () => {
+      rafId = null;
+      const source = pendingSource;
+      pendingSource = null;
+      if (!source) return;
+
+      const sourceEl = source === "editor" ? editorEl : reviewEl;
+      const targetPane = source === "editor" ? "review" : "editor";
+      const targetEl = targetPane === "editor" ? editorEl : reviewEl;
+
+      const targetTop = computeSyncedScrollTop(
+        captureScrollMetrics(sourceEl),
+        captureScrollMetrics(targetEl),
+      );
+      if (Math.abs(targetEl.scrollTop - targetTop) >= 1) {
+        applyProgrammaticScroll(targetPane, targetEl, targetTop);
+      }
+    };
+
+    const onPaneScroll = (pane: "editor" | "review", el: HTMLElement) => {
+      const now = performance.now();
+      const prog = programmaticScrollRef.current[pane];
+      if (
+        prog &&
+        Math.abs(el.scrollTop - prog.top) <= 2 &&
+        now - prog.at < 180
+      ) {
+        return;
+      }
+
+      if (
+        activeLeaderRef.current &&
+        activeLeaderRef.current !== pane &&
+        now - lastLeaderScrollAtRef.current < 120
+      ) {
+        return;
+      }
+
+      activeLeaderRef.current = pane;
+      lastLeaderScrollAtRef.current = now;
+      pendingSource = pane;
+      if (rafId === null) {
+        rafId = requestAnimationFrame(flushSync);
+      }
+    };
+
+    const onEditorScroll = () => onPaneScroll("editor", editorEl);
+    const onReviewScroll = () => onPaneScroll("review", reviewEl);
+
+    editorEl.addEventListener("wheel", claimEditor, { passive: true });
+    editorEl.addEventListener("touchstart", claimEditor, { passive: true });
+    editorEl.addEventListener("pointerdown", claimEditor, { passive: true });
+    editorEl.addEventListener("scroll", onEditorScroll, { passive: true });
+
+    reviewEl.addEventListener("wheel", claimReview, { passive: true });
+    reviewEl.addEventListener("touchstart", claimReview, { passive: true });
+    reviewEl.addEventListener("pointerdown", claimReview, { passive: true });
+    reviewEl.addEventListener("scroll", onReviewScroll, { passive: true });
+
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      editorEl.removeEventListener("wheel", claimEditor);
+      editorEl.removeEventListener("touchstart", claimEditor);
+      editorEl.removeEventListener("pointerdown", claimEditor);
+      editorEl.removeEventListener("scroll", onEditorScroll);
+
+      reviewEl.removeEventListener("wheel", claimReview);
+      reviewEl.removeEventListener("touchstart", claimReview);
+      reviewEl.removeEventListener("pointerdown", claimReview);
+      reviewEl.removeEventListener("scroll", onReviewScroll);
+    };
+  }, [applyProgrammaticScroll, isDesktopSplit, scrollSyncEnabled]);
 
   const fetchPayload = useCallback(
     async (linkTarget: string | "all", showSpinner = false) => {
@@ -179,15 +542,20 @@ export function FeedbackPageClient({
     };
   }, [fetchPayload, selectedLinkId]);
 
+  const closeOverlayFilters = useCallback(() => {
+    setMobileFiltersOpen(false);
+    setSplitFiltersOpen(false);
+  }, []);
+
   const handleSelectLink = useCallback(
     (linkId: string | "all", focusCommentId?: string) => {
       setSelectedLinkId(linkId);
       setActiveId(focusCommentId ?? null);
-      setMobileFiltersOpen(false);
+      closeOverlayFilters();
       setActionError(null);
       void fetchPayload(linkId, true);
     },
-    [fetchPayload],
+    [closeOverlayFilters, fetchPayload],
   );
 
   const patchLocalComment = useCallback((updated: FeedbackComment) => {
@@ -350,6 +718,9 @@ export function FeedbackPageClient({
     [payload.comments],
   );
 
+  const hasNonDefaultFilters =
+    statusFilter !== "open" || selectedAuthorId !== "all";
+
   const filterSidebar = (
     <aside
       data-testid="feedback-filter-sidebar"
@@ -400,7 +771,7 @@ export function FeedbackPageClient({
             data-testid="participant-filter-all"
             onClick={() => {
               setSelectedAuthorId("all");
-              setMobileFiltersOpen(false);
+              closeOverlayFilters();
             }}
             className={cn(
               "flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs transition-colors",
@@ -428,7 +799,7 @@ export function FeedbackPageClient({
                 data-author-id={p.authorId}
                 onClick={() => {
                   setSelectedAuthorId(p.authorId);
-                  setMobileFiltersOpen(false);
+                  closeOverlayFilters();
                 }}
                 className={cn(
                   "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors",
@@ -527,17 +898,20 @@ export function FeedbackPageClient({
     payload.selectedSnapshot !== null &&
     payload.selectedSnapshot.id === selectedLinkId;
 
+  const showSaveStatus = showEditorPane || saveStatus !== "saved";
+
   return (
     <div className="flex h-dvh flex-col bg-background">
       {/* Top bar */}
       <header
         data-testid="feedback-top-bar"
-        className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-3 select-none"
+        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-3 select-none"
       >
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <Link
             href={backHref}
             data-testid="feedback-back-to-editor"
+            onClick={(e) => void handleBackToEditor(e)}
             className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <ArrowLeft className="size-3.5" />
@@ -548,24 +922,142 @@ export function FeedbackPageClient({
           <span className="truncate font-medium text-foreground">
             {payload.documentTitle}
           </span>
-          <span className="max-md:hidden shrink-0 rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-medium text-[#3647A8]">
+          <span
+            className={cn(
+              "shrink-0 rounded-full bg-[#EEF2FF] px-2 py-0.5 text-[11px] font-medium text-[#3647A8]",
+              isDesktopSplit ? "max-xl:hidden" : "max-md:hidden",
+            )}
+          >
             {totalOpen} open · {payload.participants.length}{" "}
             {payload.participants.length === 1 ? "reviewer" : "reviewers"}
           </span>
+
+          {showSaveStatus && (
+            <SaveStatusIndicator
+              saveStatus={saveStatus}
+              onRetrySave={handleRetrySave}
+              onConflictLoadLatest={() => void loadLatestFromConflict()}
+              onConflictKeepMine={() => void keepLocalDraft()}
+            />
+          )}
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {compact && (
+          {/* Desktop view mode toggle: Reviewer only vs Side by side */}
+          {!compact && (
+            <div
+              role="group"
+              aria-label="View mode"
+              data-testid="feedback-desktop-view-toggle"
+              className="inline-flex items-center gap-0.5 rounded-lg bg-muted/75 p-0.5"
+            >
+              <button
+                type="button"
+                aria-pressed={desktopView === "review"}
+                data-testid="feedback-view-review"
+                onClick={() => handleSelectDesktopView("review")}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                  desktopView === "review"
+                    ? "bg-background text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <MessageSquareText className="size-3.5" />
+                <span>Reviewer</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={desktopView === "split"}
+                data-testid="feedback-view-split"
+                onClick={() => handleSelectDesktopView("split")}
+                className={cn(
+                  "inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors",
+                  desktopView === "split"
+                    ? "bg-background text-foreground shadow-2xs"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <Columns2 className="size-3.5" />
+                <span>Side by side</span>
+              </button>
+            </div>
+          )}
+
+          {/* Desktop side-by-side utilities: scroll sync + overlay filters */}
+          {isDesktopSplit && (
+            <>
+              <button
+                type="button"
+                aria-pressed={scrollSyncEnabled}
+                data-testid="feedback-scroll-sync-toggle"
+                onClick={handleToggleScrollSync}
+                title={
+                  scrollSyncEnabled
+                    ? "Synced scrolling is on — click to scroll independently"
+                    : "Synced scrolling is off — click to link both panes"
+                }
+                aria-label={
+                  scrollSyncEnabled
+                    ? "Disable synced scrolling"
+                    : "Enable synced scrolling"
+                }
+                className={cn(
+                  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors",
+                  scrollSyncEnabled
+                    ? "border-[#129472]/30 bg-[#EAF9F3] text-[#0E7A5E] hover:bg-[#DCF4EA]"
+                    : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                <ArrowUpDown className="size-3.5" />
+                <span className="max-xl:hidden">Sync scroll</span>
+              </button>
+
+              <button
+                type="button"
+                aria-pressed={splitFiltersOpen}
+                data-testid="feedback-filters-toggle"
+                onClick={() => setSplitFiltersOpen((v) => !v)}
+                aria-label="Toggle filters"
+                title="Filter by status, reviewer, or snapshot"
+                className={cn(
+                  "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors",
+                  splitFiltersOpen
+                    ? "border-border bg-accent text-foreground"
+                    : "border-border bg-background text-muted-foreground hover:bg-accent/60 hover:text-foreground",
+                )}
+              >
+                <Filter className="size-3.5" />
+                <span>Filters</span>
+                {hasNonDefaultFilters && (
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 rounded-full bg-[#4F46E5]"
+                  />
+                )}
+              </button>
+            </>
+          )}
+
+          {/* Mobile review utilities */}
+          {compact && showReviewPane && (
             <button
               type="button"
               onClick={() => setMobileFiltersOpen((v) => !v)}
               aria-label="Toggle filters"
-              className="flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              data-testid="feedback-mobile-filters-toggle"
+              className="relative flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
             >
               <Filter className="size-4" />
+              {hasNonDefaultFilters && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-[#4F46E5]"
+                />
+              )}
             </button>
           )}
-          {compact && showingSnapshot && (
+          {compact && showReviewPane && showingSnapshot && (
             <button
               type="button"
               onClick={() => setMobileSheetOpen((v) => !v)}
@@ -580,6 +1072,7 @@ export function FeedbackPageClient({
               )}
             </button>
           )}
+
           <button
             type="button"
             data-testid="feedback-manage-links-button"
@@ -587,10 +1080,75 @@ export function FeedbackPageClient({
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#129472] px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
           >
             <Link2 className="size-3.5" />
-            <span>Share links</span>
+            <span className="max-sm:hidden">Share links</span>
           </button>
         </div>
       </header>
+
+      {/* Mobile quick flip bar between active draft and reviewer view */}
+      {compact && (
+        <div
+          role="tablist"
+          aria-label="Switch between active draft and reviewer feedback"
+          data-testid="feedback-mobile-view-toggle"
+          className="flex shrink-0 items-center gap-2 border-b border-border bg-background px-3 py-1.5 select-none"
+        >
+          <div className="grid flex-1 grid-cols-2 gap-1 rounded-lg bg-muted/75 p-0.5">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobilePane === "editor"}
+              data-testid="feedback-mobile-tab-editor"
+              onClick={() => handleSelectMobilePane("editor")}
+              className={cn(
+                "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
+                mobilePane === "editor"
+                  ? "bg-background text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <PencilLine className="size-3.5" />
+              <span>My draft</span>
+              {saveStatus === "saving" && (
+                <span
+                  aria-label="Saving"
+                  className="size-1.5 rounded-full bg-[#129472]"
+                />
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mobilePane === "review"}
+              data-testid="feedback-mobile-tab-review"
+              onClick={() => handleSelectMobilePane("review")}
+              className={cn(
+                "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors",
+                mobilePane === "review"
+                  ? "bg-background text-foreground shadow-2xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <MessageSquareText className="size-3.5" />
+              <span>Reviewer</span>
+              {totalOpen > 0 && (
+                <span className="rounded-full bg-[#EEF2FF] px-1.5 py-px text-[10px] font-semibold tabular-nums text-[#3647A8]">
+                  {totalOpen}
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {conflictError && (
+        <p
+          role="alert"
+          className="border-b border-[#F5C6D2] bg-[#FDEBF0] px-4 py-1.5 text-center text-xs text-[#A83353]"
+        >
+          Couldn’t load the latest version. Your draft is still here. Try again.
+        </p>
+      )}
 
       {actionError && (
         <div
@@ -612,36 +1170,100 @@ export function FeedbackPageClient({
 
       {/* Body */}
       <div className="relative flex min-h-0 flex-1">
+        {/* Overlay backdrop for collapsible filters in split/mobile modes */}
+        {filtersAsOverlay && showFilters && (
+          <div
+            aria-hidden="true"
+            onClick={closeOverlayFilters}
+            className="absolute inset-0 z-20 bg-black/15"
+          />
+        )}
+
         {/* Filter sidebar */}
-        {(!compact || mobileFiltersOpen) && (
+        {showFilters && (
           <div
             className={cn(
               "w-[250px] shrink-0 border-r border-border bg-sidebar",
-              compact && "absolute inset-y-0 left-0 z-30 shadow-xl",
+              filtersAsOverlay &&
+                "absolute inset-y-0 left-0 z-30 flex flex-col shadow-xl",
             )}
           >
-            {compact && (
+            {filtersAsOverlay && (
               <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
                 <span className="text-xs font-semibold">Filters</span>
                 <button
                   type="button"
-                  onClick={() => setMobileFiltersOpen(false)}
+                  onClick={closeOverlayFilters}
                   aria-label="Close filters"
-                  className="p-1 text-muted-foreground"
+                  className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   <X className="size-4" />
                 </button>
               </div>
             )}
-            {filterSidebar}
+            <div className="min-h-0 flex-1">{filterSidebar}</div>
           </div>
         )}
 
-        {/* Main review workspace */}
+        {/* Left pane: Active live document editor (reuses shared WaleDocumentPaper) */}
         <div
-          ref={canvasRef}
+          ref={editorCanvasRef}
+          data-testid="feedback-editor-canvas"
+          onMouseDown={(e) => deselectEditorOnCanvasMouseDown(e, editor)}
+          className={cn(
+            "wale-canvas relative min-w-0 overflow-y-auto",
+            !showEditorPane && "hidden",
+            isDesktopSplit
+              ? cn(
+                  "border-r border-border/80 px-4 py-6 xl:px-6 xl:py-8",
+                  showingSnapshot ? "basis-[44%] grow-[44]" : "basis-1/2 grow",
+                )
+              : "flex-1 px-6 py-8 max-lg:p-0",
+          )}
+        >
+          <div
+            className={cn(
+              "mx-auto w-full max-w-[720px]",
+              !isDesktopSplit && "max-lg:max-w-none",
+            )}
+          >
+            {isDesktopSplit && (
+              <div className="mb-4 flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                <div className="flex items-center gap-1.5">
+                  <PencilLine className="size-3.5 text-[#129472]" />
+                  <span className="font-medium text-foreground">
+                    Active document
+                  </span>
+                </div>
+                <span>Live draft</span>
+              </div>
+            )}
+
+            <WaleDocumentPaper
+              editor={editor}
+              readOnly={Boolean(conflict)}
+              onChange={handleEditorChange}
+              onSelectionChange={handleSelectionChange}
+              testId="feedback-active-editor-paper"
+              paperClassName={isDesktopSplit ? "paper-split" : undefined}
+            />
+          </div>
+        </div>
+
+        {/* Right (or full) pane: Reviewer feedback snapshot & comments */}
+        <div
+          ref={reviewCanvasRef}
           data-testid="feedback-main-canvas"
-          className="wale-canvas relative flex-1 overflow-y-auto px-6 py-8 max-lg:p-4"
+          className={cn(
+            "wale-canvas relative min-w-0 overflow-y-auto",
+            !showReviewPane && "hidden",
+            isDesktopSplit
+              ? cn(
+                  "px-4 py-6 xl:px-6 xl:py-8",
+                  showingSnapshot ? "basis-[56%] grow-[56]" : "basis-1/2 grow",
+                )
+              : "flex-1 px-6 py-8 max-lg:p-4",
+          )}
           onClick={() => setActiveId(null)}
         >
           {payload.links.length === 0 ? (
@@ -672,7 +1294,12 @@ export function FeedbackPageClient({
             </div>
           ) : showingSnapshot && payload.selectedSnapshot ? (
             <div>
-              <div className="mx-auto mb-4 flex max-w-[1040px] flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <div
+                className={cn(
+                  "mx-auto mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground",
+                  isDesktopSplit ? "max-w-[980px]" : "max-w-[1040px]",
+                )}
+              >
                 <div className="flex items-center gap-2">
                   <Lock className="size-3.5" />
                   <span>
@@ -705,6 +1332,7 @@ export function FeedbackPageClient({
                 doc={payload.selectedSnapshot.snapshotDoc}
                 mode="owner"
                 compact={compact}
+                splitLayout={isDesktopSplit}
                 sheetOpen={mobileSheetOpen}
                 onCloseSheet={() => setMobileSheetOpen(false)}
                 threads={railThreads}
@@ -720,7 +1348,7 @@ export function FeedbackPageClient({
                 onResolve={(id) => handleUpdateStatus(id, "resolved")}
                 onReopen={(id) => handleUpdateStatus(id, "open")}
                 onDelete={handleDelete}
-                canvasRef={canvasRef}
+                canvasRef={reviewCanvasRef}
               />
             </div>
           ) : (
@@ -796,6 +1424,12 @@ export function FeedbackPageClient({
         <ShareLinksModal
           docId={payload.documentId}
           docTitle={payload.documentTitle}
+          disabledReason={
+            conflict
+              ? "Resolve the save conflict before creating a review link."
+              : null
+          }
+          onBeforeCreate={handleBeforeCreateShareLink}
           onClose={() => {
             setShareModalOpen(false);
             void fetchPayload(selectedLinkId, false);

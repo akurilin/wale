@@ -5,39 +5,62 @@
       <stop offset="52%" stop-color="#EEF5FD" />
       <stop offset="100%" stop-color="#FCDCE8" />
     </linearGradient>
-    <clipPath id="pencil-tip-clip">
-      <path d="M-3.8 5.2H3.8L0.45 11.75C0.26 12.1 0.14 12.2 0 12.2C-0.14 12.2 -0.26 12.1 -0.45 11.75L-3.8 5.2Z" />
+    <linearGradient id="wale-body" x1="5" y1="11" x2="25" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#96CCF6" />
+      <stop offset="52%" stop-color="#73B5E8" />
+      <stop offset="100%" stop-color="#4F96D3" />
+    </linearGradient>
+    <linearGradient id="wale-spout" x1="8" y1="6" x2="18" y2="11" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#EE7292" />
+      <stop offset="50%" stop-color="#F2829E" />
+      <stop offset="100%" stop-color="#F7A1B6" />
+    </linearGradient>
+    <linearGradient id="wale-fin" x1="15" y1="20.4" x2="16.5" y2="24.4" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#69AEE5" />
+      <stop offset="100%" stop-color="#4B90CE" />
+    </linearGradient>
+    <clipPath id="wale-body-clip">
+      <path d="M3.8 20.0C3.8 14.6 7.7 11.6 13.0 11.6C17.4 11.6 19.8 14.2 20.5 18.1C20.9 20.1 22.1 20.6 23.0 19.7C23.8 19.0 24.1 17.6 24.0 16.0C22.5 15.5 21.8 14.4 22.2 13.4C22.6 12.5 23.9 12.3 25.0 13.3C25.5 13.7 25.8 14.3 26.0 14.8C26.7 14.2 27.8 14.1 28.4 14.8C29.0 15.5 28.7 16.6 27.8 17.2C27.1 17.7 26.2 17.8 25.6 17.6C25.3 21.6 22.3 25.8 14.5 25.8C8.1 25.8 3.8 23.9 3.8 20.0Z" />
     </clipPath>
   </defs>
 
   <!-- Pastel sky-blue to flamingo-pink rounded tile -->
   <rect x="0.5" y="0.5" width="31" height="31" rx="7.5" fill="url(#wale-bg)" stroke="#C6DDF2" stroke-width="1" />
 
-  <!-- Angled pencil pointing down-left -->
-  <g transform="translate(16 16) rotate(45) scale(1.06)">
-    <!-- Soft drop shadow for legibility at 16px -->
-    <g opacity="0.14" transform="translate(0.7 1)">
-      <path d="M-3.8 -9.6C-3.8 -10.9 -2.7 -12 -1.4 -12H1.4C2.7 -12 3.8 -10.9 3.8 -9.6V5.2L0 12.2L-3.8 5.2V-9.6Z" fill="#1B2838" />
-    </g>
-
-    <!-- Pastel flamingo-pink eraser -->
-    <path d="M-3.8 -9.5C-3.8 -10.88 -2.68 -12 -1.3 -12H1.3C2.68 -12 3.8 -10.88 3.8 -9.5V-7.6H-3.8V-9.5Z" fill="#F07B98" />
-    <path d="M-3.8 -9.5C-3.8 -10.88 -2.68 -12 -1.3 -12H-0.4V-7.6H-3.8V-9.5Z" fill="#F7A1B6" />
-
-    <!-- Pearl ferrule band -->
-    <rect x="-3.8" y="-7.8" width="7.6" height="2.2" fill="#FFFFFF" />
-    <rect x="1.2" y="-7.8" width="2.6" height="2.2" fill="#E3EDF7" />
-
-    <!-- Pastel sky-blue barrel with 3 crisp facets -->
-    <rect x="-3.8" y="-5.6" width="7.6" height="10.8" fill="#73B5E8" />
-    <rect x="-3.8" y="-5.6" width="2.6" height="10.8" fill="#9ED0F6" />
-    <rect x="1.4" y="-5.6" width="2.4" height="10.8" fill="#549BD6" />
-
-    <!-- Warm pastel cream wood cone + slate ink tip -->
-    <g clip-path="url(#pencil-tip-clip)">
-      <rect x="-4" y="5.2" width="8" height="7.5" fill="#FDE7D4" />
-      <rect x="0.4" y="5.2" width="4" height="7.5" fill="#F6D0B4" />
-      <rect x="-4" y="9.5" width="8" height="3.2" fill="#1B2838" />
-    </g>
+  <!-- Soft drop shadow for legibility at 16px -->
+  <g opacity="0.14" transform="translate(0.6 1)">
+    <path d="M3.8 20.0C3.8 14.6 7.7 11.6 13.0 11.6C17.4 11.6 19.8 14.2 20.5 18.1C20.9 20.1 22.1 20.6 23.0 19.7C23.8 19.0 24.1 17.6 24.0 16.0C22.5 15.5 21.8 14.4 22.2 13.4C22.6 12.5 23.9 12.3 25.0 13.3C25.5 13.7 25.8 14.3 26.0 14.8C26.7 14.2 27.8 14.1 28.4 14.8C29.0 15.5 28.7 16.6 27.8 17.2C27.1 17.7 26.2 17.8 25.6 17.6C25.3 21.6 22.3 25.8 14.5 25.8C8.1 25.8 3.8 23.9 3.8 20.0Z" fill="#1B2838" />
   </g>
+
+  <!-- Pastel flamingo-pink water spout -->
+  <path
+    d="M12.7 12.2V9.1C12.7 7.3 11.5 6.2 9.9 6.3C8.9 6.4 8.3 7.1 8.5 7.9M12.7 9.1C12.7 7.3 13.9 6.2 15.5 6.3C16.5 6.4 17.1 7.1 16.9 7.9"
+    stroke="url(#wale-spout)"
+    stroke-width="1.8"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+
+  <!-- Pastel sky-blue whale body -->
+  <path
+    d="M3.8 20.0C3.8 14.6 7.7 11.6 13.0 11.6C17.4 11.6 19.8 14.2 20.5 18.1C20.9 20.1 22.1 20.6 23.0 19.7C23.8 19.0 24.1 17.6 24.0 16.0C22.5 15.5 21.8 14.4 22.2 13.4C22.6 12.5 23.9 12.3 25.0 13.3C25.5 13.7 25.8 14.3 26.0 14.8C26.7 14.2 27.8 14.1 28.4 14.8C29.0 15.5 28.7 16.6 27.8 17.2C27.1 17.7 26.2 17.8 25.6 17.6C25.3 21.6 22.3 25.8 14.5 25.8C8.1 25.8 3.8 23.9 3.8 20.0Z"
+    fill="url(#wale-body)"
+  />
+
+  <!-- Dorsal highlight and pearl-white belly with subtle flamingo blush -->
+  <g clip-path="url(#wale-body-clip)">
+    <path d="M5.0 16.6C6.6 12.9 9.9 11.7 13.4 12.1C16.1 12.4 18.0 13.8 19.0 15.7C17.0 14.2 14.5 13.3 11.9 13.5C8.8 13.7 6.4 15.1 5.0 16.6Z" fill="#BFE2FC" opacity="0.72" />
+    <path d="M3.4 20.9C6.6 21.7 9.8 21.5 12.6 22.7C14.7 23.6 16.2 25.0 16.6 26.6H3.4V20.9Z" fill="#FFFFFF" />
+    <path d="M3.4 23.5C6.8 23.9 10.4 24.1 13.9 26.2H3.4V23.5Z" fill="#FCE2EC" />
+  </g>
+
+  <!-- Pectoral fin -->
+  <path d="M13.9 21.3C14.3 23.2 15.7 24.5 17.3 24.3C17.8 24.2 18.0 23.7 17.7 23.2C16.9 22.0 16.4 21.1 15.9 20.4Z" fill="url(#wale-fin)" />
+
+  <!-- Rosy flamingo-pink cheek -->
+  <ellipse cx="10.7" cy="19.9" rx="1.42" ry="0.92" fill="#F48CA7" opacity="0.85" />
+
+  <!-- Crisp slate ink eye -->
+  <circle cx="8.6" cy="18.0" r="1.28" fill="#1B2838" />
+  <circle cx="8.18" cy="17.58" r="0.38" fill="#FFFFFF" />
 </svg>

@@ -1,16 +1,15 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
+import {
+  computeWorkspaceHash,
+  getDevStateFile,
+  getWebDir,
+} from "./workspace.mjs";
 
-const webDir = path.resolve(import.meta.dirname, "..");
-const workspaceHash = crypto
-  .createHash("sha256")
-  .update(webDir)
-  .digest("hex")
-  .slice(0, 10);
-const stateFile = path.join("/tmp/wale", `dev-${workspaceHash}.json`);
+const webDir = getWebDir(import.meta.dirname);
+const workspaceHash = computeWorkspaceHash(webDir);
+const stateFile = getDevStateFile(workspaceHash);
 
 function isAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;

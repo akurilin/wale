@@ -2,6 +2,7 @@ import { test, expect, type Page } from "@playwright/test";
 import os from "os";
 import { getSql } from "../lib/db/client";
 import type { PlateValue } from "../lib/document/plate-doc";
+import { E2E_APP_URL } from "./global-setup";
 import {
   createEmptyDocument,
   createParagraphDocument,
@@ -222,7 +223,7 @@ test.describe("Document Sync", () => {
     const missingPrecondition = await request.put(
       `/api/document?id=${doc.id}`,
       {
-        headers: { origin: "http://localhost:3100" },
+        headers: { origin: E2E_APP_URL },
         data: { content: createParagraphDocument("Unchecked write.") },
       },
     );

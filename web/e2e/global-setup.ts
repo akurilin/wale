@@ -1,7 +1,7 @@
 import { assertTestDatabase } from "./helpers/database";
+import { E2E_APP_URL, E2E_PORT, E2E_STORAGE_STATE_PATH } from "./helpers/env";
 import { closeSql } from "../lib/db/client";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import {
   createSessionToken,
@@ -9,15 +9,9 @@ import {
   SESSION_TTL_SECONDS,
 } from "../lib/auth/session";
 
-export const E2E_APP_URL = "http://localhost:3100";
+export { E2E_APP_URL, E2E_PORT, E2E_STORAGE_STATE_PATH };
 export const E2E_ALLOWED_EMAIL = "e2e-owner@example.com";
 export const E2E_AUTH_SECRET = "wale-playwright-test-secret-000000000000";
-
-export const E2E_STORAGE_STATE_PATH = path.join(
-  os.tmpdir(),
-  "wale",
-  "playwright-auth-state.json",
-);
 
 /**
  * Mints a real HMAC-signed session cookie for the Playwright test server and

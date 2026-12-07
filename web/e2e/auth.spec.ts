@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { E2E_APP_URL } from "./global-setup";
 import {
   createEmptyDocument,
   resetTestDatabase,
@@ -48,7 +49,7 @@ test.describe("Authentication Gate", () => {
       }
 
       const chatRes = await request.post("/api/chat", {
-        headers: { origin: "http://localhost:3100" },
+        headers: { origin: E2E_APP_URL },
         data: {},
       });
       expect(chatRes.status()).toBe(401);
@@ -58,7 +59,7 @@ test.describe("Authentication Gate", () => {
   test("rejects stale scratch clients before they can write to the workspace", async ({ request }) => {
     const GONE = 410;
     const BAD_REQUEST = 400;
-    const headers = { origin: "http://localhost:3100" };
+    const headers = { origin: E2E_APP_URL };
     const file = await request.post("/api/files?tmp=true", {
       headers,
       data: { title: "Retired scratch request" },

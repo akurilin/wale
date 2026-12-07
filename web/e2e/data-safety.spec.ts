@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import os from "os";
 import { getSql } from "../lib/db/client";
+import { E2E_APP_URL } from "./global-setup";
 import {
   createParagraphDocument,
   getNodeText,
@@ -30,7 +31,7 @@ test.describe("Data Safety & Recovery", () => {
     // Malformed payloads (empty array, plain object) must be rejected with 400
     for (const badContent of [[], {}, "not-an-array"]) {
       const res = await request.put(`/api/document?id=${doc.id}`, {
-        headers: { origin: "http://localhost:3100" },
+        headers: { origin: E2E_APP_URL },
         data: { content: badContent },
       });
       expect(res.status()).toBe(400);

@@ -1,12 +1,13 @@
 // Applies pending SQL migrations from db/migrations in filename order.
 //
-// Wale keeps its schema as plain numbered .sql files instead of pulling in a
-// migration framework. Each file runs once, inside its own transaction, and is
-// recorded in `schema_migrations` so later runs skip it. Render runs this
-// before every start (see render.yaml); locally run `npm run db:migrate`.
+// Wale keeps its schema as plain .sql files instead of pulling in a migration
+// framework. Each file runs once, inside its own transaction, and is recorded
+// by exact filename in `schema_migrations` so later runs skip it. Render runs
+// this before every start (see render.yaml); locally run `npm run db:migrate`.
 //
-//   db/migrations/001_create_documents.sql  -> applied, recorded
-//   db/migrations/002_next_change.sql       -> applied on the next run
+// New migrations should use a UTC timestamp prefix (`make migration NAME=...`)
+// so parallel git worktrees never collide on sequential numbers:
+//   db/migrations/20261206153000_add_feature.sql -> applied, recorded
 import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

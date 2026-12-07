@@ -1,23 +1,40 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import {
+  BROWSER_RESERVED_PORTS,
+  computeWorkspaceHash,
+  DEFAULT_E2E_PORT,
+  extractSearchPathSchema,
+  getCandidateE2ePort,
+  getDevStateFile,
+  getGitWorktreeInfo,
+  getTmpBaseDir,
+  getWebDir,
+  getWorktreeSchemaName,
+  isFalsyEnv,
+  isLocalPostgresUrl,
+  isTruthyEnv,
+  resolveEffectiveDevEnvKey,
+} from "./workspace.mjs";
 
 const DEFAULT_PORT = 3000;
 const MAX_PORT_ATTEMPTS = 100;
-// Reserved by web/playwright.config.ts for E2E runs
-const RESERVED_PORTS = new Set([3100]);
 
-const webDir = path.resolve(import.meta.dirname, "..");
-const stateDir = "/tmp/wale";
-const workspaceHash = crypto
-  .createHash("sha256")
-  .update(webDir)
-  .digest("hex")
-  .slice(0, 10);
-const stateFile = path.join(stateDir, `dev-${workspaceHash}.json`);
+const webDir = getWebDir(import.meta.dirname);
+const gitInfo = getGitWorktreeInfo(webDir);
+const workspaceHash = computeWorkspaceHash(webDir);
+const expectedWorktreeSchema = getWorktreeSchemaName(workspaceHash);
+const stateDir = getTmpBaseDir();
+const stateFile = getDevStateFile(workspaceHash);
+// Reserved by web/playwright.config.ts and browser/Next.js unsafe-port rules
+const RESERVED_PORTS = new Set([
+  ...BROWSER_RESERVED_PORTS,
+  DEFAULT_E2E_PORT,
+  getCandidateE2ePort(webDir, gitInfo.isLinkedWorktree),
+]);
 
 function parseExplicitPortFromArgs(args) {
   for (let i = 0; i < args.length; i++) {
@@ -33,16 +50,6 @@ function parseExplicitPortFromArgs(args) {
     }
   }
   return null;
-}
-
-function isTruthyEnv(value) {
-  if (!value) return false;
-  return ["1", "true", "yes", "on"].includes(value.trim().toLowerCase());
-}
-
-function isFalsyEnv(value) {
-  if (!value) return false;
-  return ["0", "false", "no", "off"].includes(value.trim().toLowerCase());
 }
 
 function canBind(port, host) {
@@ -155,6 +162,39 @@ function cleanupState(expectedPid) {
   }
 }
 
+function validateWorktreeDatabaseUrl(isPlaywright) {
+  if (isPlaywright || !gitInfo.isLinkedWorktree || isTruthyEnv(process.env.CI)) {
+    return null;
+  }
+  if (isTruthyEnv(process.env.WALE_ALLOW_SHARED_DB)) {
+    return null;
+  }
+
+  const { value: dbUrl, source } = resolveEffectiveDevEnvKey(
+    webDir,
+    "DATABASE_URL",
+  );
+  if (!dbUrl) {
+    throw new Error(
+      "Linked git worktree is missing DATABASE_URL. Run `make wt-init` (or `make setup`) first to provision an isolated Postgres schema.",
+    );
+  }
+  if (!isLocalPostgresUrl(dbUrl)) {
+    throw new Error(
+      `Linked git worktree DATABASE_URL (from ${source}) points at a non-local Postgres host.\n` +
+        "Run `make wt-init` to use a local isolated schema (or set WALE_ALLOW_SHARED_DB=1 to override).",
+    );
+  }
+  const schema = extractSearchPathSchema(dbUrl);
+  if (schema !== expectedWorktreeSchema) {
+    throw new Error(
+      `Linked git worktree DATABASE_URL (from ${source}) targets schema "${schema ?? "public"}" instead of this worktree's schema "${expectedWorktreeSchema}".\n` +
+        "Run `make wt-init` first to isolate this worktree (or set WALE_ALLOW_SHARED_DB=1 to override).",
+    );
+  }
+  return dbUrl;
+}
+
 async function main() {
   const rawArgs = process.argv.slice(2);
   let disableOpenFromFlag = false;
@@ -178,6 +218,7 @@ async function main() {
       : null;
 
   const isPlaywright = process.env.NEXT_DIST_DIR === ".next-playwright";
+  const validatedDbUrl = validateWorktreeDatabaseUrl(isPlaywright);
   const isCI = isTruthyEnv(process.env.CI);
   const disableOpenFromEnv =
     isTruthyEnv(process.env.NO_OPEN) || isFalsyEnv(process.env.OPEN);
@@ -205,13 +246,17 @@ async function main() {
   }
 
   const nextBin = path.join(webDir, "node_modules", ".bin", "next");
+  const childEnv = {
+    ...process.env,
+    PORT: String(chosenPort),
+  };
+  if (validatedDbUrl) {
+    childEnv.DATABASE_URL = validatedDbUrl;
+  }
   const child = spawn(nextBin, nextArgs, {
     cwd: webDir,
     stdio: "inherit",
-    env: {
-      ...process.env,
-      PORT: String(chosenPort),
-    },
+    env: childEnv,
   });
 
   const trackState = !isPlaywright;

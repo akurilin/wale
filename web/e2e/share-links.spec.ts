@@ -286,6 +286,57 @@ test.describe("Reviewers Share Links & Per-Article Feedback Review", () => {
       page.locator('[data-testid^="feedback-bubble-"]'),
     ).toHaveCount(0);
 
+    // 4b. Export / copy review comments (including resolved) while status filter is still "Open"
+    await page
+      .context()
+      .grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.getByTestId("feedback-copy-comments-button").click();
+    await expect(page.getByTestId("feedback-copy-comments-button")).toContainText(
+      "Copied",
+    );
+    const philExport = await page.evaluate(() =>
+      navigator.clipboard.readText(),
+    );
+    expect(philExport).toContain(
+      'Feedback on "Essay Draft One" (Draft 1 — External Review)',
+    );
+    expect(philExport).toContain("Reviewer: Phil");
+    expect(philExport).toContain('"Original opening sentence" [Resolved]');
+    expect(philExport).toContain("Phil: Tighten this opening sentence.");
+    expect(philExport).toContain("Me: Good catch, Phil — tightened!");
+    expect(philExport).not.toContain("Love this pull quote!");
+
+    // With All reviewers selected, Copy comments opens a reviewer picker & preview modal
+    await page.getByTestId("participant-filter-all").click();
+    await page.getByTestId("feedback-copy-comments-button").click();
+    await expect(page.getByTestId("feedback-copy-menu")).toBeVisible();
+    await expect(
+      page.getByTestId("feedback-copy-include-resolved"),
+    ).toBeChecked();
+
+    // Preview modal shows all reviewers (including resolved) and responds to the toggle
+    await page.getByTestId("feedback-export-preview-button").click();
+    await expect(page.getByTestId("feedback-export-modal")).toBeVisible();
+    const previewTextarea = page.getByTestId("feedback-export-textarea");
+    await expect(previewTextarea).toHaveValue(
+      /Phil: Tighten this opening sentence\./,
+    );
+    await expect(previewTextarea).toHaveValue(/Me: Good catch, Phil — tightened!/);
+    await expect(previewTextarea).toHaveValue(/Sarah: Love this pull quote!/);
+
+    await page.getByTestId("feedback-export-modal-include-resolved").uncheck();
+    await expect(previewTextarea).not.toHaveValue(
+      /Phil: Tighten this opening sentence\./,
+    );
+    await expect(previewTextarea).toHaveValue(/Sarah: Love this pull quote!/);
+
+    await page.getByTestId("feedback-export-modal-include-resolved").check();
+    await expect(previewTextarea).toHaveValue(
+      /Phil: Tighten this opening sentence\./,
+    );
+    await page.keyboard.press("Escape");
+    await expect(page.getByTestId("feedback-export-modal")).toBeHidden();
+
     // 5. Phil reloads, sees resolved reply, and replies to reopen it for the owner
     await philPage.reload();
     await expect(philPage.getByTestId("resolved-feedback-toggle")).toContainText(

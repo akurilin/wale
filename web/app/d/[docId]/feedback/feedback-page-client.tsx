@@ -37,6 +37,7 @@ import {
   useWaleEditor,
   WaleDocumentPaper,
 } from "@/components/editor/wale-editor";
+import { FeedbackExportControl } from "@/components/feedback-export-control";
 import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { ShareLinksModal } from "@/components/share-links-modal";
 import { WaleLogo } from "@/components/wale-logo";
@@ -1072,6 +1073,16 @@ export function FeedbackPageClient({
               )}
             </button>
           )}
+
+          <FeedbackExportControl
+            documentTitle={payload.documentTitle}
+            comments={payload.comments}
+            links={payload.links}
+            selectedLinkId={selectedLinkId}
+            selectedAuthorId={selectedAuthorId}
+            compact={compact}
+            isDesktopSplit={isDesktopSplit}
+          />
 
           <button
             type="button"

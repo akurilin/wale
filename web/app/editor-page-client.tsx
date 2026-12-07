@@ -34,6 +34,7 @@ import { CommentRail } from "@/components/editor/comment-rail";
 import {
   ProposalReviewBar,
   ProposalReviewPaper,
+  ProposalReviewRail,
   useProposalReviewState,
 } from "@/components/editor/proposal-review";
 import {
@@ -718,10 +719,12 @@ export function EditorPageClient({
     leftOpen,
     pageWidth,
     persistLayout,
+    reviewSession,
     rightOpen,
   ]);
 
   const toggleComments = useCallback(() => {
+    if (reviewSession) return;
     if (compact) return togglePanel("comments");
     captureScrollAnchor();
     const next = !commentsOpen;
@@ -745,6 +748,7 @@ export function EditorPageClient({
     leftOpen,
     pageWidth,
     persistLayout,
+    reviewSession,
     rightOpen,
     togglePanel,
   ]);
@@ -1177,6 +1181,8 @@ export function EditorPageClient({
   const showAssistant = compact ? panel === "assistant" : rightOpen;
   const showCommentsSheet = !isReviewing && compact && panel === "comments";
   const showMarginRail = !isReviewing && !compact && commentsOpen && hasComments;
+  const showReviewRail = isReviewing && !compact;
+  const showRightRail = showMarginRail || showReviewRail;
   const showCommentsToggle = compact ? showCommentsSheet : commentsOpen;
   const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
@@ -1204,7 +1210,7 @@ export function EditorPageClient({
     if (Math.abs(delta) > 0.5) {
       canvas.scrollTop = Math.max(0, canvas.scrollTop + delta);
     }
-  }, [showMarginRail, isReviewing]);
+  }, [showRightRail, isReviewing]);
 
   return (
     <div className="flex h-dvh flex-col">
@@ -1218,6 +1224,7 @@ export function EditorPageClient({
         rightOpen={showAssistant}
         commentCount={anchoredComments.length}
         commentsOpen={showCommentsToggle}
+        commentsDisabled={isReviewing}
         onToggleComments={toggleComments}
         feedbackCount={feedbackCount}
         feedbackDisabled={isReviewing}
@@ -1266,7 +1273,7 @@ export function EditorPageClient({
         <div
           className={cn(
             "relative flex min-w-0 grow shrink basis-0 flex-col",
-            showMarginRail
+            showRightRail
               ? widthConfig.canvasWithRailBasisClass
               : widthConfig.canvasBasisClass,
           )}
@@ -1296,7 +1303,7 @@ export function EditorPageClient({
               <div
                 className={cn(
                   "mx-auto w-full",
-                  showMarginRail
+                  showRightRail
                     ? cn(
                         "flex items-start justify-center gap-5",
                         widthConfig.containerWithRailMaxClass,
@@ -1338,13 +1345,22 @@ export function EditorPageClient({
                       <ProposalReviewPaper
                         session={reviewSession}
                         review={reviewState}
+                        hideInlinePopover={showReviewRail}
                       />
                     ) : undefined
                   }
                   overlay={<AgentEditOverlay editor={editor} />}
                 />
 
-                {(showMarginRail || showCommentsSheet) && (
+                {showReviewRail && (
+                  <ProposalReviewRail
+                    paperRef={paperRef}
+                    session={reviewSession}
+                    review={reviewState}
+                  />
+                )}
+
+                {!showReviewRail && (showMarginRail || showCommentsSheet) && (
                   <CommentRail
                     compact={compact}
                     open={showCommentsSheet}

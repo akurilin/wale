@@ -917,6 +917,7 @@ test.describe("Assistant Document Tools", () => {
     await expect(
       page.getByText('Replace "all point" with "all points".'),
     ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByLabel("Send message")).toBeVisible();
     await expect(page.getByTestId("proposal-review-paper")).toHaveCount(0);
 
     // 2. User asks in plain chat (plain Enter, not Cmd+Enter) to turn suggestions into a diff review
@@ -928,6 +929,21 @@ test.describe("Assistant Document Tools", () => {
     await expect(page.getByTestId("proposal-review-paper")).toBeVisible({
       timeout: 15_000,
     });
+    await expect(page.getByTestId("proposal-review-rail")).toBeVisible();
+    await expect(page.getByTestId("comment-rail")).toHaveCount(0);
+    await expect(page.getByTestId("comments-toggle-button")).toBeDisabled();
+    await expect(page.getByTestId("review-hunk-popover")).toBeVisible();
+    await expect(async () => {
+      const paperBox = await page.getByTestId("editor-paper").boundingBox();
+      const popoverBox = await page
+        .getByTestId("review-hunk-popover")
+        .boundingBox();
+      expect(paperBox).not.toBeNull();
+      expect(popoverBox).not.toBeNull();
+      expect(popoverBox!.x).toBeGreaterThanOrEqual(
+        paperBox!.x + paperBox!.width - 1,
+      );
+    }).toPass({ timeout: 5_000 });
     await expect(page.getByTestId("tool-status-edit_document")).toContainText(
       "Proposed edits for review",
     );

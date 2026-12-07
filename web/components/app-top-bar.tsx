@@ -125,6 +125,7 @@ export function AppTopBar({
   taskCount,
   commentCount = 0,
   commentsOpen,
+  commentsDisabled = false,
   onToggleComments,
   feedbackCount = 0,
   feedbackDisabled = false,
@@ -147,6 +148,7 @@ export function AppTopBar({
   taskCount?: number;
   commentCount?: number;
   commentsOpen?: boolean;
+  commentsDisabled?: boolean;
   onToggleComments?: () => void;
   feedbackCount?: number;
   feedbackDisabled?: boolean;
@@ -235,16 +237,25 @@ export function AppTopBar({
           <button
             type="button"
             data-testid="comments-toggle-button"
+            disabled={commentsDisabled}
             aria-label={`Comments (${commentCount})`}
-            aria-pressed={commentsOpen}
-            title={commentsOpen ? "Hide comments" : "Show comments"}
+            aria-pressed={!commentsDisabled && commentsOpen}
+            title={
+              commentsDisabled
+                ? "Comments are hidden while reviewing AI edits"
+                : commentsOpen
+                  ? "Hide comments"
+                  : "Show comments"
+            }
             onClick={onToggleComments}
             className={cn(
-              "relative flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground max-lg:aria-pressed:bg-accent lg:gap-1 lg:px-1.5",
-              commentsOpen ? "text-foreground" : "text-muted-foreground",
+              "relative flex h-7 min-w-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40 max-lg:aria-pressed:bg-accent lg:gap-1 lg:px-1.5",
+              !commentsDisabled && commentsOpen
+                ? "text-foreground"
+                : "text-muted-foreground",
             )}
           >
-            {commentsOpen ? (
+            {!commentsDisabled && commentsOpen ? (
               <MessageSquare className="size-[15px]" aria-hidden="true" />
             ) : (
               <>
@@ -262,7 +273,7 @@ export function AppTopBar({
               <span
                 className={cn(
                   "min-w-4 rounded-full px-1 text-[10px] leading-4 text-white max-lg:absolute max-lg:top-0 max-lg:right-0",
-                  commentsOpen
+                  !commentsDisabled && commentsOpen
                     ? "bg-[#A83353]"
                     : "bg-[#A83353] lg:bg-muted-foreground/65",
                 )}

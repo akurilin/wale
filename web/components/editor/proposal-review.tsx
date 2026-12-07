@@ -2,7 +2,9 @@
 
 import {
   createContext,
+  type CSSProperties,
   type ReactNode,
+  type RefObject,
   useCallback,
   useContext,
   useEffect,
@@ -442,16 +444,198 @@ export function useProposalReviewState({
   };
 }
 
+function ReviewHunkToolbar({
+  session,
+  review,
+  style,
+  className,
+}: {
+  session: ReviewSession;
+  review: ProposalReviewState;
+  style?: CSSProperties;
+  className?: string;
+}) {
+  if (!review.activeHunkId) return null;
+
+  // Count only undecided changes, e.g. "2/3" = second of three left.
+  const pendingHunks = session.hunks.filter(
+    (h) => (review.decisions.get(h.id) ?? "pending") === "pending",
+  );
+  const activeIndex = pendingHunks.findIndex(
+    (h) => h.id === review.activeHunkId,
+  );
+  if (activeIndex === -1) return null;
+
+  return (
+    <div
+      data-testid="review-hunk-popover"
+      role="toolbar"
+      aria-label="Review active change"
+      onClick={(e) => e.stopPropagation()}
+      style={style}
+      className={cn(
+        "flex items-center gap-1 rounded-xl border border-[#d6e4f0] bg-white/95 px-2 py-1.5 text-xs shadow-md backdrop-blur select-none",
+        className,
+      )}
+    >
+      <span className="px-1 font-medium text-muted-foreground tabular-nums">
+        {activeIndex + 1}/{pendingHunks.length}
+      </span>
+      <button
+        type="button"
+        data-testid="review-hunk-accept"
+        onClick={() => review.decideHunk(review.activeHunkId!, "accepted")}
+        title="Keep this change (Y or ⌘↵)"
+        className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#129472] px-2 py-0.5 font-medium text-white transition-colors hover:bg-[#0e7a5e]"
+      >
+        <Check className="size-3" />
+        Keep
+      </button>
+      <button
+        type="button"
+        data-testid="review-hunk-reject"
+        onClick={() => review.decideHunk(review.activeHunkId!, "rejected")}
+        title="Reject this change (N or ⌘⌫)"
+        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#e66a86]/45 bg-[#fdebf0] px-2 py-0.5 font-medium text-[#a83353] transition-colors hover:bg-[#fbd7e1]"
+      >
+        <X className="size-3" />
+        Reject
+      </button>
+      {pendingHunks.length > 1 && (
+        <div className="ml-0.5 flex items-center border-l border-border pl-0.5">
+          <button
+            type="button"
+            onClick={() => review.stepHunk(-1)}
+            title="Previous change (K or ↑)"
+            aria-label="Previous change"
+            className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <ChevronUp className="size-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={() => review.stepHunk(1)}
+            title="Next change (J or ↓)"
+            aria-label="Next change"
+            className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            <ChevronDown className="size-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
- * Read-only merged diff surface rendered inside `.paper` during review mode,
- * with a compact action pill anchored directly to the focused hunk.
+ * Right-margin rail shown in place of the comment rail during desktop diff
+ * review so the Keep/Reject toolbar sits beside the active hunk instead of
+ * covering prose above it.
+ */
+export function ProposalReviewRail({
+  paperRef,
+  session,
+  review,
+}: {
+  paperRef: RefObject<HTMLDivElement | null>;
+  session: ReviewSession;
+  review: ProposalReviewState;
+}) {
+  const railRef = useRef<HTMLDivElement>(null);
+  const [anchorTop, setAnchorTop] = useState<number | null>(null);
+
+  const measureActiveHunk = useCallback(() => {
+    const railEl = railRef.current;
+    const paperEl = paperRef.current;
+    const activeId = review.activeHunkId;
+    if (!railEl || !paperEl || !activeId) {
+      setAnchorTop(null);
+      return;
+    }
+
+    const hunkEl = paperEl.querySelector<HTMLElement>(
+      `[data-review-hunk-id="${escapeAttr(activeId)}"]`,
+    );
+    if (!hunkEl) {
+      setAnchorTop(null);
+      return;
+    }
+
+    const railRect = railEl.getBoundingClientRect();
+    const hunkRect = hunkEl.getBoundingClientRect();
+    setAnchorTop(Math.max(0, Math.round(hunkRect.top - railRect.top)));
+  }, [paperRef, review.activeHunkId]);
+
+  useLayoutEffect(() => {
+    measureActiveHunk();
+    const raf = requestAnimationFrame(measureActiveHunk);
+    return () => cancelAnimationFrame(raf);
+  }, [measureActiveHunk, review.decisions, session]);
+
+  useEffect(() => {
+    const paperEl = paperRef.current;
+    const railEl = railRef.current;
+    const resizeObserver =
+      typeof ResizeObserver !== "undefined"
+        ? new ResizeObserver(measureActiveHunk)
+        : null;
+    if (resizeObserver) {
+      if (paperEl) resizeObserver.observe(paperEl);
+      if (railEl) resizeObserver.observe(railEl);
+    }
+
+    const mutationObserver =
+      paperEl && typeof MutationObserver !== "undefined"
+        ? new MutationObserver(measureActiveHunk)
+        : null;
+    mutationObserver?.observe(paperEl!, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-review-hunk-id", "data-review-active"],
+    });
+
+    window.addEventListener("resize", measureActiveHunk);
+    return () => {
+      resizeObserver?.disconnect();
+      mutationObserver?.disconnect();
+      window.removeEventListener("resize", measureActiveHunk);
+    };
+  }, [measureActiveHunk, paperRef]);
+
+  return (
+    <div
+      ref={railRef}
+      data-testid="proposal-review-rail"
+      onClick={(e) => e.stopPropagation()}
+      className="relative w-[260px] shrink-0 self-stretch max-lg:hidden"
+    >
+      {review.activeHunkId && anchorTop !== null && (
+        <ReviewHunkToolbar
+          session={session}
+          review={review}
+          style={{ top: anchorTop }}
+          className="absolute left-0 z-30 w-max max-w-full transition-[top] duration-150 ease-out"
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Read-only merged diff surface rendered inside `.paper` during review mode.
+ * On desktop, the hunk toolbar sits in `ProposalReviewRail` to the right of
+ * the paper so prose is never covered; on compact screens without a margin
+ * rail, it falls back to an anchored popover.
  */
 export function ProposalReviewPaper({
   session,
   review,
+  hideInlinePopover = false,
 }: {
   session: ReviewSession;
   review: ProposalReviewState;
+  hideInlinePopover?: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const displayDoc = useMemo(
@@ -464,7 +648,10 @@ export function ProposalReviewPaper({
     value: displayDoc,
   });
 
+  const lastAppliedDocRef = useRef(displayDoc);
   useEffect(() => {
+    if (lastAppliedDocRef.current === displayDoc) return;
+    lastAppliedDocRef.current = displayDoc;
     reviewEditor.tf.setValue(displayDoc);
   }, [displayDoc, reviewEditor]);
 
@@ -474,6 +661,10 @@ export function ProposalReviewPaper({
   } | null>(null);
 
   const measureActiveHunk = useCallback(() => {
+    if (hideInlinePopover) {
+      setAnchorPos(null);
+      return;
+    }
     const containerEl = containerRef.current;
     const activeId = review.activeHunkId;
     if (!containerEl || !activeId) {
@@ -494,21 +685,23 @@ export function ProposalReviewPaper({
     const top = Math.max(-36, hunkRect.top - containerRect.top - 36);
     const right = Math.max(0, containerRect.right - hunkRect.right);
     setAnchorPos({ top, right });
-  }, [review.activeHunkId]);
+  }, [hideInlinePopover, review.activeHunkId]);
 
   useLayoutEffect(() => {
+    if (hideInlinePopover) return;
     measureActiveHunk();
     const raf = requestAnimationFrame(measureActiveHunk);
     return () => cancelAnimationFrame(raf);
-  }, [displayDoc, measureActiveHunk]);
+  }, [displayDoc, hideInlinePopover, measureActiveHunk]);
 
   useEffect(() => {
+    if (hideInlinePopover) return;
     const containerEl = containerRef.current;
     if (!containerEl || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(measureActiveHunk);
     observer.observe(containerEl);
     return () => observer.disconnect();
-  }, [measureActiveHunk]);
+  }, [hideInlinePopover, measureActiveHunk]);
 
   // Smoothly keep the focused hunk visible as the user steps through changes.
   useEffect(() => {
@@ -529,14 +722,6 @@ export function ProposalReviewPaper({
     [review.activeHunkId, review.selectHunk],
   );
 
-  // The popover counts only undecided changes, e.g. "2/3" = second of three left.
-  const pendingHunks = session.hunks.filter(
-    (h) => (review.decisions.get(h.id) ?? "pending") === "pending",
-  );
-  const activeIndex = review.activeHunkId
-    ? pendingHunks.findIndex((h) => h.id === review.activeHunkId)
-    : -1;
-
   return (
     <ReviewUIContext.Provider value={uiContext}>
       <div
@@ -551,61 +736,13 @@ export function ProposalReviewPaper({
           />
         </Plate>
 
-        {review.activeHunkId && anchorPos && (
-          <div
-            data-testid="review-hunk-popover"
-            role="toolbar"
-            aria-label="Review active change"
-            onClick={(e) => e.stopPropagation()}
+        {!hideInlinePopover && review.activeHunkId && anchorPos && (
+          <ReviewHunkToolbar
+            session={session}
+            review={review}
             style={{ top: anchorPos.top, right: anchorPos.right }}
-            className="absolute z-30 flex items-center gap-1 rounded-lg border border-[#d6e4f0] bg-white/95 px-1.5 py-1 text-xs shadow-md backdrop-blur select-none"
-          >
-            <span className="px-1 font-medium text-muted-foreground tabular-nums">
-              {activeIndex + 1}/{pendingHunks.length}
-            </span>
-            <button
-              type="button"
-              data-testid="review-hunk-accept"
-              onClick={() => review.decideHunk(review.activeHunkId!, "accepted")}
-              title="Keep this change (Y or ⌘↵)"
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#129472] px-2 py-0.5 font-medium text-white transition-colors hover:bg-[#0e7a5e]"
-            >
-              <Check className="size-3" />
-              Keep
-            </button>
-            <button
-              type="button"
-              data-testid="review-hunk-reject"
-              onClick={() => review.decideHunk(review.activeHunkId!, "rejected")}
-              title="Reject this change (N or ⌘⌫)"
-              className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-[#e66a86]/45 bg-[#fdebf0] px-2 py-0.5 font-medium text-[#a83353] transition-colors hover:bg-[#fbd7e1]"
-            >
-              <X className="size-3" />
-              Reject
-            </button>
-            {pendingHunks.length > 1 && (
-              <div className="ml-0.5 flex items-center border-l border-border pl-0.5">
-                <button
-                  type="button"
-                  onClick={() => review.stepHunk(-1)}
-                  title="Previous change (K or ↑)"
-                  aria-label="Previous change"
-                  className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <ChevronUp className="size-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => review.stepHunk(1)}
-                  title="Next change (J or ↓)"
-                  aria-label="Next change"
-                  className="flex size-5 cursor-pointer items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  <ChevronDown className="size-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
+            className="absolute z-30"
+          />
         )}
       </div>
     </ReviewUIContext.Provider>

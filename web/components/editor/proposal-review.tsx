@@ -3,6 +3,7 @@
 import {
   createContext,
   type CSSProperties,
+  type MutableRefObject,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -13,21 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  BlockquotePlugin,
-  BoldPlugin,
-  CodePlugin,
-  H1Plugin,
-  H2Plugin,
-  H3Plugin,
-  HighlightPlugin,
-  HorizontalRulePlugin,
-  ItalicPlugin,
-  StrikethroughPlugin,
-  UnderlinePlugin,
-} from "@platejs/basic-nodes/react";
-import { IndentPlugin } from "@platejs/indent/react";
-import { ListPlugin } from "@platejs/list/react";
+import { isOrderedList } from "@platejs/list";
 import {
   Check,
   ChevronDown,
@@ -35,189 +22,555 @@ import {
   RotateCcw,
   X,
 } from "lucide-react";
-import { KEYS, type TElement } from "platejs";
+import {
+  KEYS,
+  RangeApi,
+  type TElement,
+  type TText,
+  type Value,
+} from "platejs";
 import {
   createPlatePlugin,
-  ParagraphPlugin,
   Plate,
   PlateContent,
-  PlateLeaf,
-  type PlateLeafProps,
-  type RenderNodeWrapper,
+  PlateElement,
+  type PlateElementProps,
+  useEditorRef,
   usePlateEditor,
 } from "platejs/react";
 import {
-  buildReviewDisplayDoc,
+  buildPendingHunkDisplayBlocks,
+  buildReviewVoidDoc,
+  createReviewHunkVoid,
+  isReviewHunkElement,
+  materializeReviewedDoc,
+  materializeReviewEditorDoc,
+  rangeTouchesPendingHunk,
+  REVIEW_DECIDED_HUNK_PROP,
+  REVIEW_HUNK_TYPE,
   type ReviewBlockState,
   type ReviewDecision,
+  type ReviewHunk,
   type ReviewSession,
+  stripReviewProps,
+  tagDecidedHunkBlocks,
 } from "@/lib/document/review-hunks";
 import { cn } from "@/lib/utils";
-import {
-  BlockList,
-  BlockquoteElement,
-  CodeLeaf,
-  H1Element,
-  H2Element,
-  H3Element,
-  HighlightLeaf,
-  HrElement,
-  LinkElement,
-  ParagraphElement,
-} from "./plate-elements";
+import { CommentInteractionProvider } from "./comment-context";
+import { FloatingToolbar } from "./floating-toolbar";
+import { LinkPopoverProvider } from "./link-popover";
+import { waleReviewBasePlugins } from "./plate-plugins";
+import { HIDDEN_COMMENTS_INTERACTION } from "./wale-editor";
+
+// Editors currently executing an internal review-decision splice bypass
+// `ReviewLockPlugin`'s user-edit guards.
+const splicingEditors = new WeakSet<object>();
+
+function withReviewSplice<T>(editor: object, fn: () => T): T {
+  splicingEditors.add(editor);
+  try {
+    return fn();
+  } finally {
+    splicingEditors.delete(editor);
+  }
+}
 
 type ReviewUIContextValue = {
   activeHunkId: string | null;
   selectHunk: (id: string) => void;
+  hunksById: ReadonlyMap<string, ReviewHunk>;
 };
 
 const ReviewUIContext = createContext<ReviewUIContextValue | null>(null);
 
-function ReviewDiffLeaf(props: PlateLeafProps) {
-  const leaf = props.leaf as Record<string, unknown>;
-  const diff = leaf.reviewDiff;
+// ---------------------------------------------------------------------------
+// Static read-only renderer for pending diff blocks inside a Slate void island
+// ---------------------------------------------------------------------------
 
-  if (diff === "removed") {
-    return (
-      <PlateLeaf
-        {...props}
-        as="span"
-        attributes={{
-          ...props.attributes,
-          "data-review-diff": "removed",
-        }}
-        className="rounded-[3px] bg-[#fdebf0] px-0.5 text-[#a83353] line-through decoration-[#e66a86]/85 [box-decoration-break:clone]"
-      >
-        {props.children}
-      </PlateLeaf>
-    );
-  }
-
-  if (diff === "added") {
-    return (
-      <PlateLeaf
-        {...props}
-        as="span"
-        attributes={{
-          ...props.attributes,
-          "data-review-diff": "added",
-        }}
-        className="rounded-[3px] bg-[#d6f5ea] px-0.5 text-[#0a5c46] [box-decoration-break:clone]"
-      >
-        {props.children}
-      </PlateLeaf>
-    );
-  }
-
-  return <PlateLeaf {...props}>{props.children}</PlateLeaf>;
+function isTextNode(node: unknown): node is TText & Record<string, unknown> {
+  return (
+    typeof node === "object" &&
+    node !== null &&
+    typeof (node as { text?: unknown }).text === "string"
+  );
 }
 
-const ReviewHunkWrapper: RenderNodeWrapper = (props) => {
-  const element = props.element as TElement & {
-    reviewHunkId?: unknown;
-    reviewBlockState?: unknown;
-  };
-  const hunkId =
-    typeof element.reviewHunkId === "string" ? element.reviewHunkId : null;
-  if (!hunkId) return;
+function renderStaticLeaf(
+  leaf: TText & Record<string, unknown>,
+  key: string,
+): ReactNode {
+  let content: ReactNode = leaf.text;
 
-  const state = (element.reviewBlockState as ReviewBlockState | undefined) ?? "modified";
+  if (leaf.code) {
+    content = (
+      <code className="rounded bg-[#EEF4FA] px-1.5 py-0.5 font-mono text-[0.875em] text-[#172534]">
+        {content}
+      </code>
+    );
+  }
+  if (leaf.bold) {
+    content = <strong>{content}</strong>;
+  }
+  if (leaf.italic) {
+    content = <em>{content}</em>;
+  }
+  if (leaf.underline) {
+    content = <u>{content}</u>;
+  }
+  if (leaf.strikethrough) {
+    content = <s>{content}</s>;
+  }
+  if (leaf.highlight) {
+    content = (
+      <mark className="rounded-sm bg-[#FDDCE5]/80 px-0.5 text-inherit">
+        {content}
+      </mark>
+    );
+  }
 
-  return function WrappedReviewHunk({ children }: { children: ReactNode }) {
-    const ctx = useContext(ReviewUIContext);
-    const isActive = ctx?.activeHunkId === hunkId;
-
+  if (leaf.reviewDiff === "removed") {
     return (
+      <span
+        key={key}
+        data-review-diff="removed"
+        className="rounded-[3px] bg-[#fdebf0] px-0.5 text-[#a83353] line-through decoration-[#e66a86]/85 [box-decoration-break:clone]"
+      >
+        {content}
+      </span>
+    );
+  }
+
+  if (leaf.reviewDiff === "added") {
+    return (
+      <span
+        key={key}
+        data-review-diff="added"
+        className="rounded-[3px] bg-[#d6f5ea] px-0.5 text-[#0a5c46] [box-decoration-break:clone]"
+      >
+        {content}
+      </span>
+    );
+  }
+
+  return <span key={key}>{content}</span>;
+}
+
+function renderStaticInlines(children: unknown[], keyPrefix: string): ReactNode {
+  return children.map((child, idx) => {
+    const key = `${keyPrefix}-${idx}`;
+    if (isTextNode(child)) {
+      return renderStaticLeaf(child, key);
+    }
+    if (typeof child === "object" && child !== null) {
+      const el = child as TElement & { url?: unknown; children?: unknown[] };
+      if (el.type === KEYS.link && Array.isArray(el.children)) {
+        const url = typeof el.url === "string" ? el.url : "";
+        return (
+          <a
+            key={key}
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-link-url={url}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey) return;
+              e.preventDefault();
+            }}
+            className="cursor-pointer text-[#0E7A5E] underline decoration-[#129472]/45 underline-offset-[3px]"
+          >
+            {renderStaticInlines(el.children, key)}
+          </a>
+        );
+      }
+      if (Array.isArray(el.children)) {
+        return <span key={key}>{renderStaticInlines(el.children, key)}</span>;
+      }
+    }
+    return null;
+  });
+}
+
+function renderStaticBlockContent(block: TElement, key: string): ReactNode {
+  const el = block as TElement & {
+    listStyleType?: string;
+    listStart?: number;
+    indent?: number;
+    children?: unknown[];
+  };
+  const children = Array.isArray(el.children) ? el.children : [];
+
+  let body: ReactNode;
+  if (el.type === KEYS.hr) {
+    body = (
+      <div className="py-5">
+        <hr className="mx-auto h-px w-24 border-0 bg-[#F3C2CE]" />
+      </div>
+    );
+  } else if (el.type === KEYS.h1) {
+    body = (
+      <h1 className="mt-8 mb-3 first:mt-0 text-[2rem] font-bold leading-tight tracking-tight text-[#14202E]">
+        {renderStaticInlines(children, key)}
+      </h1>
+    );
+  } else if (el.type === KEYS.h2) {
+    body = (
+      <h2 className="mt-7 mb-2 first:mt-0 text-[1.5rem] font-semibold leading-snug tracking-tight text-[#172534]">
+        {renderStaticInlines(children, key)}
+      </h2>
+    );
+  } else if (el.type === KEYS.h3) {
+    body = (
+      <h3 className="mt-6 mb-1.5 first:mt-0 text-[1.2rem] font-semibold leading-snug text-[#1B2838]">
+        {renderStaticInlines(children, key)}
+      </h3>
+    );
+  } else if (el.type === KEYS.blockquote) {
+    const hasNestedBlocks = children.some(
+      (child) =>
+        typeof child === "object" &&
+        child !== null &&
+        !isTextNode(child) &&
+        typeof (child as TElement).type === "string" &&
+        (child as TElement).type !== KEYS.link,
+    );
+    body = (
+      <blockquote className="my-4 border-l-[3px] border-[#EE89A0] pl-5 italic text-[#516478]">
+        {hasNestedBlocks
+          ? children.map((child, idx) =>
+              typeof child === "object" && child !== null && !isTextNode(child)
+                ? (
+                    <div key={`${key}-q-${idx}`}>
+                      {renderStaticBlockContent(
+                        child as TElement,
+                        `${key}-q-${idx}`,
+                      )}
+                    </div>
+                  )
+                : isTextNode(child)
+                  ? renderStaticLeaf(child, `${key}-q-${idx}`)
+                  : null,
+            )
+          : renderStaticInlines(children, key)}
+      </blockquote>
+    );
+  } else {
+    const Tag = el.listStyleType ? "div" : "p";
+    body = (
+      <Tag className="my-2 text-[1.0625rem] leading-[1.8] text-[#1B2838]">
+        {renderStaticInlines(children, key)}
+      </Tag>
+    );
+  }
+
+  if (el.listStyleType) {
+    const ListTag = isOrderedList(el) ? "ol" : "ul";
+    const indentPx =
+      typeof el.indent === "number" && el.indent > 1
+        ? (el.indent - 1) * 24
+        : undefined;
+    return (
+      <ListTag
+        start={el.listStart}
+        style={{
+          listStyleType: el.listStyleType,
+          marginLeft: indentPx,
+        }}
+        className="m-0 pl-5"
+      >
+        <li className="pl-1">{body}</li>
+      </ListTag>
+    );
+  }
+
+  return body;
+}
+
+/**
+ * Atomic Slate void element representing a single pending AI review hunk.
+ * Renders its red/green diff blocks statically inside `contentEditable={false}`
+ * so pending diffs can never be corrupted by typing, IME, or normalizers while
+ * all surrounding unchanged and decided blocks remain fully editable.
+ */
+function ReviewHunkVoidElement(props: PlateElementProps) {
+  const editor = useEditorRef();
+  const ctx = useContext(ReviewUIContext);
+  const element = props.element as TElement & { reviewHunkId?: unknown };
+  const hunkId =
+    typeof element.reviewHunkId === "string" ? element.reviewHunkId : "";
+  const hunk = ctx?.hunksById.get(hunkId);
+  const isActive = ctx?.activeHunkId === hunkId;
+
+  const displayBlocks = useMemo(
+    () => (hunk ? buildPendingHunkDisplayBlocks(hunk) : []),
+    [hunk],
+  );
+
+  const primaryState: ReviewBlockState =
+    ((displayBlocks[0] as { reviewBlockState?: ReviewBlockState } | undefined)
+      ?.reviewBlockState) ?? "modified";
+
+  return (
+    <PlateElement {...props} as="div">
       <div
+        contentEditable={false}
         data-review-hunk-id={hunkId}
-        data-review-state={state}
+        data-review-state={primaryState}
         data-review-active={isActive ? "true" : undefined}
-        onClick={(e) => {
+        onMouseDown={(e) => {
+          // Allow Cmd/Ctrl+Click on links inside a pending hunk to open in a new tab
+          if (
+            (e.metaKey || e.ctrlKey) &&
+            (e.target as HTMLElement | null)?.closest("a[href]")
+          ) {
+            return;
+          }
+          // Prevent Slate from placing a caret/selection inside the void and
+          // immediately blur the editor so Y / N / J / K / Esc shortcuts work.
+          e.preventDefault();
           e.stopPropagation();
           ctx?.selectHunk(hunkId);
+          try {
+            editor.tf.deselect();
+          } catch {
+            // Ignore if editor is not mounted
+          }
+          if (document.activeElement instanceof HTMLElement) {
+            document.activeElement.blur();
+          }
         }}
         className={cn(
-          "-mx-3 cursor-pointer rounded-lg border-l-[3px] px-3 py-0.5 transition-colors",
-          state === "modified" &&
+          "-mx-3 my-1 cursor-pointer rounded-lg border-l-[3px] px-3 py-0.5 transition-colors select-none",
+          primaryState === "modified" &&
             (isActive
               ? "border-l-[#129472] bg-[#eefaf5] ring-1 ring-[#129472]/35"
               : "border-l-[#129472]/50 bg-[#f7fcfa]/70 hover:bg-[#eefaf5]/80"),
-          state === "added" &&
+          primaryState === "added" &&
             (isActive
               ? "border-l-[#129472] bg-[#dcf5eb] ring-1 ring-[#129472]/35"
               : "border-l-[#129472]/70 bg-[#e9f8f2]/75 hover:bg-[#dcf5eb]/80"),
-          state === "removed" &&
+          primaryState === "removed" &&
             (isActive
               ? "border-l-[#d44466] bg-[#fde8ee]/95 ring-1 ring-[#e66a86]/40"
               : "border-l-[#e66a86]/75 bg-[#fef2f5]/85 hover:bg-[#fde8ee]/80"),
         )}
       >
-        {children}
+        {displayBlocks.map((block, idx) => {
+          const state =
+            ((block as { reviewBlockState?: ReviewBlockState })
+              .reviewBlockState) ?? primaryState;
+          const showSubTint =
+            displayBlocks.length > 1 && state !== primaryState;
+          return (
+            <div
+              key={`${hunkId}-${idx}`}
+              className={cn(
+                showSubTint &&
+                  state === "added" &&
+                  "-mx-1.5 rounded bg-[#dcf5eb]/70 px-1.5",
+                showSubTint &&
+                  state === "removed" &&
+                  "-mx-1.5 rounded bg-[#fde8ee]/75 px-1.5",
+              )}
+            >
+              {renderStaticBlockContent(block, `${hunkId}-${idx}`)}
+            </div>
+          );
+        })}
       </div>
+      <span className="sr-only" aria-hidden="true">
+        {props.children}
+      </span>
+    </PlateElement>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Slate/Plate locking plugin for pending hunk voids + clipboard sanitization
+// ---------------------------------------------------------------------------
+
+function isBoundaryIntoPendingHunk(
+  editor: {
+    children: unknown[];
+    selection: { anchor: { path: number[]; offset: number }; focus: { path: number[]; offset: number } } | null;
+    api: {
+      isStart: (point: { path: number[]; offset: number }, at: number[]) => boolean;
+      isEnd: (point: { path: number[]; offset: number }, at: number[]) => boolean;
+    };
+  },
+  direction: "backward" | "forward",
+): boolean {
+  const { selection } = editor;
+  if (!selection || !RangeApi.isCollapsed(selection)) return false;
+
+  const topIdx = selection.anchor.path[0];
+  if (typeof topIdx !== "number") return false;
+
+  if (direction === "backward") {
+    return (
+      topIdx > 0 &&
+      isReviewHunkElement(editor.children[topIdx - 1]) &&
+      editor.api.isStart(selection.anchor, [topIdx])
     );
-  };
-};
+  }
 
-const ReviewDiffPlugin = createPlatePlugin({
-  key: "reviewDiff",
-  node: { isLeaf: true },
-}).withComponent(ReviewDiffLeaf);
+  return (
+    topIdx < editor.children.length - 1 &&
+    isReviewHunkElement(editor.children[topIdx + 1]) &&
+    editor.api.isEnd(selection.anchor, [topIdx])
+  );
+}
 
-const ReviewLinkPlugin = createPlatePlugin({
-  key: KEYS.link,
-  node: { isElement: true, isInline: true },
-}).withComponent(LinkElement);
+function sanitizeClipboardSlateFragment(data: DataTransfer) {
+  try {
+    const encoded = data.getData("application/x-slate-fragment");
+    if (!encoded) return;
+    const decoded = decodeURIComponent(window.atob(encoded));
+    const parsed = JSON.parse(decoded);
+    const cleaned = stripReviewProps(parsed);
+    const reencoded = window.btoa(encodeURIComponent(JSON.stringify(cleaned)));
+    data.setData("application/x-slate-fragment", reencoded);
+  } catch {
+    // Ignore malformed or non-writable clipboard payloads
+  }
+}
 
-const ReviewHunkBlockPlugin = createPlatePlugin({
-  key: "reviewHunkBlock",
-  inject: {
-    targetPlugins: [
-      KEYS.p,
-      KEYS.h1,
-      KEYS.h2,
-      KEYS.h3,
-      KEYS.blockquote,
-      KEYS.hr,
-    ],
+const ReviewHunkVoidPlugin = createPlatePlugin({
+  key: REVIEW_HUNK_TYPE,
+  node: {
+    isElement: true,
+    isVoid: true,
   },
-  render: {
-    aboveNodes: ReviewHunkWrapper,
-  },
-});
+}).withComponent(ReviewHunkVoidElement);
 
-/**
- * Read-only Plate plugin set matching Wale's exact essay typography while
- * omitting CommentPlugin (so comment click handlers cannot swallow hunk clicks).
- */
-const reviewEditorPlugins = [
-  ParagraphPlugin.withComponent(ParagraphElement),
-  H1Plugin.withComponent(H1Element),
-  H2Plugin.withComponent(H2Element),
-  H3Plugin.withComponent(H3Element),
-  BlockquotePlugin.withComponent(BlockquoteElement),
-  HorizontalRulePlugin.withComponent(HrElement),
-  BoldPlugin,
-  ItalicPlugin,
-  UnderlinePlugin,
-  StrikethroughPlugin,
-  CodePlugin.withComponent(CodeLeaf),
-  HighlightPlugin.withComponent(HighlightLeaf),
-  ReviewLinkPlugin,
-  ReviewDiffPlugin,
-  IndentPlugin.configure({
-    inject: {
-      targetPlugins: [KEYS.p, KEYS.h1, KEYS.h2, KEYS.h3, KEYS.blockquote],
+const ReviewLockPlugin = createPlatePlugin({
+  key: "reviewLock",
+  handlers: {
+    onKeyDown: ({ editor, event }) => {
+      // Esc inside the editable review surface returns focus to review shortcuts
+      // without immediately exiting review mode (LinkEditPopover stops Esc first).
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        try {
+          editor.tf.deselect();
+        } catch {
+          // Ignore
+        }
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      }
+    },
+  },
+}).overrideEditor(
+  ({
+    editor,
+    tf: {
+      apply,
+      deleteBackward,
+      deleteForward,
+      deleteFragment,
+      insertBreak,
+      insertData,
+      insertFragment,
+      insertText,
+      setFragmentData,
+    },
+  }) => ({
+    transforms: {
+      apply(op) {
+        // Path-neutral safety net: block `set_node` on pending hunk voids
+        // (e.g. from Cmd+Opt+1..6 block shortcuts or toggleList).
+        if (
+          !splicingEditors.has(editor) &&
+          op.type === "set_node" &&
+          op.path.length === 1 &&
+          isReviewHunkElement(editor.children[op.path[0]])
+        ) {
+          return;
+        }
+        apply(op);
+      },
+      deleteBackward(unit) {
+        if (
+          !splicingEditors.has(editor) &&
+          (rangeTouchesPendingHunk(editor, editor.selection) ||
+            isBoundaryIntoPendingHunk(editor, "backward"))
+        ) {
+          return;
+        }
+        deleteBackward(unit);
+      },
+      deleteForward(unit) {
+        if (
+          !splicingEditors.has(editor) &&
+          (rangeTouchesPendingHunk(editor, editor.selection) ||
+            isBoundaryIntoPendingHunk(editor, "forward"))
+        ) {
+          return;
+        }
+        deleteForward(unit);
+      },
+      deleteFragment(options) {
+        if (
+          !splicingEditors.has(editor) &&
+          rangeTouchesPendingHunk(editor, editor.selection)
+        ) {
+          return;
+        }
+        deleteFragment(options);
+      },
+      insertText(text, options) {
+        if (!splicingEditors.has(editor)) {
+          const atRange =
+            options?.at && RangeApi.isRange(options.at)
+              ? options.at
+              : editor.selection;
+          if (rangeTouchesPendingHunk(editor, atRange)) {
+            return;
+          }
+        }
+        insertText(text, options);
+      },
+      insertBreak() {
+        if (
+          !splicingEditors.has(editor) &&
+          rangeTouchesPendingHunk(editor, editor.selection)
+        ) {
+          return;
+        }
+        insertBreak();
+      },
+      insertFragment(fragment, options) {
+        if (
+          !splicingEditors.has(editor) &&
+          rangeTouchesPendingHunk(editor, editor.selection)
+        ) {
+          return;
+        }
+        insertFragment(fragment, options);
+      },
+      insertData(data) {
+        if (
+          !splicingEditors.has(editor) &&
+          rangeTouchesPendingHunk(editor, editor.selection)
+        ) {
+          return;
+        }
+        insertData(data);
+      },
+      setFragmentData(data, originEvent) {
+        setFragmentData(data, originEvent);
+        sanitizeClipboardSlateFragment(data);
+      },
     },
   }),
-  ListPlugin.configure({
-    inject: {
-      targetPlugins: [KEYS.p, KEYS.h1, KEYS.h2, KEYS.h3, KEYS.blockquote],
-    },
-    render: {
-      belowNodes: BlockList,
-    },
-  }),
-  ReviewHunkBlockPlugin,
+);
+
+const editableReviewPlugins = [
+  ...waleReviewBasePlugins,
+  ReviewHunkVoidPlugin,
+  ReviewLockPlugin,
 ];
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -233,10 +586,40 @@ function escapeAttr(value: string): string {
     : value.replace(/"/g, '\\"');
 }
 
+// ---------------------------------------------------------------------------
+// Review session state & imperative splice bridge
+// ---------------------------------------------------------------------------
+
+type ReviewUndoAnchor = {
+  prevBlockId: string | null;
+  nextBlockId: string | null;
+  fallbackIndex: number;
+};
+
+type ReviewHistoryEntry = {
+  hunkId: string;
+  previous: ReviewDecision;
+  anchor: ReviewUndoAnchor | null;
+};
+
+export type ReviewEditorBridge = {
+  spliceDecision: (
+    hunkId: string,
+    chosenBlocks: readonly TElement[],
+  ) => ReviewUndoAnchor | null;
+  spliceUndo: (hunkId: string, anchor: ReviewUndoAnchor | null) => void;
+  materialize: (
+    decisions: ReadonlyMap<string, ReviewDecision>,
+    defaultPendingResolution?: "accepted" | "rejected",
+  ) => Value;
+  blur: () => void;
+};
+
 export type ProposalReviewState = {
   decisions: Map<string, ReviewDecision>;
   activeHunkId: string | null;
-  history: Array<{ hunkId: string; previous: ReviewDecision }>;
+  history: ReviewHistoryEntry[];
+  editorBridgeRef: MutableRefObject<ReviewEditorBridge | null>;
   selectHunk: (id: string) => void;
   decideHunk: (id: string, decision: "accepted" | "rejected") => void;
   stepHunk: (delta: 1 | -1) => void;
@@ -244,27 +627,28 @@ export type ProposalReviewState = {
   acceptAll: () => void;
   rejectAll: () => void;
   finish: () => void;
+  getFinalDoc: (defaultPendingResolution?: "accepted" | "rejected") => Value;
 };
 
 /**
- * Manages local Accept / Reject / Undo / Navigation decisions for a review
- * session and exposes keyboard shortcuts (`Y`, `N`, `J`/`K`, `↑`/`↓`, `⌘Z`,
- * `Esc`) scoped away from inputs and editable elements.
+ * Manages Accept / Reject / Undo / Navigation decisions for a review session,
+ * coordinates live in-place splices with the editable `ProposalReviewPaper`,
+ * and exposes keyboard shortcuts (`Y`, `N`, `J`/`K`, `↑`/`↓`, `⌘Z`, `Esc`)
+ * scoped away from inputs and editable text.
  */
 export function useProposalReviewState({
   session,
   onFinish,
 }: {
   session: ReviewSession | null;
-  onFinish: (decisions: ReadonlyMap<string, ReviewDecision>) => void;
+  onFinish: (finalDoc: Value) => void;
 }): ProposalReviewState | null {
   const [decisions, setDecisions] = useState<Map<string, ReviewDecision>>(
     () => new Map(),
   );
   const [activeHunkId, setActiveHunkId] = useState<string | null>(null);
-  const [history, setHistory] = useState<
-    Array<{ hunkId: string; previous: ReviewDecision }>
-  >([]);
+  const [history, setHistory] = useState<ReviewHistoryEntry[]>([]);
+  const editorBridgeRef = useRef<ReviewEditorBridge | null>(null);
 
   // Reset local decisions whenever a fresh review session starts.
   useEffect(() => {
@@ -279,12 +663,41 @@ export function useProposalReviewState({
     setHistory([]);
   }, [session]);
 
+  const getFinalDoc = useCallback(
+    (
+      defaultPendingResolution: "accepted" | "rejected" = "accepted",
+      overrideDecisions?: ReadonlyMap<string, ReviewDecision>,
+    ): Value => {
+      const effectiveDecisions = overrideDecisions ?? decisions;
+      if (!session) {
+        return [{ id: "empty", type: "p", children: [{ text: "" }] }] as Value;
+      }
+      if (editorBridgeRef.current) {
+        return editorBridgeRef.current.materialize(
+          effectiveDecisions,
+          defaultPendingResolution,
+        );
+      }
+      if (defaultPendingResolution === "rejected") {
+        const next = new Map(effectiveDecisions);
+        for (const h of session.hunks) {
+          if ((next.get(h.id) ?? "pending") === "pending") {
+            next.set(h.id, "rejected");
+          }
+        }
+        return materializeReviewedDoc(session.segments, next);
+      }
+      return materializeReviewedDoc(session.segments, effectiveDecisions);
+    },
+    [decisions, session],
+  );
+
   const selectHunk = useCallback((id: string) => {
     setActiveHunkId(id);
   }, []);
 
-  // Decided hunks render as plain prose, so navigation only cycles through
-  // the ones still awaiting a decision.
+  // Decided hunks become normal editable prose, so navigation only cycles
+  // through the hunks still awaiting a decision.
   const stepHunk = useCallback(
     (delta: 1 | -1) => {
       if (!session) return;
@@ -305,6 +718,9 @@ export function useProposalReviewState({
   const decideHunk = useCallback(
     (id: string, decision: "accepted" | "rejected") => {
       if (!session) return;
+      const hunk = session.hunks.find((h) => h.id === id);
+      if (!hunk) return;
+
       const previous = decisions.get(id) ?? "pending";
       const nextMap = new Map(decisions);
       nextMap.set(id, decision);
@@ -312,26 +728,37 @@ export function useProposalReviewState({
       // Advance focus to the next still-pending hunk (wrapping around).
       const currentIdx = session.hunks.findIndex((h) => h.id === id);
       const total = session.hunks.length;
+      let nextPendingId: string | null = null;
       for (let step = 1; step < total; step++) {
         const candidate = session.hunks[(currentIdx + step) % total];
         if ((nextMap.get(candidate.id) ?? "pending") === "pending") {
-          setDecisions(nextMap);
-          setHistory((prev) => [...prev, { hunkId: id, previous }]);
-          setActiveHunkId(candidate.id);
-          return;
+          nextPendingId = candidate.id;
+          break;
         }
       }
 
-      // That was the last undecided change: apply the decisions and leave
-      // review, e.g. rejecting a lone 1/1 change restores the original text.
-      onFinish(nextMap);
+      if (!nextPendingId) {
+        // Last undecided hunk: materialize directly from live children + final decision.
+        onFinish(getFinalDoc("accepted", nextMap));
+        return;
+      }
+
+      const chosenBlocks =
+        decision === "rejected" ? hunk.baseBlocks : hunk.proposedBlocks;
+      const anchor =
+        editorBridgeRef.current?.spliceDecision(id, chosenBlocks) ?? null;
+
+      setDecisions(nextMap);
+      setHistory((prev) => [...prev, { hunkId: id, previous, anchor }]);
+      setActiveHunkId(nextPendingId);
     },
-    [decisions, onFinish, session],
+    [decisions, getFinalDoc, onFinish, session],
   );
 
   const undoDecision = useCallback(() => {
     if (history.length === 0) return;
     const last = history[history.length - 1];
+    editorBridgeRef.current?.spliceUndo(last.hunkId, last.anchor);
     setHistory((prev) => prev.slice(0, -1));
     setDecisions((prev) => {
       const next = new Map(prev);
@@ -343,28 +770,20 @@ export function useProposalReviewState({
 
   const acceptAll = useCallback(() => {
     if (!session) return;
-    const next = new Map(decisions);
-    for (const hunk of session.hunks) {
-      if ((next.get(hunk.id) ?? "pending") === "pending") {
-        next.set(hunk.id, "accepted");
-      }
-    }
-    onFinish(next);
-  }, [decisions, onFinish, session]);
+    onFinish(getFinalDoc("accepted"));
+  }, [getFinalDoc, onFinish, session]);
 
+  // Rejects all remaining pending hunks while keeping already-decided hunks
+  // (and any manual edits made inside them) intact.
   const rejectAll = useCallback(() => {
     if (!session) return;
-    const next = new Map<string, ReviewDecision>();
-    for (const hunk of session.hunks) {
-      next.set(hunk.id, "rejected");
-    }
-    onFinish(next);
-  }, [onFinish, session]);
+    onFinish(getFinalDoc("rejected"));
+  }, [getFinalDoc, onFinish, session]);
 
   const finish = useCallback(() => {
     if (!session) return;
-    onFinish(decisions);
-  }, [decisions, onFinish, session]);
+    onFinish(getFinalDoc("accepted"));
+  }, [getFinalDoc, onFinish, session]);
 
   // Scoped review keyboard shortcuts
   useEffect(() => {
@@ -434,6 +853,7 @@ export function useProposalReviewState({
     decisions,
     activeHunkId,
     history,
+    editorBridgeRef,
     selectHunk,
     decideHunk,
     stepHunk,
@@ -441,8 +861,13 @@ export function useProposalReviewState({
     acceptAll,
     rejectAll,
     finish,
+    getFinalDoc,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Shared hunk toolbar + right-margin rail
+// ---------------------------------------------------------------------------
 
 function ReviewHunkToolbar({
   session,
@@ -622,38 +1047,188 @@ export function ProposalReviewRail({
   );
 }
 
+// ---------------------------------------------------------------------------
+// Editable review surface with atomic void pending hunks
+// ---------------------------------------------------------------------------
+
 /**
- * Read-only merged diff surface rendered inside `.paper` during review mode.
- * On desktop, the hunk toolbar sits in `ProposalReviewRail` to the right of
- * the paper so prose is never covered; on compact screens without a margin
- * rail, it falls back to an anchored popover.
+ * Editable merged diff surface rendered inside `.paper` during review mode.
+ * Unchanged and already-decided blocks are live, editable Plate nodes (with
+ * full formatting and link editing), while pending hunks are locked void
+ * islands that splice into editable canonical blocks as you Keep or Reject.
  */
 export function ProposalReviewPaper({
   session,
   review,
   hideInlinePopover = false,
+  onUserEdit,
 }: {
   session: ReviewSession;
   review: ProposalReviewState;
   hideInlinePopover?: boolean;
+  onUserEdit?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
-  const displayDoc = useMemo(
-    () => buildReviewDisplayDoc(session.segments, review.decisions),
-    [review.decisions, session.segments],
+  const initialValue = useMemo(
+    () => buildReviewVoidDoc(session.segments),
+    [session],
+  );
+  const hunksById = useMemo(
+    () => new Map(session.hunks.map((h) => [h.id, h])),
+    [session],
   );
 
-  const reviewEditor = usePlateEditor({
-    plugins: reviewEditorPlugins,
-    value: displayDoc,
-  });
+  const reviewEditor = usePlateEditor(
+    {
+      plugins: editableReviewPlugins,
+      value: initialValue,
+      nodeId: {
+        filterText: true,
+      },
+    },
+    [session],
+  );
 
-  const lastAppliedDocRef = useRef(displayDoc);
+  // Register imperative splice / materialize bridge for `useProposalReviewState`.
   useEffect(() => {
-    if (lastAppliedDocRef.current === displayDoc) return;
-    lastAppliedDocRef.current = displayDoc;
-    reviewEditor.tf.setValue(displayDoc);
-  }, [displayDoc, reviewEditor]);
+    const bridge: ReviewEditorBridge = {
+      spliceDecision: (hunkId, chosenBlocks) => {
+        const children = reviewEditor.children as TElement[];
+        const idx = children.findIndex(
+          (node) => isReviewHunkElement(node) && node.reviewHunkId === hunkId,
+        );
+        if (idx === -1) return null;
+
+        const prevBlock = idx > 0 ? (children[idx - 1] as { id?: unknown }) : null;
+        const nextBlock =
+          idx < children.length - 1
+            ? (children[idx + 1] as { id?: unknown })
+            : null;
+        const anchor: ReviewUndoAnchor = {
+          prevBlockId:
+            typeof prevBlock?.id === "string" ? prevBlock.id : null,
+          nextBlockId:
+            typeof nextBlock?.id === "string" ? nextBlock.id : null,
+          fallbackIndex: idx,
+        };
+
+        const tagged = tagDecidedHunkBlocks(chosenBlocks, hunkId);
+
+        withReviewSplice(reviewEditor, () => {
+          reviewEditor.tf.withoutNormalizing(() => {
+            reviewEditor.tf.withoutSaving(() => {
+              // Remove old void before inserting so NodeId preserves original block IDs.
+              reviewEditor.tf.removeNodes({ at: [idx] });
+              if (tagged.length > 0) {
+                reviewEditor.tf.insertNodes(tagged, { at: [idx] });
+              } else if (reviewEditor.children.length === 0) {
+                reviewEditor.tf.insertNodes(
+                  { id: "review-empty", type: KEYS.p, children: [{ text: "" }] },
+                  { at: [0] },
+                );
+              }
+            });
+          });
+        });
+
+        // Reset Slate history so pre-splice paths never corrupt a subsequent Cmd+Z.
+        if (reviewEditor.history) {
+          reviewEditor.history.undos = [];
+          reviewEditor.history.redos = [];
+        }
+        try {
+          reviewEditor.tf.deselect();
+        } catch {
+          // Ignore
+        }
+
+        return anchor;
+      },
+
+      spliceUndo: (hunkId, anchor) => {
+        const children = reviewEditor.children as Array<
+          TElement & Record<string, unknown>
+        >;
+        const taggedIndices: number[] = [];
+        for (let i = 0; i < children.length; i++) {
+          if (children[i][REVIEW_DECIDED_HUNK_PROP] === hunkId) {
+            taggedIndices.push(i);
+          }
+        }
+
+        const voidNode = createReviewHunkVoid(hunkId);
+
+        withReviewSplice(reviewEditor, () => {
+          reviewEditor.tf.withoutNormalizing(() => {
+            reviewEditor.tf.withoutSaving(() => {
+              if (taggedIndices.length > 0) {
+                const insertAt = taggedIndices[0];
+                for (let k = taggedIndices.length - 1; k >= 0; k--) {
+                  reviewEditor.tf.removeNodes({ at: [taggedIndices[k]] });
+                }
+                reviewEditor.tf.insertNodes(voidNode, { at: [insertAt] });
+              } else {
+                // Pure deletion / rejected insertion / user-deleted block: re-anchor cleanly.
+                let insertAt = anchor?.fallbackIndex ?? 0;
+                if (anchor?.nextBlockId) {
+                  const nextIdx = children.findIndex(
+                    (b) => b.id === anchor.nextBlockId,
+                  );
+                  if (nextIdx !== -1) insertAt = nextIdx;
+                } else if (anchor?.prevBlockId) {
+                  const prevIdx = children.findIndex(
+                    (b) => b.id === anchor.prevBlockId,
+                  );
+                  if (prevIdx !== -1) insertAt = prevIdx + 1;
+                }
+                insertAt = Math.max(
+                  0,
+                  Math.min(insertAt, reviewEditor.children.length),
+                );
+                reviewEditor.tf.insertNodes(voidNode, { at: [insertAt] });
+              }
+            });
+          });
+        });
+
+        if (reviewEditor.history) {
+          reviewEditor.history.undos = [];
+          reviewEditor.history.redos = [];
+        }
+        try {
+          reviewEditor.tf.deselect();
+        } catch {
+          // Ignore
+        }
+      },
+
+      materialize: (decisions, defaultPendingResolution = "accepted") =>
+        materializeReviewEditorDoc(
+          reviewEditor.children as TElement[],
+          session,
+          decisions,
+          defaultPendingResolution,
+        ),
+
+      blur: () => {
+        try {
+          reviewEditor.tf.deselect();
+        } catch {
+          // Ignore
+        }
+        if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+      },
+    };
+
+    review.editorBridgeRef.current = bridge;
+    return () => {
+      if (review.editorBridgeRef.current === bridge) {
+        review.editorBridgeRef.current = null;
+      }
+    };
+  }, [review.editorBridgeRef, reviewEditor, session]);
 
   const [anchorPos, setAnchorPos] = useState<{
     top: number;
@@ -692,7 +1267,7 @@ export function ProposalReviewPaper({
     measureActiveHunk();
     const raf = requestAnimationFrame(measureActiveHunk);
     return () => cancelAnimationFrame(raf);
-  }, [displayDoc, hideInlinePopover, measureActiveHunk]);
+  }, [hideInlinePopover, measureActiveHunk, review.decisions, session]);
 
   useEffect(() => {
     if (hideInlinePopover) return;
@@ -718,40 +1293,58 @@ export function ProposalReviewPaper({
     () => ({
       activeHunkId: review.activeHunkId,
       selectHunk: review.selectHunk,
+      hunksById,
     }),
-    [review.activeHunkId, review.selectHunk],
+    [hunksById, review.activeHunkId, review.selectHunk],
   );
 
   return (
-    <ReviewUIContext.Provider value={uiContext}>
-      <div
-        ref={containerRef}
-        data-testid="proposal-review-paper"
-        className="relative"
-      >
-        <Plate editor={reviewEditor} readOnly>
-          <PlateContent
-            data-testid="proposal-review-content"
-            className="wale-editor min-h-[calc(100vh-12rem)] outline-none"
-          />
-        </Plate>
+    <CommentInteractionProvider value={HIDDEN_COMMENTS_INTERACTION}>
+      <ReviewUIContext.Provider value={uiContext}>
+        <div
+          ref={containerRef}
+          data-testid="proposal-review-paper"
+          className="relative"
+        >
+          <Plate
+            editor={reviewEditor}
+            onValueChange={() => {
+              if (!splicingEditors.has(reviewEditor)) {
+                onUserEdit?.();
+              }
+            }}
+          >
+            <LinkPopoverProvider>
+              <FloatingToolbar />
+              <PlateContent
+                data-testid="proposal-review-content"
+                autoCorrect="off"
+                autoCapitalize="off"
+                onDrop={(e) => e.preventDefault()}
+                onDragStart={(e) => e.preventDefault()}
+                className="wale-editor min-h-[calc(100vh-12rem)] outline-none"
+              />
+            </LinkPopoverProvider>
+          </Plate>
 
-        {!hideInlinePopover && review.activeHunkId && anchorPos && (
-          <ReviewHunkToolbar
-            session={session}
-            review={review}
-            style={{ top: anchorPos.top, right: anchorPos.right }}
-            className="absolute z-30"
-          />
-        )}
-      </div>
-    </ReviewUIContext.Provider>
+          {!hideInlinePopover && review.activeHunkId && anchorPos && (
+            <ReviewHunkToolbar
+              session={session}
+              review={review}
+              style={{ top: anchorPos.top, right: anchorPos.right }}
+              className="absolute z-30"
+            />
+          )}
+        </div>
+      </ReviewUIContext.Provider>
+    </CommentInteractionProvider>
   );
 }
 
 /**
  * Floating bottom HUD docked over the editor canvas while reviewing AI edits.
- * Gives one-click Accept All / Reject All / Undo / Done plus clear progress.
+ * Gives one-click Accept All / Reject All (or Reject remaining) / Undo / Done
+ * plus clear progress.
  */
 export function ProposalReviewBar({
   session,
@@ -764,6 +1357,7 @@ export function ProposalReviewBar({
   const pendingCount = session.hunks.filter(
     (h) => (review.decisions.get(h.id) ?? "pending") === "pending",
   ).length;
+  const hasDecidedAny = pendingCount < session.hunks.length;
 
   return (
     <div
@@ -802,9 +1396,14 @@ export function ProposalReviewBar({
             type="button"
             data-testid="review-reject-all"
             onClick={review.rejectAll}
+            title={
+              hasDecidedAny
+                ? "Reject all remaining pending changes"
+                : "Reject all changes"
+            }
             className="cursor-pointer rounded-md border border-[#e66a86]/45 bg-[#fdebf0]/80 px-2.5 py-1 font-medium text-[#a83353] transition-colors hover:bg-[#fdebf0]"
           >
-            Reject all
+            {hasDecidedAny ? "Reject remaining" : "Reject all"}
           </button>
 
           <button

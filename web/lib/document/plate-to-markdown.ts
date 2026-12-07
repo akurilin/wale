@@ -91,11 +91,57 @@ function renderBlock(block: PlateBlock): string {
       return `## ${inline}`;
     case "h3":
       return `### ${inline}`;
-    case "blockquote":
+    case "blockquote": {
+      const hasNestedBlocks = (block.children ?? []).some(
+        (child) =>
+          !isTextLeaf(child) &&
+          "type" in child &&
+          child.type !== "a" &&
+          "children" in child &&
+          Array.isArray(child.children),
+      );
+      if (hasNestedBlocks) {
+        const paragraphs: string[] = [];
+        let pendingInlines: PlateNode[] = [];
+        const flushPending = () => {
+          if (pendingInlines.length === 0) return;
+          const text = renderInline(pendingInlines);
+          if (text.length > 0) {
+            paragraphs.push(text);
+          }
+          pendingInlines = [];
+        };
+
+        for (const child of block.children ?? []) {
+          if (
+            !isTextLeaf(child) &&
+            "type" in child &&
+            child.type !== "a" &&
+            "children" in child &&
+            Array.isArray(child.children)
+          ) {
+            flushPending();
+            paragraphs.push(renderInline(child.children as PlateNode[]));
+          } else {
+            pendingInlines.push(child);
+          }
+        }
+        flushPending();
+
+        return paragraphs
+          .map((para) =>
+            para
+              .split("\n")
+              .map((line) => (line.length > 0 ? `> ${line}` : ">"))
+              .join("\n"),
+          )
+          .join("\n>\n");
+      }
       return inline
         .split("\n")
         .map((line) => `> ${line}`)
         .join("\n");
+    }
     default:
       return inline;
   }

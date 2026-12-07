@@ -214,12 +214,27 @@ export function upsertLink(
       const nextText = desiredText && desiredText.length > 0 ? desiredText : currentText;
 
       if (nextText !== currentText) {
+        const firstTextLeaf = existingNode.children.find(
+          (child): child is { text: string } & Record<string, unknown> =>
+            typeof child === "object" &&
+            child !== null &&
+            "text" in child &&
+            typeof (child as { text?: unknown }).text === "string",
+        );
+        const preservedMarks: Record<string, unknown> = {};
+        if (firstTextLeaf) {
+          for (const [key, value] of Object.entries(firstTextLeaf)) {
+            if (key !== "text" && value !== undefined) {
+              preservedMarks[key] = value;
+            }
+          }
+        }
         editor.tf.replaceNodes(
           {
             ...existingNode,
             type: KEYS.link,
             url: normalizedUrl,
-            children: [{ text: nextText }],
+            children: [{ ...preservedMarks, text: nextText }],
           },
           { at: linkPath },
         );

@@ -34,6 +34,7 @@ import {
   unwrapLink,
   upsertLink,
 } from "@/lib/document/link-utils";
+import { rangeTouchesPendingHunk } from "@/lib/document/review-hunks";
 
 type LinkPopoverContextValue = {
   isOpen: boolean;
@@ -104,7 +105,7 @@ export function LinkPopoverProvider({ children }: { children: ReactNode }) {
 
   const openLinkPopover = useCallback(() => {
     const selection = editor.selection;
-    if (!selection) return;
+    if (!selection || rangeTouchesPendingHunk(editor, selection)) return;
 
     const clonedRange: TRange = {
       anchor: {

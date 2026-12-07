@@ -60,8 +60,6 @@ import {
 } from "@/lib/document/agent-edit-diff";
 import {
   buildReviewSession,
-  materializeReviewedDoc,
-  type ReviewDecision,
   type ReviewSession,
 } from "@/lib/document/review-hunks";
 import {
@@ -256,6 +254,7 @@ export function EditorPageClient({
   const [reviewSession, setReviewSession] = useState<ReviewSession | null>(null);
   const reviewSnapshotRef = useRef<Value | null>(null);
   const reviewRequestedRef = useRef(false);
+  const hasReviewEditsRef = useRef(false);
   const [layoutHydrated, setLayoutHydrated] = useState(false);
   const didPersist = useRef(false);
 
@@ -651,36 +650,59 @@ export function EditorPageClient({
     syncFromServer,
   ]);
 
-  const handleFinishReview = useCallback(
-    (decisions: ReadonlyMap<string, ReviewDecision>) => {
-      if (!reviewSession) return;
-      const hasRejections = reviewSession.hunks.some(
-        (h) => decisions.get(h.id) === "rejected",
-      );
-      const finalDoc = hasRejections
-        ? materializeReviewedDoc(reviewSession.segments, decisions)
-        : null;
-
-      captureScrollAnchor();
-      setReviewSession(null);
-
-      if (finalDoc) {
-        editor.tf.setValue(finalDoc);
-        const canonical = canonicalJsonString(editor.children);
-        lastEditorDocRef.current = canonical;
+  const applyReviewedDocument = useCallback(
+    (finalDoc: Value): boolean => {
+      const prevCanonical = lastEditorDocRef.current;
+      editor.tf.setValue(finalDoc);
+      editor.tf.normalize({ force: true });
+      const nextCanonical = canonicalJsonString(editor.children);
+      if (nextCanonical !== prevCanonical) {
+        lastEditorDocRef.current = nextCanonical;
+        handleChange(nextCanonical);
         setWordStats(getDocumentWordStats(editor.children));
         setActiveAnchorIds(getActiveCommentIds(editor.children));
         setLayoutVersion((v) => v + 1);
+        return true;
+      }
+      return false;
+    },
+    [editor, handleChange],
+  );
+
+  const handleFinishReview = useCallback(
+    (finalDoc: Value) => {
+      if (!reviewSession) return;
+      captureScrollAnchor();
+      hasReviewEditsRef.current = false;
+      setReviewSession(null);
+
+      if (applyReviewedDocument(finalDoc)) {
         void save().catch(() => {});
       }
     },
-    [captureScrollAnchor, editor, reviewSession, save],
+    [applyReviewedDocument, captureScrollAnchor, reviewSession, save],
   );
 
   const reviewState = useProposalReviewState({
     session: reviewSession,
     onFinish: handleFinishReview,
   });
+
+  // Warn before closing the tab if the user made manual edits during review.
+  useEffect(() => {
+    if (!reviewSession) {
+      hasReviewEditsRef.current = false;
+      return;
+    }
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasReviewEditsRef.current) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, [reviewSession]);
 
   const startDraftComment = useCallback(() => {
     if (reviewSession) return;
@@ -1037,6 +1059,10 @@ export function EditorPageClient({
     async (targetId: string | null) => {
       setPanel(null);
       if (targetId === docId) return;
+      if (reviewState) {
+        applyReviewedDocument(reviewState.getFinalDoc("accepted"));
+      }
+      hasReviewEditsRef.current = false;
       setReviewSession(null);
       reviewSnapshotRef.current = null;
       reviewRequestedRef.current = false;
@@ -1055,7 +1081,15 @@ export function EditorPageClient({
       flushScrollMemory();
       navigateToDoc(targetId);
     },
-    [docId, flushScrollMemory, saveArticle, navigateToDoc, navigateHome],
+    [
+      applyReviewedDocument,
+      docId,
+      flushScrollMemory,
+      navigateHome,
+      navigateToDoc,
+      reviewState,
+      saveArticle,
+    ],
   );
 
   const handleDeletedActiveDoc = useCallback(
@@ -1100,6 +1134,11 @@ export function EditorPageClient({
 
   const handleOpenSettings = useCallback(async () => {
     setPanel(null);
+    if (reviewState) {
+      applyReviewedDocument(reviewState.getFinalDoc("accepted"));
+      hasReviewEditsRef.current = false;
+      setReviewSession(null);
+    }
     try {
       await saveArticle();
     } catch {
@@ -1107,7 +1146,14 @@ export function EditorPageClient({
     }
     flushScrollMemory();
     router.push(settingsPath({ from: docId }));
-  }, [docId, flushScrollMemory, router, saveArticle]);
+  }, [
+    applyReviewedDocument,
+    docId,
+    flushScrollMemory,
+    reviewState,
+    router,
+    saveArticle,
+  ]);
 
   const handleRetrySave = useCallback(() => {
     void saveArticle().catch(() => {});
@@ -1346,6 +1392,9 @@ export function EditorPageClient({
                         session={reviewSession}
                         review={reviewState}
                         hideInlinePopover={showReviewRail}
+                        onUserEdit={() => {
+                          hasReviewEditsRef.current = true;
+                        }}
                       />
                     ) : undefined
                   }

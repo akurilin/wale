@@ -1,4 +1,4 @@
-import type { TElement, TText, Value } from "platejs";
+import type { TElement, TRange, TText, Value } from "platejs";
 import {
   diffBlockTextSegments,
   diffFormattingRanges,
@@ -10,6 +10,18 @@ export type ReviewDecision = "pending" | "accepted" | "rejected";
 
 // Only pending hunks are tagged; decided hunks render as plain prose.
 export type ReviewBlockState = "modified" | "added" | "removed";
+
+export const REVIEW_HUNK_TYPE = "review_hunk";
+export const REVIEW_DECIDED_HUNK_PROP = "reviewDecidedHunkId";
+export const REVIEW_SYNTHETIC_TRAILING_PROP = "reviewSyntheticTrailing";
+
+const TRANSIENT_REVIEW_KEYS = new Set([
+  "reviewHunkId",
+  "reviewBlockState",
+  "reviewDiff",
+  REVIEW_DECIDED_HUNK_PROP,
+  REVIEW_SYNTHETIC_TRAILING_PROP,
+]);
 
 export type ReviewHunk = {
   id: string;
@@ -87,6 +99,7 @@ function stripCommentMarks(node: unknown): unknown {
 
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(node)) {
+    if (k === "id") continue;
     out[k] = k === "children" ? stripCommentMarks(v) : v;
   }
   return out;
@@ -456,45 +469,96 @@ function tagAllLeaves(
   });
 }
 
+function isNestedBlockElement(
+  node: unknown,
+): node is TElement & { children: unknown[] } {
+  return (
+    isRecord(node) &&
+    !isTextLeaf(node) &&
+    typeof node.type === "string" &&
+    node.type !== "a" &&
+    Array.isArray(node.children)
+  );
+}
+
+function isParagraphWrappedBlockquote(block: TElement): boolean {
+  const children = (block as { children?: unknown[] }).children;
+  return (
+    block.type === "blockquote" &&
+    Array.isArray(children) &&
+    children.some(isNestedBlockElement)
+  );
+}
+
+function extractBlockquoteParagraphs(block: TElement): TElement[] {
+  const children = (block as { children?: unknown[] }).children ?? [];
+  if (!isParagraphWrappedBlockquote(block)) {
+    return [
+      {
+        type: "p",
+        children: structuredClone(children),
+      } as TElement,
+    ];
+  }
+
+  const paragraphs: TElement[] = [];
+  let pendingInlines: unknown[] = [];
+
+  const flushPending = () => {
+    if (pendingInlines.length === 0) return;
+    if (getBlockPlainText(pendingInlines).length > 0) {
+      paragraphs.push({
+        type: "p",
+        children: structuredClone(pendingInlines),
+      } as TElement);
+    }
+    pendingInlines = [];
+  };
+
+  for (const child of children) {
+    if (isNestedBlockElement(child)) {
+      flushPending();
+      paragraphs.push(structuredClone(child) as TElement);
+    } else {
+      pendingInlines.push(child);
+    }
+  }
+  flushPending();
+
+  return paragraphs.length > 0
+    ? paragraphs
+    : ([{ type: "p", children: [{ text: "" }] }] as TElement[]);
+}
+
 function getEditableTarget(block: TElement): { children: unknown[] } {
   const children = (block as { children?: unknown[] }).children;
   if (
     block.type === "blockquote" &&
     Array.isArray(children) &&
     children.length === 1 &&
-    isRecord(children[0]) &&
-    !isTextLeaf(children[0]) &&
-    children[0].type === "p" &&
-    Array.isArray(children[0].children)
+    isNestedBlockElement(children[0])
   ) {
     return children[0] as unknown as { children: unknown[] };
   }
   return block as unknown as { children: unknown[] };
 }
 
-function buildInlineDiffBlock(
-  baseBlock: TElement,
-  proposedBlock: TElement,
+function diffInlineElementChildren(
+  baseEl: TElement,
+  proposedEl: TElement,
   hunkId: string,
-): TElement {
-  const displayBlock = structuredClone(proposedBlock) as TElement &
-    Record<string, unknown>;
-  displayBlock.reviewHunkId = hunkId;
-  displayBlock.reviewBlockState = "modified";
-
-  const oldText = getBlockPlainText(baseBlock);
-  const newText = getBlockPlainText(proposedBlock);
-  const propTarget = getEditableTarget(displayBlock);
-  const baseTarget = getEditableTarget(baseBlock);
+): unknown[] {
+  const oldText = getBlockPlainText(baseEl);
+  const newText = getBlockPlainText(proposedEl);
+  const baseChildren = ((baseEl as { children?: unknown[] }).children ??
+    []) as unknown[];
+  const propChildren = ((proposedEl as { children?: unknown[] }).children ??
+    []) as unknown[];
 
   // Formatting-only or block-type-only change: highlight affected spans in green
   if (oldText === newText) {
-    const formatRanges = diffFormattingRanges(
-      baseBlock,
-      proposedBlock,
-      newText.length,
-    );
-    const flatProp = flattenBlockInlines(propTarget.children);
+    const formatRanges = diffFormattingRanges(baseEl, proposedEl, newText.length);
+    const flatProp = flattenBlockInlines(propChildren);
     if (flatProp && formatRanges.length > 0) {
       const rebuilt: FlatSegment[] = [];
       let cursor = 0;
@@ -513,14 +577,14 @@ function buildInlineDiffBlock(
       if (cursor < newText.length) {
         rebuilt.push(...sliceFlatSegments(flatProp, cursor, newText.length, {}));
       }
-      propTarget.children = rebuildDisplayChildren(rebuilt);
+      return rebuildDisplayChildren(rebuilt);
     }
-    return displayBlock;
+    return structuredClone(propChildren);
   }
 
   const diffSegments = diffBlockTextSegments(oldText, newText);
-  const flatBase = flattenBlockInlines(baseTarget.children);
-  const flatProp = flattenBlockInlines(propTarget.children);
+  const flatBase = flattenBlockInlines(baseChildren);
+  const flatProp = flattenBlockInlines(propChildren);
 
   if (flatBase && flatProp) {
     const merged: FlatSegment[] = [];
@@ -552,19 +616,124 @@ function buildInlineDiffBlock(
       }
     }
 
-    propTarget.children = rebuildDisplayChildren(merged);
-  } else {
-    propTarget.children = diffSegments.map((seg) =>
-      seg.kind === "equal"
-        ? { text: seg.text }
-        : {
-            text: seg.text,
-            reviewDiff: seg.kind,
-            reviewHunkId: hunkId,
-          },
-    );
+    return rebuildDisplayChildren(merged);
   }
 
+  return diffSegments.map((seg) =>
+    seg.kind === "equal"
+      ? { text: seg.text }
+      : {
+          text: seg.text,
+          reviewDiff: seg.kind,
+          reviewHunkId: hunkId,
+        },
+  );
+}
+
+function buildInlineDiffBlock(
+  baseBlock: TElement,
+  proposedBlock: TElement,
+  hunkId: string,
+): TElement {
+  const displayBlock = structuredClone(proposedBlock) as TElement &
+    Record<string, unknown>;
+  displayBlock.reviewHunkId = hunkId;
+  displayBlock.reviewBlockState = "modified";
+
+  if (
+    baseBlock.type === "blockquote" &&
+    proposedBlock.type === "blockquote" &&
+    (isParagraphWrappedBlockquote(baseBlock) ||
+      isParagraphWrappedBlockquote(proposedBlock))
+  ) {
+    const baseParas = extractBlockquoteParagraphs(baseBlock);
+    const propParas = extractBlockquoteParagraphs(proposedBlock);
+
+    if (baseParas.length === propParas.length) {
+      displayBlock.children = propParas.map((propPara, idx) => {
+        const basePara = baseParas[idx];
+        if (areBlocksContentEqual(basePara, propPara)) {
+          return propPara;
+        }
+        return {
+          ...propPara,
+          children: diffInlineElementChildren(basePara, propPara, hunkId),
+        };
+      }) as TElement["children"];
+      return displayBlock;
+    }
+
+    let prefix = 0;
+    const minLen = Math.min(baseParas.length, propParas.length);
+    while (
+      prefix < minLen &&
+      areBlocksContentEqual(baseParas[prefix], propParas[prefix])
+    ) {
+      prefix++;
+    }
+
+    let suffix = 0;
+    const maxSuffix = minLen - prefix;
+    while (
+      suffix < maxSuffix &&
+      areBlocksContentEqual(
+        baseParas[baseParas.length - 1 - suffix],
+        propParas[propParas.length - 1 - suffix],
+      )
+    ) {
+      suffix++;
+    }
+
+    const midBase = baseParas.slice(prefix, baseParas.length - suffix);
+    const midProp = propParas.slice(prefix, propParas.length - suffix);
+    const diffedParas: TElement[] = [...propParas.slice(0, prefix)];
+
+    if (midBase.length === 1 && midProp.length === 1) {
+      diffedParas.push({
+        ...midProp[0],
+        children: diffInlineElementChildren(midBase[0], midProp[0], hunkId),
+      } as TElement);
+    } else {
+      for (const basePara of midBase) {
+        diffedParas.push({
+          ...basePara,
+          children: tagAllLeaves(
+            (basePara.children as unknown[]) ?? [],
+            { reviewDiff: "removed", reviewHunkId: hunkId },
+          ),
+        } as TElement);
+      }
+      for (const propPara of midProp) {
+        diffedParas.push({
+          ...propPara,
+          children: tagAllLeaves(
+            (propPara.children as unknown[]) ?? [],
+            { reviewDiff: "added", reviewHunkId: hunkId },
+          ),
+        } as TElement);
+      }
+    }
+
+    if (suffix > 0) {
+      diffedParas.push(...propParas.slice(propParas.length - suffix));
+    }
+
+    displayBlock.children = diffedParas as TElement["children"];
+    return displayBlock;
+  }
+
+  const propTarget = getEditableTarget(displayBlock);
+  const baseTarget = getEditableTarget(baseBlock);
+  const baseAsEl =
+    baseTarget === (baseBlock as unknown as { children: unknown[] })
+      ? baseBlock
+      : ({ ...baseBlock, children: baseTarget.children } as TElement);
+  const propAsEl =
+    propTarget === (displayBlock as unknown as { children: unknown[] })
+      ? proposedBlock
+      : ({ ...proposedBlock, children: propTarget.children } as TElement);
+
+  propTarget.children = diffInlineElementChildren(baseAsEl, propAsEl, hunkId);
   return displayBlock;
 }
 
@@ -651,4 +820,208 @@ export function buildReviewDisplayDoc(
   return blocks.length > 0
     ? blocks
     : ([{ id: "review-empty", type: "p", children: [{ text: "" }] }] as Value);
+}
+
+export function isReviewHunkElement(
+  node: unknown,
+): node is TElement & { type: typeof REVIEW_HUNK_TYPE; reviewHunkId: string } {
+  return (
+    isRecord(node) &&
+    !isTextLeaf(node) &&
+    node.type === REVIEW_HUNK_TYPE &&
+    typeof node.reviewHunkId === "string"
+  );
+}
+
+/**
+ * Returns true if any top-level block intersecting `range` is a pending review
+ * hunk void. Used to gate editing transforms, link editing, and floating toolbar.
+ */
+export function rangeTouchesPendingHunk(
+  editor: { children: unknown[] },
+  range: TRange | null | undefined,
+): boolean {
+  if (!range) return false;
+  const a = range.anchor.path[0] ?? 0;
+  const b = range.focus.path[0] ?? 0;
+  const startIdx = Math.max(0, Math.min(a, b));
+  const endIdx = Math.min(editor.children.length - 1, Math.max(a, b));
+  for (let i = startIdx; i <= endIdx; i++) {
+    if (isReviewHunkElement(editor.children[i])) return true;
+  }
+  return false;
+}
+
+/**
+ * Builds the display-only diff block(s) rendered inside a pending hunk void.
+ */
+export function buildPendingHunkDisplayBlocks(hunk: ReviewHunk): TElement[] {
+  if (
+    hunk.baseBlocks.length === 1 &&
+    hunk.proposedBlocks.length === 1 &&
+    getBlockId(hunk.baseBlocks[0]) !== null &&
+    getBlockId(hunk.baseBlocks[0]) === getBlockId(hunk.proposedBlocks[0])
+  ) {
+    return [
+      buildInlineDiffBlock(
+        hunk.baseBlocks[0],
+        hunk.proposedBlocks[0],
+        hunk.id,
+      ),
+    ];
+  }
+
+  const blocks: TElement[] = [];
+
+  hunk.baseBlocks.forEach((block, idx) => {
+    const clone = structuredClone(block) as TElement & Record<string, unknown>;
+    clone.id = `${hunk.id}__base_${idx}`;
+    clone.reviewHunkId = hunk.id;
+    clone.reviewBlockState = "removed";
+    if (clone.type !== "hr" && Array.isArray(clone.children)) {
+      clone.children = tagAllLeaves(clone.children, {
+        reviewDiff: "removed",
+        reviewHunkId: hunk.id,
+      }) as TElement["children"];
+    }
+    blocks.push(clone);
+  });
+
+  hunk.proposedBlocks.forEach((block, idx) => {
+    const clone = structuredClone(block) as TElement & Record<string, unknown>;
+    clone.id = `${hunk.id}__prop_${idx}`;
+    clone.reviewHunkId = hunk.id;
+    clone.reviewBlockState = "added";
+    if (clone.type !== "hr" && Array.isArray(clone.children)) {
+      clone.children = tagAllLeaves(clone.children, {
+        reviewDiff: "added",
+        reviewHunkId: hunk.id,
+      }) as TElement["children"];
+    }
+    blocks.push(clone);
+  });
+
+  return blocks;
+}
+
+export function createReviewHunkVoid(hunkId: string): TElement {
+  return {
+    id: `review-void-${hunkId}`,
+    type: REVIEW_HUNK_TYPE,
+    reviewHunkId: hunkId,
+    children: [{ text: "" }],
+  } as unknown as TElement;
+}
+
+/**
+ * Seeds the editable review Plate editor: unchanged segments pass through as
+ * canonical editable blocks, and each pending hunk becomes a single atomic
+ * void block. If the document ends with a pending hunk, appends a tagged
+ * synthetic trailing empty paragraph so the browser caret is never trapped
+ * after a trailing void (stripped on finish unless the user types into it).
+ */
+export function buildReviewVoidDoc(segments: readonly ReviewSegment[]): Value {
+  const blocks: TElement[] = [];
+  for (const seg of segments) {
+    if (seg.kind === "unchanged") {
+      blocks.push(...seg.blocks.map((b) => structuredClone(b)));
+    } else {
+      blocks.push(createReviewHunkVoid(seg.hunk.id));
+    }
+  }
+
+  if (blocks.length === 0) {
+    return [{ id: "review-empty", type: "p", children: [{ text: "" }] }] as Value;
+  }
+
+  if (isReviewHunkElement(blocks.at(-1))) {
+    blocks.push({
+      id: "review-trailing-p",
+      type: "p",
+      [REVIEW_SYNTHETIC_TRAILING_PROP]: true,
+      children: [{ text: "" }],
+    } as unknown as TElement);
+  }
+
+  return blocks;
+}
+
+/**
+ * Clones canonical chosen blocks for a decided hunk and tags each top-level
+ * block with `reviewDecidedHunkId` so Review Undo can splice them back to a
+ * pending void without disturbing edits to other paragraphs.
+ */
+export function tagDecidedHunkBlocks(
+  blocks: readonly TElement[],
+  hunkId: string,
+): TElement[] {
+  return blocks.map((block) => {
+    const clone = structuredClone(block) as TElement & Record<string, unknown>;
+    clone[REVIEW_DECIDED_HUNK_PROP] = hunkId;
+    return clone;
+  });
+}
+
+/**
+ * Recursively strips all transient review properties from a Slate node tree.
+ * Used both when materializing the final document and when copying fragments
+ * to the clipboard during review mode.
+ */
+export function stripReviewProps<T>(node: T): T {
+  if (Array.isArray(node)) {
+    return node.map((item) => stripReviewProps(item)) as unknown as T;
+  }
+  if (!isRecord(node)) return node;
+
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(node)) {
+    if (TRANSIENT_REVIEW_KEYS.has(k)) continue;
+    out[k] = k === "children" ? stripReviewProps(v) : v;
+  }
+  return out as T;
+}
+
+/**
+ * Materializes the final canonical Plate document from the live editable review
+ * editor's children, resolving any still-pending hunk voids using `decisions`
+ * (or `defaultPendingResolution`), preserving all manual edits in unchanged and
+ * decided blocks, and stripping all transient review metadata.
+ */
+export function materializeReviewEditorDoc(
+  liveChildren: readonly TElement[],
+  session: ReviewSession,
+  decisions: ReadonlyMap<string, ReviewDecision>,
+  defaultPendingResolution: "accepted" | "rejected" = "accepted",
+): Value {
+  const hunkById = new Map(session.hunks.map((h) => [h.id, h]));
+  const result: TElement[] = [];
+
+  for (const block of liveChildren) {
+    if (isReviewHunkElement(block)) {
+      const hunk = hunkById.get(block.reviewHunkId);
+      if (!hunk) continue;
+      const decision = decisions.get(hunk.id) ?? "pending";
+      const useBase =
+        decision === "rejected" ||
+        (decision === "pending" && defaultPendingResolution === "rejected");
+      const chosen = useBase ? hunk.baseBlocks : hunk.proposedBlocks;
+      result.push(...chosen.map((b) => stripReviewProps(structuredClone(b))));
+      continue;
+    }
+
+    // Drop the untouched synthetic trailing paragraph added after a trailing void
+    if (
+      (block as Record<string, unknown>)[REVIEW_SYNTHETIC_TRAILING_PROP] ===
+        true &&
+      getBlockPlainText(block).length === 0
+    ) {
+      continue;
+    }
+
+    result.push(stripReviewProps(structuredClone(block)));
+  }
+
+  return result.length > 0
+    ? result
+    : ([{ id: "empty", type: "p", children: [{ text: "" }] }] as Value);
 }

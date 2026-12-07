@@ -964,4 +964,247 @@ test.describe("Assistant Document Tools", () => {
       "The writing from the frontier labs all points to a shift.",
     );
   });
+
+  test("edits and reviews multi-paragraph blockquotes in place without appending stray leaves", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "q1",
+          type: "blockquote",
+          children: [
+            {
+              type: "p",
+              children: [
+                {
+                  text: "Why would I want my eng to spend time building a ",
+                },
+                { text: "new CRM", bold: true },
+                { text: " from scratch? No way." },
+              ],
+            },
+            {
+              type: "p",
+              children: [{ text: "-Series B founder/CEO" }],
+            },
+          ],
+        },
+        {
+          id: "p2",
+          type: "p",
+          children: [{ text: "Founders repeat this objection every week." }],
+        },
+      ],
+      "Multi-Paragraph Blockquote Draft",
+    );
+
+    await page.goto(`/d/${doc.id}`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // Propose replacing the hyphen attribution with an em dash via diff review (Cmd+Enter)
+    const composer = page.getByLabel("Message input");
+    await composer.fill(
+      'Please replace "-Series B founder/CEO" with "—Series B founder/CEO".',
+    );
+    await composer.press("Meta+Enter");
+
+    const reviewPaper = page.getByTestId("proposal-review-paper");
+    await expect(reviewPaper).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("proposal-review-bar")).toContainText(
+      "1 of 1 change to review",
+    );
+    await expect(reviewPaper.locator("blockquote p")).toHaveCount(2);
+    await expect(
+      reviewPaper.locator('[data-review-diff="removed"]'),
+    ).toHaveText("-");
+    await expect(
+      reviewPaper.locator('[data-review-diff="added"]'),
+    ).toHaveText("—");
+
+    // Accept the review hunk and verify exact Plate tree structure (2 <p> children, no stray text leaf)
+    await page.getByTestId("review-hunk-accept").click();
+    await expect(reviewPaper).toHaveCount(0);
+
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      expect(value).toHaveLength(2);
+      expect(value[0]).toMatchObject({
+        id: "q1",
+        type: "blockquote",
+        children: [
+          {
+            type: "p",
+            children: [
+              {
+                text: "Why would I want my eng to spend time building a ",
+              },
+              { text: "new CRM", bold: true },
+              { text: " from scratch? No way." },
+            ],
+          },
+          {
+            type: "p",
+            children: [{ text: "—Series B founder/CEO" }],
+          },
+        ],
+      });
+    }).toPass({ timeout: 10_000 });
+  });
+
+  test("allows editing links and prose in non-pending blocks during diff review while keeping pending hunks locked", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "p1",
+          type: "p",
+          children: [{ text: "We are entering a playful DJ remix phase." }],
+        },
+        {
+          id: "p2",
+          type: "p",
+          children: [
+            { text: "Read our " },
+            {
+              type: "a",
+              url: "https://example.com/old",
+              children: [{ text: "launch notes" }],
+            },
+            { text: " for context." },
+          ],
+        },
+        {
+          id: "p3",
+          type: "p",
+          children: [
+            { text: "Later on, that DJ remix energy defines the scene." },
+          ],
+        },
+      ],
+      "Editable Review Draft",
+    );
+
+    await page.goto(`/d/${doc.id}`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const composer = page.getByLabel("Message input");
+    await composer.fill('Please replace all "DJ remix" with "SoundCloud era".');
+    await composer.press("Meta+Enter");
+
+    const reviewPaper = page.getByTestId("proposal-review-paper");
+    await expect(reviewPaper).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("proposal-review-bar")).toContainText(
+      "2 of 2 changes to review",
+    );
+
+    // 1. Edit a link inside the unchanged middle paragraph while 2 hunks are still pending
+    await reviewPaper
+      .locator('a[href="https://example.com/old"]')
+      .click();
+    await expect(page.getByTestId("link-preview-bar")).toBeVisible();
+    await page.getByRole("button", { name: "Edit link" }).click();
+    await expect(page.getByTestId("link-popover")).toBeVisible();
+    await page.getByTestId("link-url-input").fill("https://example.com/new");
+    await page.getByTestId("link-text-input").fill("release notes");
+    await page.getByTestId("link-apply-button").click();
+
+    await expect(
+      reviewPaper.locator('a[href="https://example.com/new"]'),
+    ).toHaveText("release notes");
+
+    // 2. Pending hunk #1 stays locked against boundary Backspace from paragraph #2
+    const unchangedPara = reviewPaper.locator("p", { hasText: "Read our" });
+    await unchangedPara.click({ position: { x: 4, y: 10 } });
+    await page.keyboard.press("Meta+ArrowLeft");
+    await page.keyboard.press("Backspace");
+    await expect(page.locator("[data-review-hunk-id]")).toHaveCount(2);
+    await expect(unchangedPara).toContainText("Read our release notes for context.");
+
+    // 3. Approve hunk #1 -> it immediately becomes editable prose (even with 'y'/'n' keys!)
+    await page.getByTestId("review-hunk-accept").click();
+    await expect(page.getByTestId("proposal-review-bar")).toContainText(
+      "1 of 2 changes to review",
+    );
+    await expect(page.getByTestId("review-reject-all")).toHaveText(
+      "Reject remaining",
+    );
+
+    const approvedPara = reviewPaper.locator("p").first();
+    await expect(approvedPara).toContainText(
+      "We are entering a playful SoundCloud era phase.",
+    );
+    await approvedPara.click({ position: { x: 4, y: 10 } });
+    await page.keyboard.press("Meta+ArrowLeft");
+    await page.keyboard.type("Yes! ");
+    await expect(approvedPara).toContainText(
+      "Yes! We are entering a playful SoundCloud era phase.",
+    );
+
+    // Esc blurs typing back to review navigation without exiting review mode
+    await page.keyboard.press("Escape");
+    await expect(reviewPaper).toBeVisible();
+
+    // 4. Review Undo reverts hunk #1 back to pending (wiping "Yes! ") while keeping our link edit in p2
+    await page.getByTestId("review-undo").click();
+    await expect(page.getByTestId("proposal-review-bar")).toContainText(
+      "2 of 2 changes to review",
+    );
+    await expect(
+      reviewPaper.locator('a[href="https://example.com/new"]'),
+    ).toHaveText("release notes");
+
+    // 5. Re-accept hunk #1 via `y`, tweak it again, blur with Esc, then click Reject remaining
+    await page.keyboard.press("y");
+    await expect(page.getByTestId("proposal-review-bar")).toContainText(
+      "1 of 2 changes to review",
+    );
+    const reapprovedPara = reviewPaper.locator("p").first();
+    await reapprovedPara.click({ position: { x: 4, y: 10 } });
+    await page.keyboard.press("Meta+ArrowLeft");
+    await page.keyboard.type("Confirmed: ");
+    await page.keyboard.press("Escape");
+
+    await page.getByTestId("review-reject-all").click();
+    await expect(reviewPaper).toHaveCount(0);
+
+    // Verify all edits (accepted+tweaked p1, updated link in p2, rejected p3) persisted cleanly
+    await expect(async () => {
+      const value = await getEditorValue(page);
+      const serialized = JSON.stringify(value);
+      expect(serialized).not.toContain("reviewHunkId");
+      expect(serialized).not.toContain("reviewDecidedHunkId");
+      expect(serialized).not.toContain("reviewSyntheticTrailing");
+      expect(getNodeText(value)).toContain(
+        "Confirmed: We are entering a playful SoundCloud era phase.",
+      );
+      expect(getNodeText(value)).toContain("Read our release notes for context.");
+      expect(getNodeText(value)).toContain("that DJ remix energy defines the scene.");
+    }).toPass({ timeout: 10_000 });
+
+    await expect(
+      page
+        .getByTestId("plate-editor")
+        .locator('a[href="https://example.com/new"]'),
+    ).toHaveText("release notes");
+
+    await expect(page.getByTestId("save-status")).toHaveText("Saved", {
+      timeout: 10_000,
+    });
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const persistedText = getNodeText(await getEditorValue(page));
+    expect(persistedText).toContain(
+      "Confirmed: We are entering a playful SoundCloud era phase.",
+    );
+    expect(persistedText).toContain("Read our release notes for context.");
+    expect(persistedText).toContain("that DJ remix energy defines the scene.");
+    await expect(
+      page
+        .getByTestId("plate-editor")
+        .locator('a[href="https://example.com/new"]'),
+    ).toHaveText("release notes");
+  });
 });

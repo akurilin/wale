@@ -204,7 +204,7 @@ function toAssistantBlock(block: PlateBlock): AssistantDocumentBlock {
   const summary: AssistantDocumentBlock = {
     id: block.id,
     type: block.type,
-    text: getNodeText(block),
+    text: getEditableBlockText(block),
   };
 
   if (block.listStyleType) {
@@ -682,23 +682,370 @@ function updateLinkInChildren(
   };
 }
 
-/**
- * Returns the leaf-bearing `children` container for a text block.
- * Handles both flat blocks (`blockquote > text`) and wrapped blocks
- * (`blockquote > p > text`) produced by Plate's `> ` markdown input rule.
- */
-function getEditableContainer(block: PlateBlock): {
+const BLOCKQUOTE_PARAGRAPH_SEP = "\n\n";
+
+type BlockquoteParagraph = {
+  type: string;
   children: PlateBlock["children"];
-} {
-  if (
-    block.type === "blockquote" &&
-    block.children.length === 1 &&
-    !isTextLeaf(block.children[0]) &&
-    block.children[0].type === "p"
-  ) {
-    return block.children[0] as unknown as { children: PlateBlock["children"] };
+  [key: string]: unknown;
+};
+
+type ParagraphRange = {
+  para: BlockquoteParagraph;
+  start: number;
+  end: number;
+  length: number;
+};
+
+function isNestedBlockChild(node: unknown): node is BlockquoteParagraph {
+  return (
+    typeof node === "object" &&
+    node !== null &&
+    !isTextLeaf(node) &&
+    "type" in node &&
+    (node as { type?: unknown }).type !== "a" &&
+    "children" in node &&
+    Array.isArray((node as { children?: unknown }).children)
+  );
+}
+
+function isParagraphWrappedBlockquote(block: PlateBlock): boolean {
+  return block.type === "blockquote" && block.children.some(isNestedBlockChild);
+}
+
+/**
+ * Extracts normalized `<p>` containers from a paragraph-wrapped blockquote
+ * (`blockquote > [p, ...]`). Any stray direct inline leaves alongside `<p>`
+ * elements (e.g. from older edits) are grouped into `<p>` wrappers so reads
+ * and writes always maintain valid Slate block structure.
+ */
+function getBlockquoteParagraphs(block: PlateBlock): BlockquoteParagraph[] {
+  const paragraphs: BlockquoteParagraph[] = [];
+  let pendingInlines: PlateBlock["children"] = [];
+
+  const flushPending = () => {
+    if (pendingInlines.length === 0) return;
+    if (pendingInlines.some((node) => getNodeText(node).length > 0)) {
+      paragraphs.push({ type: "p", children: pendingInlines });
+    }
+    pendingInlines = [];
+  };
+
+  for (const child of block.children) {
+    if (isNestedBlockChild(child)) {
+      flushPending();
+      paragraphs.push(child);
+    } else {
+      pendingInlines.push(child);
+    }
   }
-  return block;
+  flushPending();
+
+  return paragraphs.length > 0
+    ? paragraphs
+    : [{ type: "p", children: [{ text: "" }] }];
+}
+
+function getEditableBlockText(block: PlateBlock): string {
+  if (isParagraphWrappedBlockquote(block)) {
+    return getBlockquoteParagraphs(block)
+      .map((para) => getNodeText(para))
+      .join(BLOCKQUOTE_PARAGRAPH_SEP);
+  }
+  return getNodeText(block);
+}
+
+function computeParagraphRanges(
+  paragraphs: BlockquoteParagraph[],
+): ParagraphRange[] {
+  const ranges: ParagraphRange[] = [];
+  let cursor = 0;
+  for (const para of paragraphs) {
+    const length = getNodeText(para).length;
+    ranges.push({ para, start: cursor, end: cursor + length, length });
+    cursor += length + BLOCKQUOTE_PARAGRAPH_SEP.length;
+  }
+  return ranges;
+}
+
+function locateParagraphOffset(
+  ranges: ParagraphRange[],
+  offset: number,
+  side: "start" | "end",
+): { paraIdx: number; localOffset: number; sepText: string } {
+  for (let i = 0; i < ranges.length; i++) {
+    const range = ranges[i];
+    if (offset <= range.end) {
+      return {
+        paraIdx: i,
+        localOffset: Math.max(0, offset - range.start),
+        sepText: "",
+      };
+    }
+    if (i < ranges.length - 1 && offset < ranges[i + 1].start) {
+      if (side === "start") {
+        return {
+          paraIdx: i,
+          localOffset: range.length,
+          sepText: BLOCKQUOTE_PARAGRAPH_SEP.slice(0, offset - range.end),
+        };
+      }
+      return {
+        paraIdx: i + 1,
+        localOffset: 0,
+        sepText: BLOCKQUOTE_PARAGRAPH_SEP.slice(offset - range.end),
+      };
+    }
+  }
+
+  const lastIdx = ranges.length - 1;
+  return {
+    paraIdx: lastIdx,
+    localOffset: ranges[lastIdx].length,
+    sepText: "",
+  };
+}
+
+function combineInlineChildren(
+  left: PlateBlock["children"],
+  right: PlateBlock["children"],
+): PlateBlock["children"] {
+  const flatLeft = flattenInlineSegments(left);
+  const flatRight = flattenInlineSegments(right);
+  if (flatLeft && flatRight) {
+    return rebuildInlineChildren([...flatLeft, ...flatRight]);
+  }
+  return normalizeLeaves([...left, ...right]);
+}
+
+function replaceRangeInBlock(
+  block: PlateBlock,
+  editStart: number,
+  editEnd: number,
+  replacement: string,
+): void {
+  if (!isParagraphWrappedBlockquote(block)) {
+    block.children = replaceRangePreservingMarks(
+      block.children,
+      editStart,
+      editEnd,
+      replacement,
+    );
+    return;
+  }
+
+  const paragraphs = getBlockquoteParagraphs(block);
+  const ranges = computeParagraphRanges(paragraphs);
+  const startLoc = locateParagraphOffset(ranges, editStart, "start");
+  const endLoc = locateParagraphOffset(ranges, editEnd, "end");
+  const effectiveReplacement = `${startLoc.sepText}${replacement.replace(/\r\n/g, "\n")}${endLoc.sepText}`;
+  const parts = effectiveReplacement.split(BLOCKQUOTE_PARAGRAPH_SEP);
+
+  if (startLoc.paraIdx === endLoc.paraIdx && parts.length === 1) {
+    const para = paragraphs[startLoc.paraIdx];
+    para.children = replaceRangePreservingMarks(
+      para.children,
+      startLoc.localOffset,
+      endLoc.localOffset,
+      parts[0],
+    );
+    block.children = paragraphs as PlateBlock["children"];
+    return;
+  }
+
+  const firstRange = ranges[startLoc.paraIdx];
+  const lastRange = ranges[endLoc.paraIdx];
+  const nextParagraphs: BlockquoteParagraph[] = [];
+
+  if (parts.length === 1) {
+    const leftChildren = replaceRangePreservingMarks(
+      firstRange.para.children,
+      startLoc.localOffset,
+      firstRange.length,
+      parts[0],
+    );
+    const rightChildren =
+      endLoc.localOffset < lastRange.length
+        ? replaceRangePreservingMarks(
+            lastRange.para.children,
+            0,
+            endLoc.localOffset,
+            "",
+          )
+        : [];
+    nextParagraphs.push({
+      ...firstRange.para,
+      children: combineInlineChildren(leftChildren, rightChildren),
+    });
+  } else {
+    nextParagraphs.push({
+      ...firstRange.para,
+      children: replaceRangePreservingMarks(
+        firstRange.para.children,
+        startLoc.localOffset,
+        firstRange.length,
+        parts[0],
+      ),
+    });
+
+    for (let i = 1; i < parts.length - 1; i++) {
+      nextParagraphs.push({
+        type: "p",
+        children: [{ text: parts[i] }],
+      });
+    }
+
+    const lastPart = parts[parts.length - 1];
+    const lastParaBase: BlockquoteParagraph =
+      startLoc.paraIdx === endLoc.paraIdx
+        ? (({ id: _dupId, ...rest }) => rest as BlockquoteParagraph)(
+            lastRange.para,
+          )
+        : lastRange.para;
+    nextParagraphs.push({
+      ...lastParaBase,
+      children: replaceRangePreservingMarks(
+        lastRange.para.children,
+        0,
+        endLoc.localOffset,
+        lastPart,
+      ),
+    });
+  }
+
+  paragraphs.splice(
+    startLoc.paraIdx,
+    endLoc.paraIdx - startLoc.paraIdx + 1,
+    ...nextParagraphs,
+  );
+  block.children = paragraphs as PlateBlock["children"];
+}
+
+function replaceTextInBlock(
+  block: PlateBlock,
+  oldText: string,
+  newText: string,
+): void {
+  if (!isParagraphWrappedBlockquote(block)) {
+    block.children = replaceTextPreservingMarks(
+      block.children,
+      oldText,
+      newText,
+    );
+    return;
+  }
+
+  if (newText.length === 0) {
+    block.children = [
+      { type: "p", children: [{ text: "" }] },
+    ] as PlateBlock["children"];
+    return;
+  }
+
+  if (oldText === newText) {
+    block.children = getBlockquoteParagraphs(block) as PlateBlock["children"];
+    return;
+  }
+
+  let prefixLen = 0;
+  const minLen = Math.min(oldText.length, newText.length);
+  while (prefixLen < minLen && oldText[prefixLen] === newText[prefixLen]) {
+    prefixLen++;
+  }
+
+  let suffixLen = 0;
+  const maxSuffix = Math.min(
+    oldText.length - prefixLen,
+    newText.length - prefixLen,
+  );
+  while (
+    suffixLen < maxSuffix &&
+    oldText[oldText.length - 1 - suffixLen] ===
+      newText[newText.length - 1 - suffixLen]
+  ) {
+    suffixLen++;
+  }
+
+  replaceRangeInBlock(
+    block,
+    prefixLen,
+    oldText.length - suffixLen,
+    newText.slice(prefixLen, newText.length - suffixLen),
+  );
+}
+
+function applyMarksToBlock(
+  block: PlateBlock,
+  from: number,
+  to: number,
+  addedMarks: Record<string, true>,
+): void {
+  if (!isParagraphWrappedBlockquote(block)) {
+    block.children = applyMarksToChildren(block.children, from, to, addedMarks);
+    return;
+  }
+
+  const paragraphs = getBlockquoteParagraphs(block);
+  const ranges = computeParagraphRanges(paragraphs);
+  for (const range of ranges) {
+    if (range.end <= from || range.start >= to) continue;
+    const localFrom = Math.max(from, range.start) - range.start;
+    const localTo = Math.min(to, range.end) - range.start;
+    if (localTo > localFrom) {
+      range.para.children = applyMarksToChildren(
+        range.para.children,
+        localFrom,
+        localTo,
+        addedMarks,
+      );
+    }
+  }
+  block.children = paragraphs as PlateBlock["children"];
+}
+
+function updateLinkInBlock(
+  block: PlateBlock,
+  from: number,
+  to: number,
+  url: string | undefined,
+): { hadLinkInRange: boolean } | null {
+  if (!isParagraphWrappedBlockquote(block)) {
+    const updated = updateLinkInChildren(block.children, from, to, url);
+    if (!updated) return null;
+    block.children = updated.children;
+    return { hadLinkInRange: updated.hadLinkInRange };
+  }
+
+  const paragraphs = getBlockquoteParagraphs(block);
+  const ranges = computeParagraphRanges(paragraphs);
+  const pendingUpdates: Array<{
+    para: BlockquoteParagraph;
+    children: PlateBlock["children"];
+  }> = [];
+  let hadLinkInRange = false;
+
+  for (const range of ranges) {
+    if (range.end <= from || range.start >= to) continue;
+    const localFrom = Math.max(from, range.start) - range.start;
+    const localTo = Math.min(to, range.end) - range.start;
+    if (localTo <= localFrom) continue;
+
+    const updated = updateLinkInChildren(
+      range.para.children,
+      localFrom,
+      localTo,
+      url,
+    );
+    if (!updated) return null;
+    hadLinkInRange = hadLinkInRange || updated.hadLinkInRange;
+    pendingUpdates.push({ para: range.para, children: updated.children });
+  }
+
+  for (const update of pendingUpdates) {
+    update.para.children = update.children;
+  }
+  block.children = paragraphs as PlateBlock["children"];
+  return { hadLinkInRange };
 }
 
 function findBlock(doc: PlateValue, blockId: string): PlateBlock | undefined {
@@ -726,7 +1073,7 @@ function applyOperation(
         };
       }
 
-      const currentText = getNodeText(block);
+      const currentText = getEditableBlockText(block);
       const occurrence = op.occurrence ?? 1;
       const match = findSubstringOccurrence(currentText, op.target, occurrence);
       if (!match) {
@@ -778,13 +1125,7 @@ function applyOperation(
         op.replacement.length - suffixLen,
       );
 
-      const container = getEditableContainer(block);
-      container.children = replaceRangePreservingMarks(
-        container.children,
-        editStart,
-        editEnd,
-        innerReplacement,
-      );
+      replaceRangeInBlock(block, editStart, editEnd, innerReplacement);
       return { ok: true, touchedIds: [block.id] };
     }
 
@@ -797,7 +1138,7 @@ function applyOperation(
         };
       }
 
-      const currentText = getNodeText(block);
+      const currentText = getEditableBlockText(block);
       if (currentText !== op.expectedText) {
         return {
           ok: false,
@@ -805,17 +1146,13 @@ function applyOperation(
         };
       }
 
-      const container = getEditableContainer(block);
-      container.children = replaceTextPreservingMarks(
-        container.children,
-        currentText,
-        op.newText,
-      );
+      replaceTextInBlock(block, currentText, op.newText);
       return { ok: true, touchedIds: [block.id] };
     }
 
     case "set_block_type": {
-      const block = findBlock(doc, op.blockId);
+      const idx = doc.findIndex((candidate) => candidate.id === op.blockId);
+      const block = idx >= 0 ? doc[idx] : undefined;
       if (!block || !EDITABLE_TEXT_BLOCK_TYPES.has(block.type)) {
         return {
           ok: false,
@@ -823,12 +1160,23 @@ function applyOperation(
         };
       }
 
-      if (op.blockType !== "blockquote") {
-        const container = getEditableContainer(block);
-        if (container !== block) {
-          block.children = container.children;
+      if (op.blockType !== "blockquote" && isParagraphWrappedBlockquote(block)) {
+        const paragraphs = getBlockquoteParagraphs(block);
+        if (paragraphs.length === 1) {
+          block.children = paragraphs[0].children;
+          block.type = op.blockType;
+          return { ok: true, touchedIds: [block.id] };
         }
+
+        const unwrapped: PlateBlock[] = paragraphs.map((para, paraIdx) => ({
+          id: paraIdx === 0 ? block.id : generateBlockId(),
+          type: op.blockType,
+          children: para.children,
+        }));
+        doc.splice(idx, 1, ...unwrapped);
+        return { ok: true, touchedIds: unwrapped.map((item) => item.id) };
       }
+
       block.type = op.blockType;
       return { ok: true, touchedIds: [block.id] };
     }
@@ -842,7 +1190,7 @@ function applyOperation(
         };
       }
 
-      const blockText = getNodeText(block);
+      const blockText = getEditableBlockText(block);
       if (
         !Number.isInteger(op.from) ||
         !Number.isInteger(op.to) ||
@@ -856,13 +1204,7 @@ function applyOperation(
         };
       }
 
-      const container = getEditableContainer(block);
-      container.children = applyMarksToChildren(
-        container.children,
-        op.from,
-        op.to,
-        { [op.mark]: true },
-      );
+      applyMarksToBlock(block, op.from, op.to, { [op.mark]: true });
       return { ok: true, touchedIds: [block.id] };
     }
 
@@ -883,7 +1225,7 @@ function applyOperation(
         };
       }
 
-      const blockText = getNodeText(block);
+      const blockText = getEditableBlockText(block);
       const occurrence = op.occurrence ?? 1;
       const match = findSubstringOccurrence(blockText, op.text, occurrence);
       if (!match) {
@@ -893,9 +1235,8 @@ function applyOperation(
         };
       }
 
-      const container = getEditableContainer(block);
-      const updated = updateLinkInChildren(
-        container.children,
+      const updated = updateLinkInBlock(
+        block,
         match.from,
         match.to,
         normalizedUrl,
@@ -907,7 +1248,6 @@ function applyOperation(
         };
       }
 
-      container.children = updated.children;
       return { ok: true, touchedIds: [block.id] };
     }
 
@@ -920,7 +1260,7 @@ function applyOperation(
         };
       }
 
-      const blockText = getNodeText(block);
+      const blockText = getEditableBlockText(block);
       const occurrence = op.occurrence ?? 1;
       const match = findSubstringOccurrence(blockText, op.text, occurrence);
       if (!match) {
@@ -930,9 +1270,8 @@ function applyOperation(
         };
       }
 
-      const container = getEditableContainer(block);
-      const updated = updateLinkInChildren(
-        container.children,
+      const updated = updateLinkInBlock(
+        block,
         match.from,
         match.to,
         undefined,
@@ -950,7 +1289,6 @@ function applyOperation(
         };
       }
 
-      container.children = updated.children;
       return { ok: true, touchedIds: [block.id] };
     }
 
@@ -1006,6 +1344,57 @@ function applyOperation(
           ok: false,
           conflict: `Block "${op.blockId}" cannot be split.`,
         };
+      }
+
+      if (isParagraphWrappedBlockquote(block)) {
+        if (typeof op.at === "number") {
+          const fullText = getEditableBlockText(block);
+          if (!Number.isInteger(op.at) || op.at <= 0 || op.at >= fullText.length) {
+            return {
+              ok: false,
+              conflict: `Split offset ${op.at} is out of bounds for block "${op.blockId}".`,
+            };
+          }
+
+          const first = structuredClone(block);
+          const second = structuredClone(block);
+          second.id = generateBlockId();
+          replaceRangeInBlock(first, op.at, fullText.length, "");
+          replaceRangeInBlock(second, 0, op.at, "");
+          doc.splice(idx, 1, first, second);
+          return { ok: true, touchedIds: [first.id, second.id] };
+        }
+
+        const paragraphs = getBlockquoteParagraphs(block);
+        if (paragraphs.length > 1) {
+          const splitBlocks: PlateBlock[] = paragraphs.map((para, paraIdx) => ({
+            id: paraIdx === 0 ? block.id : generateBlockId(),
+            type: "blockquote",
+            children: [para] as PlateBlock["children"],
+          }));
+          doc.splice(idx, 1, ...splitBlocks);
+          return {
+            ok: true,
+            touchedIds: splitBlocks.map((piece) => piece.id),
+          };
+        }
+
+        const singleSplit = splitElementOnBlankLines(
+          paragraphs[0] as unknown as PlateBlock,
+        );
+        if (singleSplit.length <= 1) {
+          return {
+            ok: false,
+            conflict: `Block "${op.blockId}" has no blank lines to split on.`,
+          };
+        }
+        const splitBlocks: PlateBlock[] = singleSplit.map((para, paraIdx) => ({
+          id: paraIdx === 0 ? block.id : generateBlockId(),
+          type: "blockquote",
+          children: [para] as PlateBlock["children"],
+        }));
+        doc.splice(idx, 1, ...splitBlocks);
+        return { ok: true, touchedIds: splitBlocks.map((piece) => piece.id) };
       }
 
       if (typeof op.at === "number") {
@@ -1236,39 +1625,57 @@ function extractCommentAnchors(
 
   for (const block of doc) {
     const seenInBlock = new Set<string>();
-    const walk = (nodes: unknown[]) => {
-      for (const node of nodes) {
-        if (!node || typeof node !== "object") continue;
-        if (isTextLeaf(node)) {
-          if (node.text.length === 0) continue;
-          for (const [key, value] of Object.entries(node)) {
-            if (
-              key.startsWith("comment_") &&
-              key !== "comment_draft" &&
-              value === true
-            ) {
-              const commentId = key.slice("comment_".length);
-              let entry = anchors.get(commentId);
-              if (!entry) {
-                entry = { blockIds: [], textParts: [] };
-                anchors.set(commentId, entry);
-              }
-              if (!seenInBlock.has(commentId)) {
-                if (entry.blockIds.length > 0) {
+    const walkSegment = (nodes: unknown[], isSubsequentParagraph: boolean) => {
+      const seenInSegment = new Set<string>();
+      const walk = (items: unknown[]) => {
+        for (const node of items) {
+          if (!node || typeof node !== "object") continue;
+          if (isTextLeaf(node)) {
+            if (node.text.length === 0) continue;
+            for (const [key, value] of Object.entries(node)) {
+              if (
+                key.startsWith("comment_") &&
+                key !== "comment_draft" &&
+                value === true
+              ) {
+                const commentId = key.slice("comment_".length);
+                let entry = anchors.get(commentId);
+                if (!entry) {
+                  entry = { blockIds: [], textParts: [] };
+                  anchors.set(commentId, entry);
+                }
+                if (!seenInBlock.has(commentId)) {
+                  if (entry.blockIds.length > 0) {
+                    entry.textParts.push("\n\n");
+                  }
+                  entry.blockIds.push(block.id);
+                  seenInBlock.add(commentId);
+                } else if (
+                  isSubsequentParagraph &&
+                  !seenInSegment.has(commentId)
+                ) {
                   entry.textParts.push("\n\n");
                 }
-                entry.blockIds.push(block.id);
-                seenInBlock.add(commentId);
+                seenInSegment.add(commentId);
+                entry.textParts.push(node.text);
               }
-              entry.textParts.push(node.text);
             }
+          } else if ("children" in node && Array.isArray(node.children)) {
+            walk(node.children);
           }
-        } else if ("children" in node && Array.isArray(node.children)) {
-          walk(node.children);
         }
-      }
+      };
+      walk(nodes);
     };
-    walk(block.children);
+
+    if (isParagraphWrappedBlockquote(block)) {
+      const paragraphs = getBlockquoteParagraphs(block);
+      paragraphs.forEach((para, paraIdx) => {
+        walkSegment(para.children, paraIdx > 0);
+      });
+    } else {
+      walkSegment(block.children, false);
+    }
   }
 
   return anchors;
@@ -1368,7 +1775,7 @@ export async function addCommentForAssistant(
       };
     }
 
-    const blockText = getNodeText(block);
+    const blockText = getEditableBlockText(block);
     const occurrence = input.occurrence ?? 1;
     const match = findSubstringOccurrence(
       blockText,
@@ -1386,16 +1793,10 @@ export async function addCommentForAssistant(
     }
 
     const commentId = generateCommentId();
-    const container = getEditableContainer(block);
-    container.children = applyMarksToChildren(
-      container.children,
-      match.from,
-      match.to,
-      {
-        comment: true,
-        [`comment_${commentId}`]: true,
-      },
-    );
+    applyMarksToBlock(block, match.from, match.to, {
+      comment: true,
+      [`comment_${commentId}`]: true,
+    });
 
     const created = await createComment({
       id: commentId,

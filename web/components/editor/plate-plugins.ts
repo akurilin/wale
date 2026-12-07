@@ -863,3 +863,13 @@ export const waleEditorPlugins = [
   ExitBreakPlugin,
   TrailingBlockPlugin.configure({ options: { type: KEYS.p } }),
 ];
+
+/**
+ * Editable Plate plugin kit for diff review mode: shares Wale's full prose,
+ * formatting, hyperlink, list, comment-mark, paste, and shortcut plugins while
+ * omitting transient agent-edit flash and blurred-selection decorations.
+ */
+export const waleReviewBasePlugins = waleEditorPlugins.filter(
+  (plugin) =>
+    plugin !== AgentEditFlashPlugin && plugin !== BlurredSelectionPlugin,
+);

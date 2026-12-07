@@ -26,6 +26,7 @@ import {
   useEventEditorValue,
 } from "platejs/react";
 import { getLinkAbove } from "@/lib/document/link-utils";
+import { rangeTouchesPendingHunk } from "@/lib/document/review-hunks";
 import { cn } from "@/lib/utils";
 import { useCommentInteraction } from "./comment-context";
 import { useLinkPopover } from "./link-popover";
@@ -55,10 +56,15 @@ export function FloatingToolbar() {
   const commentInteraction = useCommentInteraction();
   const linkPopover = useLinkPopover();
 
+  const touchesPendingHunk = useEditorSelector(
+    (ed) => rangeTouchesPendingHunk(ed, ed.selection),
+    [],
+  );
+
   const floatingToolbarState = useFloatingToolbarState({
     editorId,
     focusedEditorId,
-    hideToolbar: Boolean(linkPopover?.isOpen),
+    hideToolbar: Boolean(linkPopover?.isOpen) || touchesPendingHunk,
     floatingOptions: {
       placement: "top",
       middleware: [offset(10), flip({ padding: 12 })],

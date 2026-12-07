@@ -185,6 +185,14 @@ export function LinkElement(props: PlateElementProps) {
  */
 export function CommentLeaf(props: PlateLeafProps) {
   const interaction = useCommentInteraction();
+  if (
+    interaction &&
+    !interaction.commentsInteractive &&
+    interaction.openCommentIds.size === 0
+  ) {
+    return <PlateLeaf {...props} />;
+  }
+
   const leaf = props.leaf as TText & Record<string, unknown>;
   const draftKey = getDraftCommentKey();
   const isDraft = Boolean(leaf[draftKey]);

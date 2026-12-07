@@ -41,7 +41,7 @@ const EMPTY_COMMENT_IDS: ReadonlySet<string> = new Set();
  * preserves existing comment marks in the Plate document without rendering
  * highlights or exposing the Comment toolbar button.
  */
-const HIDDEN_COMMENTS_INTERACTION: CommentInteractionContextValue = {
+export const HIDDEN_COMMENTS_INTERACTION: CommentInteractionContextValue = {
   commentsInteractive: false,
   activeCommentId: null,
   hoveredCommentId: null,

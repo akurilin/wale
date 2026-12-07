@@ -156,7 +156,7 @@ export function FeedbackPageClient({
   const [payload, setPayload] =
     useState<DocumentFeedbackPayload>(initialPayload);
   const [selectedLinkId, setSelectedLinkId] = useState<string | "all">(
-    initialPayload.selectedSnapshot?.id ?? "all",
+    initialPayload.selectedSnapshot?.id ?? initialPayload.links[0]?.id ?? "all",
   );
   const [selectedAuthorId, setSelectedAuthorId] = useState<string | "all">(
     "all",
@@ -514,7 +514,9 @@ export function FeedbackPageClient({
           linkTarget !== "all" &&
           !next.links.some((l) => l.id === linkTarget)
         ) {
-          setSelectedLinkId(next.selectedSnapshot?.id ?? "all");
+          setSelectedLinkId(
+            next.selectedSnapshot?.id ?? next.links[0]?.id ?? "all",
+          );
         }
       } catch {
         // Ignore aborted or transient refresh failures
@@ -854,6 +856,7 @@ export function FeedbackPageClient({
           {payload.links.map((link) => {
             const isSelected = selectedLinkId === link.id;
             const isRevoked = link.revokedAt !== null;
+            const isLocked = link.lockedAt !== null;
             return (
               <button
                 key={link.id}
@@ -883,8 +886,11 @@ export function FeedbackPageClient({
                   suppressHydrationWarning
                   className="text-[10px] text-muted-foreground"
                 >
-                  {formatDate(link.createdAt)}
-                  {isRevoked ? " · Revoked" : ""}
+                  {isLocked
+                    ? `Locked ${formatDate(link.lockedAt!)}${isRevoked ? " · Revoked" : ""}`
+                    : isRevoked
+                      ? `${formatDate(link.createdAt)} · Revoked`
+                      : `${formatDate(link.createdAt)} · Live`}
                 </span>
               </button>
             );
@@ -893,6 +899,9 @@ export function FeedbackPageClient({
       </div>
     </aside>
   );
+
+  const selectedLink =
+    selectedLinkId !== "all" ? linkById.get(selectedLinkId) ?? null : null;
 
   const showingSnapshot =
     selectedLinkId !== "all" &&
@@ -1286,9 +1295,9 @@ export function FeedbackPageClient({
                 No review links yet
               </h2>
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                Share a locked, read-only copy of this article with reviewers.
-                Each reviewer gets their own private comment space, and all
-                their notes appear here for you to review.
+                Share a read-only link for this article with reviewers. It stays
+                live until the first comment locks it in place, and all
+                reviewers&rsquo; notes appear here for you to review.
               </p>
               <button
                 type="button"
@@ -1320,7 +1329,7 @@ export function FeedbackPageClient({
                       className="font-medium text-foreground"
                     >
                       {payload.selectedSnapshot.label ||
-                        formatDate(payload.selectedSnapshot.createdAt)}
+                        formatDate(payload.selectedSnapshot.lockedAt)}
                     </strong>
                     {payload.selectedSnapshot.revokedAt ? " (Revoked)" : ""}
                   </span>
@@ -1339,7 +1348,7 @@ export function FeedbackPageClient({
               </div>
 
               <ReadOnlyFeedbackPaper
-                snapshotKey={payload.selectedSnapshot.id}
+                snapshotKey={`${payload.selectedSnapshot.id}:${payload.selectedSnapshot.sourceRev}`}
                 doc={payload.selectedSnapshot.snapshotDoc}
                 mode="owner"
                 compact={compact}
@@ -1361,6 +1370,29 @@ export function FeedbackPageClient({
                 onDelete={handleDelete}
                 canvasRef={reviewCanvasRef}
               />
+            </div>
+          ) : selectedLink && selectedLink.lockedAt === null ? (
+            <div
+              data-testid={
+                selectedLink.revokedAt
+                  ? "feedback-revoked-unlocked-state"
+                  : "feedback-live-unlocked-state"
+              }
+              className="mx-auto flex max-w-md flex-col items-center justify-center py-20 text-center"
+            >
+              <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                <Link2 className="size-5" />
+              </div>
+              <h2 className="text-base font-semibold text-foreground">
+                {selectedLink.revokedAt
+                  ? "Revoked before feedback"
+                  : "Live review link — waiting for feedback"}
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                {selectedLink.revokedAt
+                  ? "This link was revoked before any reviewer commented, so no snapshot was locked."
+                  : "Reviewers see your latest saved draft whenever they open this link. The snapshot locks automatically once someone posts the first comment."}
+              </p>
             </div>
           ) : (
             /* All snapshots cross-link inbox feed */

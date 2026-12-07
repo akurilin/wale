@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { getBlockPlainText } from "@/lib/document/agent-edit-diff";
+import { canonicalJsonString } from "@/lib/document/canonical-json";
 import { normalizeLinkUrl } from "@/lib/document/link-utils";
 import {
   createEmptyDocument,
-  generateBlockId,
   isTextLeaf,
   normalizeDocument,
   type PlateBlock,
@@ -153,36 +154,45 @@ function sanitizeChildren(nodes: unknown[], depth = 0): PlateNode[] {
   return compactLeaves(out);
 }
 
+function deterministicSnapshotBlockId(seed: string): string {
+  return createHash("sha256").update(seed).digest("hex").slice(0, 10);
+}
+
+/**
+ * Canonical revision hash of the reviewer-visible public view (`title` +
+ * sanitized `doc`). Excludes private owner comment marks so owner triage never
+ * triggers false refresh banners, while catching title-only edits.
+ */
+export function getShareSnapshotRevision(
+  title: string,
+  sanitizedDoc: PlateValue,
+): string {
+  return createHash("sha256")
+    .update(canonicalJsonString({ title, doc: sanitizedDoc }))
+    .digest("hex");
+}
+
 /**
  * Constructs a clean, public snapshot Plate document strictly from an allowlist
  * of supported block types, content formatting marks, list attributes, and
  * validated hyperlinks. Strips all `comment` / `comment_*` marks and arbitrary
- * extra properties, and guarantees unique top-level block IDs.
+ * extra properties, and guarantees deterministic, unique top-level block IDs.
  */
 export function buildSanitizedSnapshotDoc(rawDoc: unknown): PlateValue {
   const normalized = normalizeDocument(rawDoc);
   const seenIds = new Set<string>();
   const blocks: PlateBlock[] = [];
 
-  for (const block of normalized) {
+  for (let index = 0; index < normalized.length; index++) {
+    const block = normalized[index];
     const type = ALLOWED_BLOCK_TYPES.has(block.type) ? block.type : "p";
-
-    let blockId =
-      typeof block.id === "string" && block.id.trim().length > 0
-        ? block.id.trim()
-        : generateBlockId();
-    while (seenIds.has(blockId)) {
-      blockId = generateBlockId();
-    }
-    seenIds.add(blockId);
+    const children =
+      type === "hr" ? [{ text: "" }] : sanitizeChildren(block.children, 1);
 
     const cleanBlock: PlateBlock = {
-      id: blockId,
+      id: "",
       type,
-      children:
-        type === "hr"
-          ? [{ text: "" }]
-          : sanitizeChildren(block.children, 1),
+      children,
     };
 
     if (
@@ -216,10 +226,31 @@ export function buildSanitizedSnapshotDoc(rawDoc: unknown): PlateValue {
       (cleanBlock as Record<string, unknown>).listStart = rawListStart;
     }
 
+    const rawId =
+      typeof block.id === "string" ? block.id.trim() : "";
+    let blockId =
+      rawId.length > 0 && rawId.length <= 64 && !seenIds.has(rawId)
+        ? rawId
+        : "";
+    if (!blockId) {
+      const contentFingerprint = canonicalJsonString(cleanBlock);
+      let attempt = 0;
+      do {
+        blockId = deterministicSnapshotBlockId(
+          `snap:${index}:${attempt}:${contentFingerprint}`,
+        );
+        attempt += 1;
+      } while (seenIds.has(blockId));
+    }
+    seenIds.add(blockId);
+    cleanBlock.id = blockId;
+
     blocks.push(cleanBlock);
   }
 
-  return blocks.length > 0 ? blocks : createEmptyDocument();
+  return blocks.length > 0
+    ? blocks
+    : createEmptyDocument(deterministicSnapshotBlockId("snap:empty"));
 }
 
 export type ValidateAnchorResult =

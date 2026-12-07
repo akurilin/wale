@@ -108,14 +108,13 @@ export function ShareLinksModal({
     setCreating(true);
     setError(null);
     try {
-      const expectedRevision = await onBeforeCreate?.();
+      await onBeforeCreate?.();
       const res = await fetch(`/api/share-links`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           docId,
           label: label.trim() || undefined,
-          ...(expectedRevision ? { expectedRevision } : {}),
         }),
       });
       const body = (await res.json()) as {
@@ -199,8 +198,9 @@ export function ShareLinksModal({
               Share for review — {docTitle}
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              Locks a read-only copy of the current draft. Reviewers enter their
-              name (no account needed) and each sees only their own comments.
+              Stays live with your latest saved edits until a reviewer posts the
+              first comment, then locks in place. Reviewers enter their name (no
+              account needed) and each sees only their own comments.
             </p>
           </div>
           <button
@@ -239,7 +239,7 @@ export function ShareLinksModal({
                 className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-[#129472] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Link2 className="size-3.5" />
-                {creating ? "Locking…" : "Create review link"}
+                {creating ? "Creating…" : "Create review link"}
               </button>
             </div>
           )}
@@ -259,19 +259,21 @@ export function ShareLinksModal({
             </p>
           ) : links.length === 0 ? (
             <p className="py-6 text-center text-xs text-muted-foreground">
-              No review links yet. Create one above to share a frozen copy of
-              this article.
+              No review links yet. Create one above to share a read-only link
+              for this article.
             </p>
           ) : (
             <ul data-testid="share-links-list" className="space-y-2.5">
               {links.map((link) => {
                 const isRevoked = link.revokedAt !== null;
+                const isLocked = link.lockedAt !== null;
                 const isCopied = copiedId === link.id;
                 return (
                   <li
                     key={link.id}
                     data-testid={`share-link-item-${link.id}`}
                     data-revoked={isRevoked}
+                    data-locked={isLocked}
                     className={cn(
                       "rounded-lg border border-border p-3",
                       isRevoked && "bg-muted/35 opacity-75",
@@ -281,32 +283,48 @@ export function ShareLinksModal({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="truncate text-xs font-medium text-foreground">
-                            {link.label || `Snapshot · ${formatTimestamp(link.createdAt)}`}
+                            {link.label || `Review link · ${formatTimestamp(link.createdAt)}`}
                           </span>
                           <span
                             className={cn(
                               "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
                               isRevoked
                                 ? "bg-muted text-muted-foreground"
-                                : "bg-[#E3F7F0] text-[#0E6E54]",
+                                : isLocked
+                                  ? "bg-[#EEF2FF] text-[#3647A8]"
+                                  : "bg-[#E3F7F0] text-[#0E6E54]",
                             )}
                           >
-                            {isRevoked ? "Revoked" : "Active"}
+                            {isRevoked ? "Revoked" : isLocked ? "Locked" : "Live"}
                           </span>
                         </div>
                         <p
                           suppressHydrationWarning
                           className="mt-0.5 text-[11px] text-muted-foreground"
                         >
-                          {formatTimestamp(link.createdAt)} ·{" "}
-                          {link.participantCount}{" "}
-                          {link.participantCount === 1
-                            ? "reviewer"
-                            : "reviewers"}{" "}
-                          · {link.openCount} open
-                          {link.resolvedCount > 0
-                            ? `, ${link.resolvedCount} resolved`
-                            : ""}
+                          {isLocked ? (
+                            <>
+                              Locked {formatTimestamp(link.lockedAt!)} ·{" "}
+                              {link.participantCount}{" "}
+                              {link.participantCount === 1
+                                ? "reviewer"
+                                : "reviewers"}{" "}
+                              · {link.openCount} open
+                              {link.resolvedCount > 0
+                                ? `, ${link.resolvedCount} resolved`
+                                : ""}
+                            </>
+                          ) : isRevoked ? (
+                            <>
+                              Created {formatTimestamp(link.createdAt)} · Revoked
+                              before feedback
+                            </>
+                          ) : (
+                            <>
+                              Created {formatTimestamp(link.createdAt)} · Waiting
+                              for first comment
+                            </>
+                          )}
                         </p>
                       </div>
 

@@ -9,7 +9,6 @@ import { MAX_LINK_LABEL_LENGTH } from "@/lib/share/types";
 const createShareLinkSchema = z.object({
   docId: z.string().min(4).max(64),
   label: z.string().max(MAX_LINK_LABEL_LENGTH).optional(),
-  expectedRevision: z.string().min(1).max(128).optional(),
 });
 
 /** Lists all share links for a document (`?docId=...`). */
@@ -38,9 +37,8 @@ export const GET = withAuth(async (req: Request) => {
   }
 });
 
-/** Creates a frozen read-only share snapshot for a document. */
+/** Creates a live review link for a document (locks on first reviewer comment). */
 export const POST = withAuth(async (req: Request) => {
-
   let rawBody: unknown;
   try {
     rawBody = await req.json();
@@ -57,26 +55,13 @@ export const POST = withAuth(async (req: Request) => {
   }
 
   try {
-    const result = await createShareLink({
+    const link = await createShareLink({
       docId: parsed.data.docId,
       label: parsed.data.label,
-      expectedRevision: parsed.data.expectedRevision,
     });
 
-    if (!result.ok) {
-      return NextResponse.json(
-        {
-          error:
-            "The document changed before the snapshot could be locked. Reload and try again.",
-          conflict: true,
-          currentRevision: result.currentRevision,
-        },
-        { status: 409 },
-      );
-    }
-
     return NextResponse.json(
-      { link: result.link },
+      { link },
       { status: 201, headers: { "cache-control": "no-store" } },
     );
   } catch (error: unknown) {

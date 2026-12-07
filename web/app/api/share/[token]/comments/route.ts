@@ -1,11 +1,8 @@
 import { z } from "zod";
-import {
-  shareJson,
-  withShareSnapshotToken,
-  withShareToken,
-} from "@/lib/share/server";
+import { shareJson, withShareToken } from "@/lib/share/server";
 import {
   createReviewerComment,
+  getEffectiveShareLinkState,
   listReviewerComments,
 } from "@/lib/share/storage";
 import { MAX_ANCHOR_SEGMENTS, MAX_MESSAGE_LENGTH } from "@/lib/share/types";
@@ -22,20 +19,38 @@ const createCommentSchema = z.object({
     .min(1)
     .max(MAX_ANCHOR_SEGMENTS),
   message: z.string().trim().min(1).max(MAX_MESSAGE_LENGTH),
+  expectedRevision: z.string().min(1).max(128),
 });
 
 /**
- * Returns ONLY the calling reviewer's own isolated threads on this share link.
- * Unidentified visitors receive empty lists (zero leakage of other reviewers).
+ * Returns ONLY the calling reviewer's own isolated threads on this share link
+ * plus the effective `revision` and `lockedAt` so stale tabs know when to
+ * refresh. Unidentified visitors receive empty thread lists (zero leakage).
  */
 export const GET = withShareToken(async ({ link, reviewer }) => {
-  if (!reviewer) {
-    return shareJson({ open: [], resolved: [] });
-  }
-
   try {
-    const comments = await listReviewerComments(link.id, reviewer.reviewerId);
-    return shareJson(comments);
+    const [effectiveState, comments] = await Promise.all([
+      getEffectiveShareLinkState(link),
+      reviewer
+        ? listReviewerComments(link.id, reviewer.reviewerId)
+        : Promise.resolve({ open: [], resolved: [] }),
+    ]);
+
+    if (!effectiveState) {
+      return shareJson(
+        {
+          error: "This share link is no longer available.",
+          code: "link_unavailable",
+        },
+        { status: 404 },
+      );
+    }
+
+    return shareJson({
+      ...comments,
+      revision: effectiveState.revision,
+      lockedAt: effectiveState.lockedAt,
+    });
   } catch {
     return shareJson(
       { error: "Failed to load your comments." },
@@ -44,8 +59,12 @@ export const GET = withShareToken(async ({ link, reviewer }) => {
   }
 });
 
-/** Creates a new reviewer-isolated comment anchored to the frozen snapshot. */
-export const POST = withShareSnapshotToken(async ({ req, link, reviewer }) => {
+/**
+ * Creates a new reviewer-isolated comment. Locks an unlocked link atomically
+ * on the first valid comment and returns 409 if the reviewer is viewing a
+ * stale revision.
+ */
+export const POST = withShareToken(async ({ req, link, reviewer }) => {
   if (!reviewer) {
     return shareJson(
       { error: "Please enter your name before commenting." },
@@ -70,24 +89,38 @@ export const POST = withShareSnapshotToken(async ({ req, link, reviewer }) => {
 
   try {
     const result = await createReviewerComment({
-      link,
+      shareLinkId: link.id,
       reviewerId: reviewer.reviewerId,
       reviewerName: reviewer.name,
       segments: parsed.data.segments,
       message: parsed.data.message,
+      expectedRevision: parsed.data.expectedRevision,
     });
 
     if (!result.ok) {
       return shareJson(
         {
           error: result.error,
-          code: result.status === 404 ? "link_unavailable" : "validation_error",
+          code: result.code,
+          ...(result.currentRevision !== undefined
+            ? { currentRevision: result.currentRevision }
+            : {}),
+          ...(result.lockedAt !== undefined
+            ? { lockedAt: result.lockedAt }
+            : {}),
         },
         { status: result.status },
       );
     }
 
-    return shareJson({ comment: result.comment }, { status: 201 });
+    return shareJson(
+      {
+        comment: result.comment,
+        lockedAt: result.lockedAt,
+        revision: result.revision,
+      },
+      { status: 201 },
+    );
   } catch {
     return shareJson({ error: "Failed to save comment." }, { status: 500 });
   }

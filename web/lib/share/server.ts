@@ -11,9 +11,7 @@ import {
   verifyReviewerSessionToken,
 } from "@/lib/auth/session";
 import {
-  type ResolvedActiveShareLink,
   type ResolvedActiveShareLinkMeta,
-  resolveActiveShareLinkByToken,
   resolveActiveShareLinkMetaByToken,
 } from "./storage";
 
@@ -95,53 +93,6 @@ export function withShareToken<
 
     const params = await context.params;
     const link = await resolveActiveShareLinkMetaByToken(params.token);
-    if (!link) {
-      return shareJson(
-        {
-          error: "This share link is no longer available.",
-          code: "link_unavailable",
-        },
-        { status: 404 },
-      );
-    }
-
-    const reviewer = getReviewerSessionFromRequest(req);
-    const response = await handler({ req, params, link, reviewer });
-
-    for (const [key, value] of Object.entries(SHARE_PRIVACY_HEADERS)) {
-      if (!response.headers.has(key)) {
-        response.headers.set(key, value);
-      }
-    }
-    attachSlidingReviewerCookie(response, reviewer);
-    return response;
-  };
-}
-
-/**
- * Full-snapshot variant of `withShareToken` for endpoints that validate anchor
- * bounds against `snapshotDoc` (`POST /api/share/[token]/comments`).
- */
-export function withShareSnapshotToken<
-  TParams extends { token: string } = { token: string },
->(
-  handler: (ctx: {
-    req: Request;
-    params: TParams;
-    link: ResolvedActiveShareLink;
-    reviewer: ReviewerSession | null;
-  }) => Response | Promise<Response>,
-): (req: Request, context: ShareRouteContext<TParams>) => Promise<Response> {
-  return async (req, context) => {
-    if (!isAllowedMutationOrigin(req)) {
-      return shareJson(
-        { error: "Forbidden origin.", code: "forbidden_origin" },
-        { status: 403 },
-      );
-    }
-
-    const params = await context.params;
-    const link = await resolveActiveShareLinkByToken(params.token);
     if (!link) {
       return shareJson(
         {

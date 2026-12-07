@@ -50,12 +50,14 @@ export function ReadOnlyFeedbackPaper({
   threads,
   resolvedThreads = [],
   draft = null,
+  initialDraftText,
   reviewerName,
   activeId,
   hoveredId,
   onSelect,
   onHover,
   onStartDraft,
+  onDraftTextChange,
   onSubmitDraft,
   onCancelDraft,
   onReply,
@@ -75,12 +77,14 @@ export function ReadOnlyFeedbackPaper({
   threads: FeedbackRailThread[];
   resolvedThreads?: FeedbackRailThread[];
   draft?: PendingFeedbackDraft | null;
+  initialDraftText?: string;
   reviewerName?: string | null;
   activeId: string | null;
   hoveredId: string | null;
   onSelect: (id: string | null) => void;
   onHover: (id: string | null) => void;
   onStartDraft?: (selection: PendingFeedbackDraft) => void;
+  onDraftTextChange?: (text: string) => void;
   onSubmitDraft?: (message: string) => Promise<boolean>;
   onCancelDraft?: () => void;
   onReply: (commentId: string, text: string) => Promise<boolean>;
@@ -341,12 +345,14 @@ export function ReadOnlyFeedbackPaper({
             threads={threads}
             resolvedThreads={resolvedThreads}
             draftQuotedText={draft?.quotedText ?? null}
+            initialDraftText={initialDraftText}
             reviewerName={reviewerName}
             activeId={activeId}
             hoveredId={hoveredId}
             layoutVersion={layoutVersion}
             onSelect={onSelect}
             onHover={onHover}
+            onDraftTextChange={onDraftTextChange}
             onSubmitDraft={onSubmitDraft}
             onCancelDraft={onCancelDraft}
             onReply={onReply}

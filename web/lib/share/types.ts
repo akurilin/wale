@@ -90,8 +90,9 @@ export type ShareLinkSummary = {
   documentId: string;
   label: string;
   shareUrl: string;
-  snapshotTitle: string;
-  sourceRev: string;
+  snapshotTitle: string | null;
+  sourceRev: string | null;
+  lockedAt: string | null;
   revokedAt: string | null;
   createdAt: string;
   openCount: number;
@@ -106,6 +107,7 @@ export type ShareLinkSnapshot = {
   snapshotTitle: string;
   snapshotDoc: PlateValue;
   sourceRev: string;
+  lockedAt: string;
   revokedAt: string | null;
   createdAt: string;
 };

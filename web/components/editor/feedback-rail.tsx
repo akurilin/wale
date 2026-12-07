@@ -69,27 +69,39 @@ function formatShortTime(iso: string): string {
 
 function FeedbackDraftBubble({
   quotedText,
+  initialText = "",
   reviewerName,
   isVisible,
+  onTextChange,
   onSubmit,
   onCancel,
 }: {
   quotedText: string;
+  initialText?: string;
   reviewerName?: string | null;
   isVisible: boolean;
+  onTextChange?: (text: string) => void;
   onSubmit: (message: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(initialText);
   const [submitting, setSubmitting] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
+    onTextChange?.(text);
+  }, [onTextChange, text]);
+
+  useEffect(() => {
     if (!isVisible) return;
-    inputRef.current?.focus({ preventScroll: true });
-    const raf = requestAnimationFrame(() =>
-      inputRef.current?.focus({ preventScroll: true }),
-    );
+    const focusInput = () => {
+      const el = inputRef.current;
+      if (!el) return;
+      el.focus({ preventScroll: true });
+      el.setSelectionRange(el.value.length, el.value.length);
+    };
+    focusInput();
+    const raf = requestAnimationFrame(focusInput);
     return () => cancelAnimationFrame(raf);
   }, [isVisible]);
 
@@ -99,7 +111,10 @@ function FeedbackDraftBubble({
     setSubmitting(true);
     try {
       const ok = await onSubmit(trimmed);
-      if (ok) setText("");
+      if (ok) {
+        setText("");
+        onTextChange?.("");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -631,12 +646,14 @@ export function FeedbackRail({
   threads,
   resolvedThreads = [],
   draftQuotedText,
+  initialDraftText,
   reviewerName,
   activeId,
   hoveredId,
   layoutVersion,
   onSelect,
   onHover,
+  onDraftTextChange,
   onSubmitDraft,
   onCancelDraft,
   onReply,
@@ -654,12 +671,14 @@ export function FeedbackRail({
   threads: FeedbackRailThread[];
   resolvedThreads?: FeedbackRailThread[];
   draftQuotedText?: string | null;
+  initialDraftText?: string;
   reviewerName?: string | null;
   activeId: string | null;
   hoveredId: string | null;
   layoutVersion: number;
   onSelect: (id: string | null) => void;
   onHover: (id: string | null) => void;
+  onDraftTextChange?: (text: string) => void;
   onSubmitDraft?: (message: string) => Promise<boolean>;
   onCancelDraft?: () => void;
   onReply: (commentId: string, text: string) => Promise<boolean>;
@@ -796,8 +815,10 @@ export function FeedbackRail({
         >
           <FeedbackDraftBubble
             quotedText={draftQuotedText}
+            initialText={initialDraftText}
             reviewerName={reviewerName}
             isVisible={compact ? open : positions["draft"] !== undefined}
+            onTextChange={onDraftTextChange}
             onSubmit={onSubmitDraft}
             onCancel={onCancelDraft}
           />

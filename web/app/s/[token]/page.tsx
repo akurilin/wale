@@ -41,10 +41,12 @@ export default async function ShareReviewPage({
   return (
     <SharePageClient
       token={token}
-      snapshotKey={link.id}
-      title={link.snapshotTitle}
-      doc={link.snapshotDoc}
-      createdAt={link.createdAt}
+      linkId={link.id}
+      snapshotKey={`${link.id}:${link.revision}`}
+      title={link.title}
+      doc={link.doc}
+      revision={link.revision}
+      initialLockedAt={link.lockedAt}
       initialReviewerName={reviewer?.name ?? null}
       initialOpenComments={initialComments.open}
       initialResolvedComments={initialComments.resolved}

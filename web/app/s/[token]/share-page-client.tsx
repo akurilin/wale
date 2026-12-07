@@ -8,7 +8,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { Lock, MessageSquare, User, X } from "lucide-react";
+import { Lock, MessageSquare, RefreshCw, User, X } from "lucide-react";
 import type { Value } from "platejs";
 import type { FeedbackRailThread } from "@/components/editor/feedback-rail";
 import {
@@ -74,19 +74,23 @@ function toRailThread(comment: PublicFeedbackComment): FeedbackRailThread {
 
 export function SharePageClient({
   token,
+  linkId,
   snapshotKey,
   title,
   doc,
-  createdAt,
+  revision,
+  initialLockedAt,
   initialReviewerName,
   initialOpenComments,
   initialResolvedComments,
 }: {
   token: string;
+  linkId: string;
   snapshotKey: string;
   title: string;
   doc: Value;
-  createdAt: string;
+  revision: string;
+  initialLockedAt: string | null;
   initialReviewerName: string | null;
   initialOpenComments: PublicFeedbackComment[];
   initialResolvedComments: PublicFeedbackComment[];
@@ -102,6 +106,14 @@ export function SharePageClient({
   // started earlier can never overwrite a newer local mutation.
   const mutationSeqRef = useRef(0);
   const pollAbortRef = useRef<AbortController | null>(null);
+  const draftTextRef = useRef("");
+  const draftStorageKey = `wale:shareDraft:${linkId}`;
+
+  const [lockedAt, setLockedAt] = useState<string | null>(initialLockedAt);
+  const [draftUpdatedReason, setDraftUpdatedReason] = useState<
+    "poll" | "conflict" | null
+  >(null);
+  const [stashedDraftText, setStashedDraftText] = useState("");
 
   const [reviewerName, setReviewerName] = useState<string | null>(
     initialReviewerName,
@@ -128,8 +140,53 @@ export function SharePageClient({
 
   const apiBase = `/api/share/${encodeURIComponent(token)}`;
 
+  const stashDraftText = useCallback(
+    (text: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      try {
+        sessionStorage.setItem(draftStorageKey, trimmed);
+      } catch {
+        // Ignore storage errors (private browsing / quota)
+      }
+    },
+    [draftStorageKey],
+  );
+
+  const clearStashedDraft = useCallback(() => {
+    setStashedDraftText("");
+    try {
+      sessionStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [draftStorageKey]);
+
+  // Restore any unsent comment stashed before reloading to the latest draft.
+  useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem(draftStorageKey);
+      if (saved && saved.trim().length > 0) {
+        setStashedDraftText(saved);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [draftStorageKey]);
+
+  const handleReloadLatest = useCallback(() => {
+    if (draftTextRef.current.trim().length > 0) {
+      stashDraftText(draftTextRef.current);
+    }
+    window.location.reload();
+  }, [stashDraftText]);
+
+  const handleDraftTextChange = useCallback((text: string) => {
+    draftTextRef.current = text;
+  }, []);
+
   const refreshComments = useCallback(async () => {
-    if (!reviewerName || revokedNotice) return;
+    if (revokedNotice) return;
     pollAbortRef.current?.abort();
     const controller = new AbortController();
     pollAbortRef.current = controller;
@@ -152,18 +209,31 @@ export function SharePageClient({
       const body = await safeJson<{
         open?: PublicFeedbackComment[];
         resolved?: PublicFeedbackComment[];
+        revision?: string;
+        lockedAt?: string | null;
       }>(res);
       if (seqAtStart !== mutationSeqRef.current) return;
-      if (Array.isArray(body?.open)) setOpenComments(body.open);
-      if (Array.isArray(body?.resolved)) setResolvedComments(body.resolved);
+
+      if (body?.revision && body.revision !== revision) {
+        setDraftUpdatedReason((prev) => prev ?? "poll");
+        return;
+      }
+
+      if (body?.lockedAt) {
+        setLockedAt(body.lockedAt);
+      }
+      if (reviewerName) {
+        if (Array.isArray(body?.open)) setOpenComments(body.open);
+        if (Array.isArray(body?.resolved)) setResolvedComments(body.resolved);
+      }
     } catch {
       // Skip transient or aborted polling errors
     }
-  }, [apiBase, reviewerName, revokedNotice]);
+  }, [apiBase, reviewerName, revision, revokedNotice]);
 
-  // Poll for author replies / resolutions while visible and on window focus.
+  // Poll for draft updates and author replies / resolutions while visible and on window focus.
   useEffect(() => {
-    if (!reviewerName || revokedNotice) return;
+    if (revokedNotice) return;
 
     const onReturn = () => {
       if (document.visibilityState === "visible") {
@@ -184,7 +254,7 @@ export function SharePageClient({
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
     };
-  }, [refreshComments, reviewerName, revokedNotice]);
+  }, [refreshComments, revokedNotice]);
 
   // Close rename modal on Escape only after the reviewer has already identified themselves.
   useEffect(() => {
@@ -284,10 +354,12 @@ export function SharePageClient({
           body: JSON.stringify({
             segments: draft.segments,
             message,
+            expectedRevision: revision,
           }),
         });
         const body = await safeJson<{
           comment?: PublicFeedbackComment;
+          lockedAt?: string | null;
           code?: string;
           error?: string;
         }>(res);
@@ -296,9 +368,19 @@ export function SharePageClient({
           setDraft(null);
           return false;
         }
+        if (res.status === 409 && body?.code === "revision_changed") {
+          stashDraftText(message);
+          setDraftUpdatedReason("conflict");
+          return false;
+        }
         if (!res.ok || !body?.comment) {
           setActionError(body?.error ?? "Could not post comment.");
           return false;
+        }
+        clearStashedDraft();
+        draftTextRef.current = "";
+        if (body.lockedAt) {
+          setLockedAt(body.lockedAt);
         }
         setOpenComments((prev) => [...prev, body.comment!]);
         setDraft(null);
@@ -309,7 +391,7 @@ export function SharePageClient({
         return false;
       }
     },
-    [apiBase, draft],
+    [apiBase, clearStashedDraft, draft, revision, stashDraftText],
   );
 
   const handleReply = useCallback(
@@ -459,11 +541,24 @@ export function SharePageClient({
           </span>
           <span
             data-testid="snapshot-locked-badge"
+            data-locked={lockedAt !== null}
             suppressHydrationWarning
             className="max-md:hidden inline-flex shrink-0 items-center gap-1 rounded-full border border-border bg-muted/50 px-2 py-0.5 text-[11px] text-muted-foreground"
           >
-            <Lock className="size-2.5" />
-            Read-only snapshot · {formatSnapshotDate(createdAt)}
+            {lockedAt ? (
+              <>
+                <Lock className="size-2.5" />
+                Read-only snapshot · {formatSnapshotDate(lockedAt)}
+              </>
+            ) : (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="size-1.5 rounded-full bg-[#129472]"
+                />
+                Live draft · locks on first comment
+              </>
+            )}
           </span>
         </div>
 
@@ -514,6 +609,49 @@ export function SharePageClient({
         </div>
       )}
 
+      {draftUpdatedReason && !revokedNotice && (
+        <div
+          role="status"
+          data-testid="draft-updated-banner"
+          className="flex flex-wrap items-center justify-center gap-2 border-b border-[#C7D2FE] bg-[#EEF2FF] px-4 py-2 text-xs text-[#3647A8]"
+        >
+          <span>
+            {draftUpdatedReason === "conflict"
+              ? "This draft was updated while you were reading. Your typed comment is saved — reload to post it on the latest version."
+              : "The author updated this draft."}
+          </span>
+          <button
+            type="button"
+            data-testid="refresh-latest-draft-button"
+            onClick={handleReloadLatest}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#4F46E5] px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-[#4338CA]"
+          >
+            <RefreshCw className="size-3" />
+            Refresh to latest
+          </button>
+        </div>
+      )}
+
+      {stashedDraftText && !draftUpdatedReason && !revokedNotice && (
+        <div
+          role="status"
+          data-testid="restored-draft-banner"
+          className="flex items-center justify-center gap-2 border-b border-[#C7D2FE] bg-[#F5F7FF] px-4 py-1.5 text-xs text-[#3647A8]"
+        >
+          <span>
+            Your unsent comment is ready — highlight a passage to pre-fill it.
+          </span>
+          <button
+            type="button"
+            onClick={clearStashedDraft}
+            aria-label="Discard saved comment"
+            className="cursor-pointer rounded p-0.5 hover:bg-white/60"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
+
       {actionError && !revokedNotice && (
         <div
           role="alert"
@@ -560,6 +698,7 @@ export function SharePageClient({
           threads={openThreads}
           resolvedThreads={resolvedThreads}
           draft={draft}
+          initialDraftText={stashedDraftText}
           reviewerName={reviewerName}
           activeId={activeId}
           hoveredId={hoveredId}
@@ -569,8 +708,10 @@ export function SharePageClient({
           }}
           onHover={setHoveredId}
           onStartDraft={handleStartDraft}
+          onDraftTextChange={handleDraftTextChange}
           onSubmitDraft={handleSubmitDraft}
           onCancelDraft={() => {
+            draftTextRef.current = "";
             setDraft(null);
             setSheetOpen(false);
           }}

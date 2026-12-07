@@ -107,7 +107,10 @@ export async function runAssistant(request: AssistantRequest) {
   // latest user message rather than the system prompt so prompt caching stays warm.
   const messagesWithRequestContext = appendRequestContextToLastUserMessage(
     rawMessages,
-    buildRequestContextSuffix({ documentContext: request.documentContext }),
+    buildRequestContextSuffix({
+      documentContext: request.documentContext,
+      reviewMode: request.reviewMode,
+    }),
   );
 
   // Deterministically prune superseded/aged tool outputs in the model-facing

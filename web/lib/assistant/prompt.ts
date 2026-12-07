@@ -47,12 +47,20 @@ function buildCurrentTimeNote(now: Date = new Date()): string {
  */
 export function buildRequestContextSuffix({
   documentContext,
+  reviewMode,
   now,
 }: {
   documentContext?: AssistantDocumentContext;
+  reviewMode?: boolean;
   now?: Date;
 } = {}): string {
   const sections = [REQUEST_CONTEXT_HEADER, buildCurrentTimeNote(now)];
+
+  if (reviewMode) {
+    sections.push(
+      'Review mode: The user submitted this message with "Review" (⌘↵) to inspect your edits as an interactive diff. Read the document and apply your suggested edits using `edit_document` with `review: true` so the user can accept or reject each change individually in the diff review UI—rather than only listing suggestions in chat.',
+    );
+  }
 
   if (documentContext?.selectionText) {
     sections.push(`Current selection:\n${documentContext.selectionText}`);

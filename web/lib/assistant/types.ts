@@ -29,6 +29,7 @@ const assistantRequestSchema = z.object({
   messages: z.unknown(),
   model: z.string().trim().min(1).optional(),
   modelTier: z.enum(["fast", "deep"]).optional(),
+  reviewMode: z.boolean().optional(),
   document: documentHandleSchema.optional(),
   documentContext: documentContextSchema.optional(),
 });

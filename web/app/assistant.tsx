@@ -87,7 +87,10 @@ const AssistantSession = ({
   onSessionChange: (sessionId: string, session: PersistedChatSession) => void;
   onAssistantRunEnd?: () => void;
   onRunningChange: (sessionId: string, running: boolean) => void;
-  onDocumentToolComplete?: (toolName: string) => void;
+  onDocumentToolComplete?: (
+    toolName: string,
+    options?: { review?: boolean },
+  ) => void;
   onRegisterRuntime: (
     sessionId: string,
     runtime: AssistantRuntime | null,
@@ -130,6 +133,7 @@ const AssistantSession = ({
             messages,
             model: modelIdRef.current,
             modelTier: modelTierRef.current,
+            ...(reviewThisRun ? { reviewMode: true } : {}),
             document: {
               id: docId,
             },
@@ -235,7 +239,10 @@ export const Assistant = ({
   onBeforeAssistantRun?: (review: boolean) => void;
   onAssistantRunEnd?: () => void;
   onAssistantRunningChange?: (running: boolean) => void;
-  onDocumentToolComplete?: (toolName: string) => void;
+  onDocumentToolComplete?: (
+    toolName: string,
+    options?: { review?: boolean },
+  ) => void;
   onOpenSettings?: () => void;
 }) => {
   const [settings, setSettings] = useState<AppSettings>(initialSettings);

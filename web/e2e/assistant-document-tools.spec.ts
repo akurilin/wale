@@ -822,6 +822,9 @@ test.describe("Assistant Document Tools", () => {
     await expect(page.getByTestId("proposal-review-paper")).toBeVisible({
       timeout: 15_000,
     });
+    await expect(
+      page.getByTestId("tool-status-edit_document").last(),
+    ).toContainText("Proposed edits for review");
     await expect(page.getByTestId("proposal-review-bar")).toContainText(
       "2 of 2 changes to review",
     );
@@ -876,5 +879,73 @@ test.describe("Assistant Document Tools", () => {
       );
     }).toPass({ timeout: 15_000 });
     await expect(page.getByTestId("proposal-review-paper")).toHaveCount(0);
+  });
+
+  test("opens diff review when the agent calls edit_document with review: true on a plain Enter message", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      [
+        {
+          id: "p1",
+          type: "p",
+          children: [
+            { text: "The writing from the frontier labs all point to a shift." },
+          ],
+        },
+        {
+          id: "p2",
+          type: "p",
+          children: [
+            {
+              text: "Inevitably as more people get involved into a project, scope grows.",
+            },
+          ],
+        },
+      ],
+      "Agent Triggered Review Draft",
+    );
+
+    await page.goto(`/d/${doc.id}`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    // 1. User forgets Cmd+Enter and gets conversational feedback first
+    const composer = page.getByLabel("Message input");
+    await composer.fill("List grammar feedback for this draft.");
+    await composer.press("Enter");
+
+    await expect(
+      page.getByText('Replace "all point" with "all points".'),
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("proposal-review-paper")).toHaveCount(0);
+
+    // 2. User asks in plain chat (plain Enter, not Cmd+Enter) to turn suggestions into a diff review
+    await composer.fill(
+      'Turn that into a diff review: replace "all point" with "all points".',
+    );
+    await composer.press("Enter");
+
+    await expect(page.getByTestId("proposal-review-paper")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(page.getByTestId("tool-status-edit_document")).toContainText(
+      "Proposed edits for review",
+    );
+    await expect(page.getByTestId("proposal-review-bar")).toContainText(
+      "1 of 1 change to review",
+    );
+    await expect(page.locator('[data-review-diff="removed"]')).toContainText(
+      "point",
+    );
+    await expect(page.locator('[data-review-diff="added"]')).toContainText(
+      "points",
+    );
+
+    // Keep the proposed change and confirm it persists in the live editor
+    await page.getByTestId("review-hunk-accept").click();
+    await expect(page.getByTestId("proposal-review-paper")).toHaveCount(0);
+    await expect(page.getByTestId("plate-editor")).toContainText(
+      "The writing from the frontier labs all points to a shift.",
+    );
   });
 });

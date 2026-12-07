@@ -642,6 +642,15 @@ export function createMockAssistantModel() {
         return createTextStep("Noted.");
       }
 
+      if (/^list grammar feedback\b/i.test(userText)) {
+        const lastUserRaw = getLastUserRawText(prompt);
+        if (!lastUserRaw.includes("Review mode:")) {
+          return createTextStep(
+            '1. Replace "all point" with "all points".\n2. Replace "involved into" with "involved in".',
+          );
+        }
+      }
+
       if (/leave parallel comments on every paragraph/i.test(userText)) {
         const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
           prompt,
@@ -765,9 +774,14 @@ export function createMockAssistantModel() {
       );
 
       if (!editResult) {
+        const lastUserRaw = getLastUserRawText(prompt);
+        const wantsReview =
+          lastUserRaw.includes("Review mode:") ||
+          /\b(?:diff review|as a diff|for review)\b/i.test(userText);
         return createToolStep("tool-edit-document", "edit_document", {
           baseRevision: readResult.revision,
           operations: buildRequestedOperations(userText, readResult),
+          ...(wantsReview ? { review: true } : {}),
         });
       }
 

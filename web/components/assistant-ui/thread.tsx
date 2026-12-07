@@ -663,8 +663,13 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
     Icon = FileTextIcon;
     label = isRunning ? "Reading document…" : "Read document";
   } else if (toolName === "edit_document") {
-    Icon = PencilIcon;
-    label = isRunning ? "Editing document…" : "Edited document";
+    if (record.review === true) {
+      Icon = FileDiffIcon;
+      label = isRunning ? "Proposing edits…" : "Proposed edits for review";
+    } else {
+      Icon = PencilIcon;
+      label = isRunning ? "Editing document…" : "Edited document";
+    }
   } else if (toolName === "read_comments") {
     Icon = MessageSquareIcon;
     label = isRunning ? "Reading comments…" : "Read comments";

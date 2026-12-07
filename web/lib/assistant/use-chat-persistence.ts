@@ -25,10 +25,26 @@ const DOCUMENT_MUTATING_TOOLS = new Set([
   "delete_comment",
 ]);
 
+function isReviewRequestedToolCall(args: unknown, result: unknown): boolean {
+  if (!result || typeof result !== "object") return false;
+  const resultRecord = result as { ok?: unknown; review?: unknown };
+  if (resultRecord.ok !== true) return false;
+  if (resultRecord.review === true) return true;
+  return (
+    Boolean(args) &&
+    typeof args === "object" &&
+    (args as { review?: unknown }).review === true
+  );
+}
+
 function collectCompletedDocumentToolIds(
   messages: readonly { role?: string; content?: readonly unknown[] }[],
-): Array<{ toolCallId: string; toolName: string }> {
-  const completed: Array<{ toolCallId: string; toolName: string }> = [];
+): Array<{ toolCallId: string; toolName: string; review: boolean }> {
+  const completed: Array<{
+    toolCallId: string;
+    toolName: string;
+    review: boolean;
+  }> = [];
   for (const msg of messages) {
     if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
     for (const part of msg.content) {
@@ -37,6 +53,7 @@ function collectCompletedDocumentToolIds(
         type?: unknown;
         toolCallId?: unknown;
         toolName?: unknown;
+        args?: unknown;
         result?: unknown;
       };
       if (
@@ -49,6 +66,9 @@ function collectCompletedDocumentToolIds(
         completed.push({
           toolCallId: candidate.toolCallId,
           toolName: candidate.toolName,
+          review:
+            candidate.toolName === "edit_document" &&
+            isReviewRequestedToolCall(candidate.args, candidate.result),
         });
       }
     }
@@ -75,7 +95,10 @@ export function useChatSessionSync({
   onSessionChange: (session: PersistedChatSession) => void;
   onRunComplete?: () => void;
   onRunningChange?: (running: boolean) => void;
-  onDocumentToolComplete?: (toolName: string) => void;
+  onDocumentToolComplete?: (
+    toolName: string,
+    options?: { review?: boolean },
+  ) => void;
 }) {
   const lastReportedJsonRef = useRef<string>(JSON.stringify(initialSession));
   const pendingImportRef = useRef<PersistedChatSession | null>(
@@ -136,7 +159,9 @@ export function useChatSessionSync({
         for (const item of collectCompletedDocumentToolIds(state.messages)) {
           if (!seen.has(item.toolCallId)) {
             seen.add(item.toolCallId);
-            onDocumentToolCompleteRef.current?.(item.toolName);
+            onDocumentToolCompleteRef.current?.(item.toolName, {
+              review: item.review,
+            });
           }
         }
         return;
@@ -147,7 +172,9 @@ export function useChatSessionSync({
         for (const item of collectCompletedDocumentToolIds(state.messages)) {
           if (!seen.has(item.toolCallId)) {
             seen.add(item.toolCallId);
-            onDocumentToolCompleteRef.current?.(item.toolName);
+            onDocumentToolCompleteRef.current?.(item.toolName, {
+              review: item.review,
+            });
           }
         }
         wasRunningRef.current = false;

@@ -254,6 +254,7 @@ export function EditorPageClient({
   const [pageWidth, setPageWidth] = useState<PageWidthMode>("narrow");
   const [reviewSession, setReviewSession] = useState<ReviewSession | null>(null);
   const reviewSnapshotRef = useRef<Value | null>(null);
+  const reviewRequestedRef = useRef(false);
   const [layoutHydrated, setLayoutHydrated] = useState(false);
   const didPersist = useRef(false);
 
@@ -515,7 +516,9 @@ export function EditorPageClient({
 
   const handleBeforeAssistantRun = useCallback(
     (review: boolean) => {
-      if (!review) return;
+      if (review) {
+        reviewRequestedRef.current = true;
+      }
       if (reviewSnapshotRef.current === null) {
         reviewSnapshotRef.current = structuredClone(editor.children);
       }
@@ -528,8 +531,11 @@ export function EditorPageClient({
   }, []);
 
   const handleAssistantDocumentToolComplete = useCallback(
-    (toolName: string) => {
+    (toolName: string, options?: { review?: boolean }) => {
       if (toolName === "edit_document") {
+        if (options?.review) {
+          reviewRequestedRef.current = true;
+        }
         void syncFromServer({ source: "agent" });
       } else {
         void syncFromServer().then(() => refreshComments());
@@ -622,8 +628,10 @@ export function EditorPageClient({
       // Wait for all concurrent chat tabs to settle before opening review.
       if (isAssistantRunningRef.current) return;
       const baseDoc = reviewSnapshotRef.current;
+      const shouldReview = reviewRequestedRef.current;
       reviewSnapshotRef.current = null;
-      if (!baseDoc || hasLocalEdits()) return;
+      reviewRequestedRef.current = false;
+      if (!shouldReview || !baseDoc || hasLocalEdits()) return;
 
       const nextSession = buildReviewSession(baseDoc, editor.children);
       if (nextSession.hunks.length > 0) {
@@ -1027,6 +1035,7 @@ export function EditorPageClient({
       if (targetId === docId) return;
       setReviewSession(null);
       reviewSnapshotRef.current = null;
+      reviewRequestedRef.current = false;
       try {
         await saveArticle();
       } catch {
@@ -1104,6 +1113,7 @@ export function EditorPageClient({
     (doc: Value, revision: string) => {
       setReviewSession(null);
       reviewSnapshotRef.current = null;
+      reviewRequestedRef.current = false;
       applyServerDoc(doc, revision, { broadcast: true, source: "restore" });
     },
     [applyServerDoc],

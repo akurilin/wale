@@ -1,118 +1,92 @@
 # Wale
 
-Wale is a web-based writing editor built around a simple idea: drafting and AI-assisted revision should happen in the same place.
+**A prose-first document editor built for the full arc of writing: drafting, AI-assisted revision you actually control, and private feedback from human readers.**
 
-Instead of treating the document as something you paste into a chat window, Wale keeps the editor and the assistant side by side. The assistant works against the current document state on the backend, so it can discuss the draft and make targeted edits without leaving the writing flow.
+![Wale workspace with essay editor, user and AI margin comments, and multi-tab assistant](docs/screenshots/wale-workspace.png)
 
-## Interface
+## Why Wale?
 
-### Full Workspace — Editor, Margin Comments, and Assistant
-![Wale full workspace with essay editor, inline margin comments, and assistant chat](docs/screenshots/wale-workspace.png)
+Writing with AI and getting feedback from readers usually means fighting your tools:
 
-### Selection Toolbar & Focused Context
-![Wale selection floating toolbar with formatting controls and Comment action](docs/screenshots/wale-floating-toolbar.png)
+- **AI chat lives outside the draft.** Copy-pasting paragraphs back and forth between a doc and a chat window strips context and turns simple edits into manual re-assembly.
+- **AI edits are all-or-nothing.** Asking a model to tighten a section often overwrites your voice indiscriminately, leaving you squinting to figure out what changed.
+- **Sharing early drafts invites noise and groupthink.** In traditional shared docs, every reviewer sees everyone else’s comments, reads past your private notes, and tries to comment on prose that keeps shifting underneath them.
+- **Incorporating feedback means tab-juggling.** Flipping between reader notes and your live draft breaks concentration—and editing a shared doc directly can mangle the exact passages people commented on.
 
-### Distraction-Free Margin Commenting
-![Wale focused writing layout with assistant panel collapsed and inline comment threads](docs/screenshots/wale-margin-comments.png)
+Wale puts drafting, revision, and review into one calm workspace designed around how writers actually work.
 
-## What Problem It Is Trying To Solve
+---
 
-Most writing tools force an awkward tradeoff:
+## Write, Comment, and Revise in One Place
 
-- editors feel good to write in, but AI help is bolted on from the outside
-- AI chats are flexible, but they usually work on pasted excerpts instead of the real document
-- file-oriented workflows are powerful, but they are not especially friendly for web-native writing
+Draft on a clean, distraction-free page while an editor-aware assistant sits beside it—reading and working against your real document instead of pasted excerpts.
 
-Wale is trying to close that gap with a web-native editor that is:
+- **Collaborative margin comments** stay aligned beside the prose. Leave notes for yourself, click **Ask Wale** when you want help rewriting a highlighted span (with one-click **Undo**), or let Wale leave its own margin suggestions—visually distinguished from yours.
+- **Multiple chat tabs per article** let you keep separate conversations open at once (for instance, one thread for line edits and another for structure).
+- **Fast / Deep model toggle** gives you one click between quick copyedits and deeper structural critique—without sifting through a wall of model dropdowns.
+- **Quiet drafting essentials** stay out of the way until you need them: live word count, Markdown shortcuts, an article checklist, and automatic version history.
 
-- prose-first
-- document-aware
-- capable of direct assistant-driven edits
-- designed for richer document workflows over time
+---
 
-## Current State
+## Review AI Edits Without Losing Your Voice
 
-The live codebase is still early, but it already includes:
+When you want Wale to edit your prose—not just talk about it—press `⌘↵` (or ask Wale to propose edits as a diff).
 
-- a Next.js App Router application
-- a Plate-based prose editor with a selection floating toolbar and Markdown shortcuts
-- Google Docs-style inline comments with vertically aligned margin bubbles and on-demand **Ask Wale** threads
-- a document-aware assistant panel with OpenRouter model selection and usage tracking
-- collapsible left/right panels from a VS Code-style top application bar
-- backend document editing for assistant-driven rewrites and formatting changes
-- Postgres-backed document storage with stable random document IDs and freeform titles
-- a Render Blueprint (`render.yaml`) for deployment
-- Playwright end-to-end smoke tests
+![Interactive AI diff review with inline word-level diffs and right-margin Keep/Reject controls](docs/screenshots/wale-diff-review.png)
 
-Today the app is centered on a single-document editing loop. Some larger product ideas exist elsewhere in the repo, but this README is meant to describe what is actually implemented now.
+Instead of silently rewriting your draft, Wale shows word-level additions and removals directly on the page. A **Keep / Reject** toolbar tracks the active change in the right margin so it never covers your prose, and keyboard shortcuts (`Y` keep, `N` reject, `↑↓` move, `⌘Z` undo) let you move through a whole copyedit pass in seconds—keeping what sharpens your piece and discarding what doesn’t.
 
-## Tech Stack
+---
 
-- Next.js 16
-- React 19
-- TypeScript
-- Plate
-- Tailwind CSS 4
-- Vercel AI SDK
-- Playwright
+## Share Frozen Drafts with Private Reviewer Spaces
 
-## Repository Layout
+When a draft is ready for human eyes, create a read-only share link. Wale freezes a clean snapshot of the article—stripping out your private AI notes and letting you keep editing your live draft without moving the ground under your readers.
 
-- `web/` — the main application
-- `web/db/migrations/` — SQL schema migrations
-- `render.yaml` — Render deployment Blueprint
-- `docs/` — planning notes and exploratory docs
+![Read-only reviewer share view with private margin comments and author reply](docs/screenshots/wale-reviewer-share.png)
 
-## Getting Started
+- **Zero friction for readers:** reviewers enter their name—no account or sign-up required—highlight any passage, and leave margin comments.
+- **No groupthink:** every reviewer gets their own isolated comment space. They only see their own comments and your private replies, never other reviewers’ feedback.
+- **Revoke anytime:** close a review link or delete past snapshots whenever a round of feedback wraps up.
 
-Run everything from the repository root with `make` (it handles Node 22 and the `web/` subdirectory automatically).
+---
 
-You need a Postgres 17+ database. Run `make setup` (which creates `web/.env` if missing, installs dependencies, and runs migrations), set `DATABASE_URL` and `OPENROUTER_API_KEY` in `web/.env`, then start the app:
+## Triage Feedback Side-by-Side with Your Live Draft
 
-```bash
-make setup
-make dev
-```
+All reviewer comments flow back into one organized feedback view for the article—color-coded by reviewer and filterable by person, status, or snapshot.
 
-Then Wale opens in your browser automatically (default [http://localhost:3000](http://localhost:3000), or the next available port if `3000` is busy). Pass `NO_OPEN=1` (e.g. `make dev NO_OPEN=1`) or `npm run dev -- --no-open` to skip opening the browser.
+![Side-by-side feedback view with live editable draft on the left and synced frozen snapshot with color-coded reviewer comments on the right](docs/screenshots/wale-feedback-review.png)
 
-If no file is specified, the app opens the first available document. Documents are stored as Plate JSON (`jsonb`) in Postgres.
+Switch to **Side by side** with **Sync scroll** turned on: read the frozen snapshot and every reader’s margin threads on the right while revising your live draft on the left. Reply privately to any reviewer, mark threads resolved as you address them, or copy/export the full feedback transcript in one click.
 
-## Common Commands
+---
 
-Run `make` with no arguments to see all commands:
+## Also Built In
+
+- **Automatic version history:** snapshots are captured automatically before AI edits, on sharp deletions, and periodically as you write—with one-click restore.
+- **Portable backups:** export your entire document library as Markdown in a `.zip` archive anytime.
+- **Private by default:** single-owner workspace protected with Google sign-in; only the frozen review links you explicitly create are accessible to others.
+
+---
+
+## Running Locally
+
+You need Node 22 and a local Postgres 17+ database. Run everything from the repository root with `make`:
 
 ```bash
-make dev              # Start the dev server (auto-picks a free port) and open browser
-make dev NO_OPEN=1    # Start the dev server without opening the browser
-make stop             # Stop the running local Wale dev server
-make setup     # Install deps, create web/.env if needed, run DB migrations
-make migrate   # Run Postgres migrations
-make build     # Typecheck and build for production
-make test      # Run Playwright E2E smoke tests
-make test-ui   # Open Playwright interactive runner
+make setup    # Install dependencies, bootstrap web/.env, and run migrations
+make dev      # Start the local server (auto-picks a free port) and open Wale
 ```
 
-## Testing
+Configure `DATABASE_URL`, `OPENROUTER_API_KEY`, and your local auth variables in `web/.env`.
 
-Create a separate local Postgres database named `wale_test` once, owned by
-the application role (for example, `createdb -O wale wale_test` as a local
-administrator). Playwright uses the local `DATABASE_URL` credentials with
-that database name, or an explicit loopback `TEST_DATABASE_URL` pointing to
-`wale_test`. The test server migrates it automatically. Its contents are
-disposable and are reset between tests.
+### Useful Commands
 
-Playwright end-to-end smoke tests live in `web/e2e/` and run sequentially by default for predictable local results.
+```bash
+make dev            # Start local dev server (use NO_OPEN=1 to skip opening browser)
+make stop           # Stop the local dev server
+make build          # Typecheck and build for production
+make test           # Run Playwright E2E smoke tests against isolated wale_test DB
+make screenshots    # Regenerate README screenshots from deterministic demo data
+```
 
-## How The App Works Today
-
-- the editor loads and saves the current document through the document API
-- the assistant sends chat requests through the chat API
-- before a chat request is sent, the client flushes the latest editor state to storage
-- the backend assistant can then read and modify the canonical document state
-
-That means the assistant is working with the real document, not with a stale client-only copy or a pasted excerpt.
-
-## Status
-
-Wale is an active prototype. The current implementation is strongest around editor behavior, document persistence, and assistant-driven editing. There is no authentication yet: anyone with the URL can read and edit every document. Collaboration, versioning, and auth are still to come.
+> **Note on tests & demo screenshots:** Create a disposable local database named `wale_test` once (`createdb -O wale wale_test`). Both `make test` and `make screenshots` run against `wale_test` (never your real workspace) and clean up after themselves.

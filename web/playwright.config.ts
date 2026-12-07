@@ -14,6 +14,7 @@ import {
   E2E_WORKSPACE,
   extractSearchPathSchema,
   IS_CI,
+  isTruthyEnv,
 } from "./e2e/helpers/env";
 
 // Use the same isolated database for migrations, fixtures and the web server.
@@ -39,8 +40,13 @@ if (E2E_WORKSPACE.isLinkedWorktree && !IS_CI) {
 database.pathname = `/${TEST_DATABASE}`;
 process.env.DATABASE_URL = database.href;
 
+const CAPTURE_SCREENSHOTS = isTruthyEnv(process.env.WALE_SCREENSHOTS);
+
 export default defineConfig({
   testDir: "e2e",
+  ...(CAPTURE_SCREENSHOTS
+    ? { testMatch: ["**/demo-screenshots.spec.ts"] }
+    : { testIgnore: ["**/demo-screenshots.spec.ts"] }),
   globalSetup: "./e2e/global-setup.ts",
   fullyParallel: false,
   forbidOnly: IS_CI,

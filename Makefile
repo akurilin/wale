@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup dev stop migrate migration build test test-ui wt-init wt-reset wt-new wt-rm wt-prune
+.PHONY: help setup dev stop migrate migration build test test-ui screenshots wt-init wt-reset wt-new wt-rm wt-prune
 
 WEB := cd web && INIT_CWD="$(CURDIR)" ./scripts/with-node.sh
 TRUTHY := 1 true yes on TRUE YES ON
@@ -52,3 +52,6 @@ test: ## Run Playwright end-to-end smoke tests
 
 test-ui: ## Open Playwright interactive test runner
 	$(WEB) npm run test:e2e:ui
+
+screenshots: ## Regenerate README demo screenshots using isolated wale_test data
+	$(WEB) npm run screenshots

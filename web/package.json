@@ -13,6 +13,7 @@
     "stop": "node scripts/stop.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
+    "screenshots": "WALE_SCREENSHOTS=1 playwright test --reporter=list",
     "db:migrate": "node --env-file-if-exists=.env db/migrate.mjs"
   },
   "dependencies": {

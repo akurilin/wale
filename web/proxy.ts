@@ -20,7 +20,8 @@ const PUBLIC_PATHS = new Set([
 /** Strictly anchored public reviewer share page & API routes. */
 const PUBLIC_SHARE_PAGE_RE = /^\/s\/[A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{24}$/;
 const PUBLIC_SHARE_API_RE =
-  /^\/api\/share\/[A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{24}(?:\/(?:identity|comments(?:\/rc_[A-Za-z0-9_-]{8,36})?))?$/;
+  /^\/api\/share\/[A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{24}(?:\/(?:identity|comments(?:\/rc_[A-Za-z0-9_-]{8,36})?|assets\/ast_[A-Za-z0-9_-]{8,36}))?$/;
+const OWNER_IMMUTABLE_ASSET_RE = /^\/api\/assets\/ast_[A-Za-z0-9_-]{8,36}$/;
 
 function isPublicSharePath(pathname: string): boolean {
   return (
@@ -87,13 +88,17 @@ export function proxy(request: NextRequest) {
 
   const response = NextResponse.next();
   // Keep `no-transform` on SSE chat streams so compression middleware and
-  // reverse proxies do not buffer streamed assistant tokens.
-  response.headers.set(
-    "cache-control",
-    pathname === "/api/chat"
-      ? "private, no-cache, no-store, no-transform"
-      : "private, no-store",
-  );
+  // reverse proxies do not buffer streamed assistant tokens. Let immutable
+  // owner asset responses manage their own `private, max-age=..., immutable`
+  // cache header inside the route handler.
+  if (!OWNER_IMMUTABLE_ASSET_RE.test(pathname)) {
+    response.headers.set(
+      "cache-control",
+      pathname === "/api/chat"
+        ? "private, no-cache, no-store, no-transform"
+        : "private, no-store",
+    );
+  }
   return response;
 }
 

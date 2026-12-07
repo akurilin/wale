@@ -1266,6 +1266,7 @@ export function FeedbackPageClient({
               onSelectionChange={handleSelectionChange}
               testId="feedback-active-editor-paper"
               paperClassName={isDesktopSplit ? "paper-split" : undefined}
+              uploadSessionKey={payload.documentId}
             />
           </div>
         </div>

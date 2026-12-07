@@ -1,6 +1,10 @@
 import { withAuth } from "@/lib/auth/server";
 import { DocumentNotFoundError } from "@/lib/document/errors";
-import { getNodeText, isValidPlateDocumentInput } from "@/lib/document/plate-doc";
+import {
+  getNodeText,
+  isImageBlock,
+  isValidPlateDocumentInput,
+} from "@/lib/document/plate-doc";
 import {
   archiveConflictDraft,
   getDocumentRevision,
@@ -54,7 +58,18 @@ export const GET = withAuth(async (req: NextRequest) => {
       }
 
       const paragraphs = revision.doc
-        .map((block) => getNodeText(block))
+        .map((block) => {
+          if (isImageBlock(block)) {
+            const parts = [
+              block.alt?.trim() || null,
+              block.caption?.trim() && block.caption.trim() !== block.alt?.trim()
+                ? block.caption.trim()
+                : null,
+            ].filter(Boolean);
+            return parts.length > 0 ? `[Image: ${parts.join(" — ")}]` : "[Image]";
+          }
+          return getNodeText(block);
+        })
         .join("\n\n");
 
       return NextResponse.json({

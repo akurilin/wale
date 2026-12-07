@@ -1,0 +1,204 @@
+import {
+  assetStorage,
+  extractAssetIdsFromDoc,
+  getAssetsMetadataByIds,
+} from "@/lib/assets/storage";
+import type { AssetMetadata } from "@/lib/assets/types";
+import type { ZipEntryInput } from "./export-zip";
+import { getNodeText, type PlateValue } from "./plate-doc";
+import { plateDocToMarkdown } from "./plate-to-markdown";
+
+/**
+ * Produces a URL- and filesystem-safe ASCII slug for a Hugo Leaf Bundle
+ * directory (`content/blog/<slug>/`). Falls back to `article-<id>` when the
+ * title is empty or non-Latin so distinct posts never collide on `untitled`.
+ */
+export function slugifyForHugo(title: string, fallbackId: string): string {
+  const slug = title
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+  if (slug.length > 0) return slug;
+  const safeFallback = fallbackId.replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
+  return `article-${safeFallback || "post"}`;
+}
+
+/** Escapes a string value for a TOML basic string (`"..."`). */
+export function escapeTomlString(value: string): string {
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")
+    .replace(/\t/g, "\\t");
+}
+
+/**
+ * Builds TOML (`+++`) front matter matching `~/code/hugosite/archetypes/blog.md`.
+ */
+export function buildHugoFrontMatter({
+  title,
+  dateIso,
+}: {
+  title: string;
+  dateIso: string;
+}): string {
+  const safeTitle = escapeTomlString(title.trim() || "Untitled");
+  const safeDate = escapeTomlString(dateIso);
+  return [
+    "+++",
+    `title = "${safeTitle}"`,
+    `date = "${safeDate}"`,
+    "draft = true",
+    'description = ""',
+    'subtitle = ""',
+    'tagline = ""',
+    "tags = []",
+    "+++",
+  ].join("\n");
+}
+
+function splitFilename(filename: string): { stem: string; ext: string } {
+  const lastDot = filename.lastIndexOf(".");
+  if (lastDot <= 0) return { stem: filename, ext: "" };
+  return {
+    stem: filename.slice(0, lastDot),
+    ext: filename.slice(lastDot),
+  };
+}
+
+/**
+ * Deterministically assigns collision-free filenames for a set of assets once
+ * so Markdown links and ZIP entries always match. When two assets share the
+ * same base filename (e.g. two `screenshot.png` uploads), each colliding asset
+ * gets a content-derived `-<sha8>` suffix so reordering images never renames files.
+ */
+export function buildUniqueAssetFilenames(
+  assetIds: Iterable<string>,
+  metadataMap: Map<string, AssetMetadata>,
+): Map<string, string> {
+  const uniqueIds = Array.from(new Set(assetIds)).filter((id) =>
+    metadataMap.has(id),
+  );
+
+  // Count how many distinct assets share each raw filename.
+  const filenameCounts = new Map<string, number>();
+  for (const id of uniqueIds) {
+    const meta = metadataMap.get(id)!;
+    filenameCounts.set(meta.filename, (filenameCounts.get(meta.filename) ?? 0) + 1);
+  }
+
+  const assigned = new Map<string, string>();
+  const usedNames = new Set<string>();
+
+  for (const id of uniqueIds) {
+    const meta = metadataMap.get(id)!;
+    const { stem, ext } = splitFilename(meta.filename);
+    const hasCollision = (filenameCounts.get(meta.filename) ?? 0) > 1;
+    let candidate = hasCollision
+      ? `${stem}-${meta.sha256.slice(0, 8)}${ext}`
+      : meta.filename;
+
+    // Secondary guard if two distinct asset IDs share both filename and sha256.
+    if (usedNames.has(candidate)) {
+      const idSuffix = id.replace(/^ast_/, "").slice(0, 6).toLowerCase();
+      candidate = `${stem}-${meta.sha256.slice(0, 8)}-${idSuffix}${ext}`;
+    }
+
+    usedNames.add(candidate);
+    assigned.set(id, candidate);
+  }
+
+  return assigned;
+}
+
+/**
+ * Omits a leading `# H1` block when it duplicates the document title, because
+ * `hugosite`'s `layouts/blog/single.html` renders `<h1>{{ .Title }}</h1>` from
+ * front matter automatically.
+ */
+function stripDuplicateLeadingTitle(
+  doc: PlateValue,
+  title: string,
+): PlateValue {
+  if (doc.length === 0) return doc;
+  const first = doc[0];
+  if (first.type !== "h1") return doc;
+  const headingText = getNodeText(first).trim().toLowerCase();
+  const normalizedTitle = title.trim().toLowerCase();
+  if (headingText.length > 0 && headingText === normalizedTitle) {
+    return doc.slice(1);
+  }
+  return doc;
+}
+
+export type HugoExportDoc = {
+  id: string;
+  title: string;
+  doc: PlateValue;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/**
+ * Generates streaming ZIP entries for a self-contained Hugo Leaf Bundle:
+ *   `<slug>/index.md`
+ *   `<slug>/<image-1>.png`
+ *   `<slug>/<image-2>.jpg`
+ *
+ * Ready to unzip straight into `~/code/hugosite/content/blog/`.
+ */
+export async function* generateHugoBundleZipEntries(
+  article: HugoExportDoc,
+): AsyncGenerator<ZipEntryInput> {
+  const slug = slugifyForHugo(article.title, article.id);
+  const referencedIds = Array.from(extractAssetIdsFromDoc(article.doc));
+  const metadataMap = await getAssetsMetadataByIds(referencedIds);
+  const filenameByAssetId = buildUniqueAssetFilenames(
+    referencedIds,
+    metadataMap,
+  );
+
+  const bodyDoc = stripDuplicateLeadingTitle(article.doc, article.title);
+  const markdownBody = plateDocToMarkdown(bodyDoc, {
+    resolveImage: (img) => {
+      const filename = filenameByAssetId.get(img.assetId);
+      if (!filename) return null;
+      return {
+        src: filename,
+        alt: img.alt,
+        title: img.caption.trim() || undefined,
+      };
+    },
+  });
+
+  const frontMatter = buildHugoFrontMatter({
+    title: article.title,
+    dateIso: article.updatedAt || article.createdAt || new Date().toISOString(),
+  });
+  const indexMd =
+    markdownBody.trim().length > 0
+      ? `${frontMatter}\n\n${markdownBody}`
+      : `${frontMatter}\n`;
+
+  yield {
+    name: `${slug}/index.md`,
+    content: indexMd,
+    compression: "deflate",
+  };
+
+  for (const [assetId, filename] of filenameByAssetId) {
+    const meta = metadataMap.get(assetId);
+    if (!meta) continue;
+    const bytes = await assetStorage.get(meta.sha256);
+    if (!bytes) continue;
+    yield {
+      name: `${slug}/${filename}`,
+      content: bytes,
+      compression: "store",
+    };
+  }
+}

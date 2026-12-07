@@ -59,6 +59,14 @@ export type AssistantDocumentLink = {
   url: string;
 };
 
+export type AssistantDocumentImage = {
+  assetId: string;
+  alt?: string;
+  caption?: string;
+  width?: number;
+  height?: number;
+};
+
 export type AssistantDocumentBlock = {
   id: string;
   type: string;
@@ -66,6 +74,7 @@ export type AssistantDocumentBlock = {
   listType?: string;
   checked?: boolean;
   links?: AssistantDocumentLink[];
+  image?: AssistantDocumentImage;
 };
 
 export type ReadDocumentForAssistantResult = {
@@ -201,6 +210,26 @@ function extractBlockLinks(nodes: unknown[]): AssistantDocumentLink[] {
 }
 
 function toAssistantBlock(block: PlateBlock): AssistantDocumentBlock {
+  if (block.type === "img" && typeof block.assetId === "string") {
+    const details = [
+      block.alt?.trim() ? `alt: "${block.alt.trim()}"` : null,
+      block.caption?.trim() ? `caption: "${block.caption.trim()}"` : null,
+    ].filter(Boolean);
+    return {
+      id: block.id,
+      type: block.type,
+      text:
+        details.length > 0 ? `[Image (${details.join(", ")})]` : "[Image]",
+      image: {
+        assetId: block.assetId,
+        ...(block.alt ? { alt: block.alt } : {}),
+        ...(block.caption ? { caption: block.caption } : {}),
+        ...(typeof block.width === "number" ? { width: block.width } : {}),
+        ...(typeof block.height === "number" ? { height: block.height } : {}),
+      },
+    };
+  }
+
   const summary: AssistantDocumentBlock = {
     id: block.id,
     type: block.type,

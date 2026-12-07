@@ -1,3 +1,4 @@
+import { isValidAssetId } from "@/lib/assets/types";
 import {
   getNodeText,
   isTextLeaf,
@@ -6,6 +7,84 @@ import {
   type PlateNode,
   type PlateValue,
 } from "./plate-doc";
+
+export type ImageBlockContext = {
+  assetId: string;
+  alt: string;
+  caption: string;
+  width?: number;
+  height?: number;
+};
+
+export type ResolvedMarkdownImage =
+  | string
+  | {
+      src: string;
+      alt?: string;
+      title?: string;
+    }
+  | null;
+
+export type PlateToMarkdownOptions = {
+  /** Optional document title prepended as `# title` if doc doesn't start with an H1. */
+  title?: string;
+  /**
+   * Resolves a Plate `img` block to Markdown or plain text. When omitted, a
+   * concise text placeholder (`[Image: ...]`) is emitted so AI assistants and
+   * version history previews understand the image without raw paths.
+   */
+  resolveImage?: (img: ImageBlockContext) => ResolvedMarkdownImage;
+};
+
+function escapeMarkdownAlt(alt: string): string {
+  return alt.replace(/\r?\n+/g, " ").replace(/([\\[\]])/g, "\\$1").trim();
+}
+
+function escapeMarkdownTitle(title: string): string {
+  return title
+    .replace(/\r?\n+/g, " ")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .trim();
+}
+
+function formatMarkdownDestination(src: string): string {
+  if (/[\s()<>]/.test(src)) {
+    return `<${src}>`;
+  }
+  return src;
+}
+
+/** Formats a standard Markdown image (`![alt](src)` or `![alt](src "title")`). */
+export function formatMarkdownImage({
+  src,
+  alt = "",
+  title,
+}: {
+  src: string;
+  alt?: string;
+  title?: string;
+}): string {
+  const safeAlt = escapeMarkdownAlt(alt);
+  const safeSrc = formatMarkdownDestination(src);
+  const safeTitle = title ? escapeMarkdownTitle(title) : "";
+  if (safeTitle.length > 0) {
+    return `![${safeAlt}](${safeSrc} "${safeTitle}")`;
+  }
+  return `![${safeAlt}](${safeSrc})`;
+}
+
+function defaultResolveImage(img: ImageBlockContext): string {
+  const parts: string[] = [];
+  if (img.alt.trim().length > 0) parts.push(img.alt.trim());
+  if (
+    img.caption.trim().length > 0 &&
+    img.caption.trim() !== img.alt.trim()
+  ) {
+    parts.push(img.caption.trim());
+  }
+  return parts.length > 0 ? `[Image: ${parts.join(" — ")}]` : "[Image]";
+}
 
 function renderLeaf(leaf: PlateLeaf): string {
   if (!leaf.text) return "";
@@ -59,9 +138,38 @@ function renderInline(nodes: PlateNode[] | undefined): string {
     .join("");
 }
 
-function renderBlock(block: PlateBlock): string {
+function renderImageBlock(
+  block: PlateBlock,
+  resolveImage: (img: ImageBlockContext) => ResolvedMarkdownImage,
+): string | null {
+  if (!isValidAssetId(block.assetId)) return null;
+  const ctx: ImageBlockContext = {
+    assetId: block.assetId,
+    alt: typeof block.alt === "string" ? block.alt : "",
+    caption: typeof block.caption === "string" ? block.caption : "",
+    width: typeof block.width === "number" ? block.width : undefined,
+    height: typeof block.height === "number" ? block.height : undefined,
+  };
+  const resolved = resolveImage(ctx);
+  if (resolved === null) return null;
+  if (typeof resolved === "string") return resolved;
+  return formatMarkdownImage({
+    src: resolved.src,
+    alt: resolved.alt ?? ctx.alt,
+    title: resolved.title ?? (ctx.caption.trim() || undefined),
+  });
+}
+
+function renderBlock(
+  block: PlateBlock,
+  resolveImage: (img: ImageBlockContext) => ResolvedMarkdownImage,
+): string | null {
   if (block.type === "hr") {
     return "---";
+  }
+
+  if (block.type === "img") {
+    return renderImageBlock(block, resolveImage);
   }
 
   if (block.type === "code_block") {
@@ -91,57 +199,11 @@ function renderBlock(block: PlateBlock): string {
       return `## ${inline}`;
     case "h3":
       return `### ${inline}`;
-    case "blockquote": {
-      const hasNestedBlocks = (block.children ?? []).some(
-        (child) =>
-          !isTextLeaf(child) &&
-          "type" in child &&
-          child.type !== "a" &&
-          "children" in child &&
-          Array.isArray(child.children),
-      );
-      if (hasNestedBlocks) {
-        const paragraphs: string[] = [];
-        let pendingInlines: PlateNode[] = [];
-        const flushPending = () => {
-          if (pendingInlines.length === 0) return;
-          const text = renderInline(pendingInlines);
-          if (text.length > 0) {
-            paragraphs.push(text);
-          }
-          pendingInlines = [];
-        };
-
-        for (const child of block.children ?? []) {
-          if (
-            !isTextLeaf(child) &&
-            "type" in child &&
-            child.type !== "a" &&
-            "children" in child &&
-            Array.isArray(child.children)
-          ) {
-            flushPending();
-            paragraphs.push(renderInline(child.children as PlateNode[]));
-          } else {
-            pendingInlines.push(child);
-          }
-        }
-        flushPending();
-
-        return paragraphs
-          .map((para) =>
-            para
-              .split("\n")
-              .map((line) => (line.length > 0 ? `> ${line}` : ">"))
-              .join("\n"),
-          )
-          .join("\n>\n");
-      }
+    case "blockquote":
       return inline
         .split("\n")
         .map((line) => `> ${line}`)
         .join("\n");
-    }
     default:
       return inline;
   }
@@ -149,14 +211,30 @@ function renderBlock(block: PlateBlock): string {
 
 const FOOTNOTE_DEF_RE = /^\[\^[^\]\s]+\]:/;
 
-/** Serializes a Plate document into clean, human-readable Markdown for backups. */
-export function plateDocToMarkdown(doc: PlateValue, title?: string): string {
+/**
+ * Serializes a Plate document into clean, human-readable Markdown for backups,
+ * AI context, and publishing exports. Accepts either a legacy `title` string or
+ * an options object with an optional `resolveImage` callback.
+ */
+export function plateDocToMarkdown(
+  doc: PlateValue,
+  titleOrOptions?: string | PlateToMarkdownOptions,
+): string {
+  const options: PlateToMarkdownOptions =
+    typeof titleOrOptions === "string"
+      ? { title: titleOrOptions }
+      : (titleOrOptions ?? {});
+  const resolveImage = options.resolveImage ?? defaultResolveImage;
+
   const parts: string[] = [];
   let inFootnote = false;
+  let prevWasList = false;
 
   for (let i = 0; i < doc.length; i++) {
     const block = doc[i];
-    let rendered = renderBlock(block);
+    let rendered = renderBlock(block, resolveImage);
+    if (rendered === null) continue;
+
     const isFootnoteStart =
       block.type === "p" &&
       !block.listStyleType &&
@@ -184,17 +262,17 @@ export function plateDocToMarkdown(doc: PlateValue, title?: string): string {
       inFootnote = false;
     }
 
-    const prevIsList = i > 0 && Boolean(doc[i - 1].listStyleType);
     const currIsList = Boolean(block.listStyleType);
-    if (i > 0) {
-      parts.push(prevIsList && currIsList ? "\n" : "\n\n");
+    if (parts.length > 0) {
+      parts.push(prevWasList && currIsList ? "\n" : "\n\n");
     }
     parts.push(rendered);
+    prevWasList = currIsList;
   }
 
   const body = parts.join("").trimEnd();
-  if (title && !doc[0]?.type?.startsWith("h1")) {
-    return `# ${title}\n\n${body}\n`;
+  if (options.title && !doc[0]?.type?.startsWith("h1")) {
+    return `# ${options.title}\n\n${body}\n`;
   }
-  return `${body}\n`;
+  return body.length > 0 ? `${body}\n` : "";
 }

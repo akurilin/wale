@@ -15,6 +15,7 @@ import {
   useState,
 } from "react";
 import { isOrderedList } from "@platejs/list";
+import { getOwnerAssetUrl, isValidAssetId } from "@/lib/assets/types";
 import {
   Check,
   ChevronDown,
@@ -205,6 +206,53 @@ function renderStaticBlockContent(block: TElement, key: string): ReactNode {
       <div className="py-5">
         <hr className="mx-auto h-px w-24 border-0 bg-[#F3C2CE]" />
       </div>
+    );
+  } else if (el.type === "img") {
+    const imgEl = el as TElement & {
+      assetId?: unknown;
+      alt?: unknown;
+      caption?: unknown;
+      width?: unknown;
+      height?: unknown;
+    };
+    const assetId = isValidAssetId(imgEl.assetId) ? imgEl.assetId : null;
+    const alt = typeof imgEl.alt === "string" ? imgEl.alt : "";
+    const caption = typeof imgEl.caption === "string" ? imgEl.caption : "";
+    const width =
+      typeof imgEl.width === "number" && imgEl.width > 0
+        ? imgEl.width
+        : undefined;
+    const height =
+      typeof imgEl.height === "number" && imgEl.height > 0
+        ? imgEl.height
+        : undefined;
+    body = (
+      <figure className="my-5">
+        {assetId ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={getOwnerAssetUrl(assetId)}
+            alt={alt}
+            width={width}
+            height={height}
+            style={
+              width && height
+                ? { aspectRatio: `${width} / ${height}` }
+                : undefined
+            }
+            className="block max-h-[640px] w-full rounded-lg border border-border/70 object-contain"
+          />
+        ) : (
+          <div className="flex h-24 items-center justify-center rounded-lg border border-border text-xs text-muted-foreground">
+            Missing image
+          </div>
+        )}
+        {caption.trim().length > 0 && (
+          <figcaption className="mt-2 text-center text-[0.875rem] text-[#516478]">
+            {caption}
+          </figcaption>
+        )}
+      </figure>
     );
   } else if (el.type === KEYS.h1) {
     body = (

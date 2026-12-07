@@ -15,6 +15,7 @@ import { DocumentNotFoundError } from "./errors";
 import {
   createEmptyDocument,
   getNodeText,
+  isImageBlock,
   normalizeDocument,
   type PlateValue,
 } from "./plate-doc";
@@ -117,8 +118,47 @@ function normalizeRevisionReason(reason: string): RevisionReason {
   return "autosave";
 }
 
+function countImageBlocks(doc: PlateValue): number {
+  let count = 0;
+  for (const block of doc) {
+    if (isImageBlock(block)) count += 1;
+  }
+  return count;
+}
+
+function hasRemovedOrReplacedImage(
+  previousDoc: PlateValue,
+  nextDoc: PlateValue,
+): boolean {
+  const nextCounts = new Map<string, number>();
+  for (const block of nextDoc) {
+    if (isImageBlock(block)) {
+      nextCounts.set(block.assetId, (nextCounts.get(block.assetId) ?? 0) + 1);
+    }
+  }
+  const prevCounts = new Map<string, number>();
+  for (const block of previousDoc) {
+    if (isImageBlock(block)) {
+      prevCounts.set(block.assetId, (prevCounts.get(block.assetId) ?? 0) + 1);
+    }
+  }
+  for (const [assetId, prevCount] of prevCounts) {
+    if ((nextCounts.get(assetId) ?? 0) < prevCount) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function buildPreview(doc: PlateValue): string {
   const collapsed = getNodeText(doc).replace(/\s+/g, " ").trim();
+  if (collapsed.length === 0) {
+    const imgCount = countImageBlocks(doc);
+    if (imgCount > 0) {
+      return imgCount === 1 ? "[1 image]" : `[${imgCount} images]`;
+    }
+    return "";
+  }
   if (collapsed.length <= 140) return collapsed;
   return `${collapsed.slice(0, 140).trimEnd()}…`;
 }
@@ -170,7 +210,8 @@ async function maybeRecordRevision(
   const nextLen = nextText.length;
 
   const isSharpShrink =
-    prevLen >= SHRINK_MIN_CHARS && nextLen < prevLen * SHRINK_RATIO;
+    (prevLen >= SHRINK_MIN_CHARS && nextLen < prevLen * SHRINK_RATIO) ||
+    hasRemovedOrReplacedImage(previousDoc, nextDoc);
 
   let shouldRecord =
     reason === "assistant" ||
@@ -189,7 +230,8 @@ async function maybeRecordRevision(
     `;
 
     if (!latest) {
-      shouldRecord = prevText.trim().length > 0;
+      shouldRecord =
+        prevText.trim().length > 0 || countImageBlocks(previousDoc) > 0;
     } else {
       const ageMs = Date.now() - new Date(latest.created_at).getTime();
       shouldRecord = ageMs >= REVISION_INTERVAL_MS;
@@ -745,6 +787,101 @@ export async function listDocumentsForExport(): Promise<ExportableDocument[]> {
     updatedAt: toIsoString(row.updated_at),
     comments: commentsByDoc.get(row.id) ?? [],
   }));
+}
+
+/** Lists active document IDs in creation order for streaming workspace backups. */
+export async function listActiveDocumentIdsForExport(): Promise<string[]> {
+  const sql = getSql();
+  const rows = await sql<{ id: string }[]>`
+    select id from documents
+    where deleted_at is null
+    order by created_at asc, id asc
+  `;
+  return rows.map((row) => row.id);
+}
+
+/** Loads a single active document and its non-deleted comments for streaming backup export. */
+export async function readDocumentForBackupExport(
+  id: string,
+): Promise<ExportableDocument | null> {
+  const sql = getSql();
+  const [row] = await sql<
+    (DocumentRow & { created_at: Date | string; updated_at: Date | string })[]
+  >`
+    select id, title, doc, meta, messages, created_at, updated_at
+    from documents
+    where id = ${id} and deleted_at is null
+    limit 1
+  `;
+  if (!row) return null;
+
+  const commentRows = await sql<
+    {
+      id: string;
+      status: string;
+      quoted_text: string;
+      messages: unknown;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }[]
+  >`
+    select id, status, quoted_text, messages, created_at, updated_at
+    from document_comments
+    where document_id = ${id} and status <> 'deleted'
+    order by created_at asc, id asc
+  `;
+
+  return {
+    id: row.id,
+    title: row.title,
+    doc: normalizeDocument(row.doc),
+    meta: row.meta,
+    messages: row.messages,
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+    comments: commentRows.map((c) => ({
+      id: c.id,
+      status: c.status,
+      quotedText: c.quoted_text,
+      messages: c.messages,
+      createdAt: toIsoString(c.created_at),
+      updatedAt: toIsoString(c.updated_at),
+    })),
+  };
+}
+
+/** Loads only the publishing fields of a single active document for Hugo export. */
+export async function readDocumentForHugoExport(id: string): Promise<{
+  id: string;
+  title: string;
+  doc: PlateValue;
+  createdAt: string;
+  updatedAt: string;
+} | null> {
+  const sql = getSql();
+  const [row] = await sql<
+    {
+      id: string;
+      title: string;
+      doc: unknown;
+      created_at: Date | string;
+      updated_at: Date | string;
+    }[]
+  >`
+    select id, title, doc, created_at, updated_at
+    from documents
+    where id = ${id} and deleted_at is null
+    limit 1
+  `;
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    title: row.title,
+    doc: normalizeDocument(row.doc),
+    createdAt: toIsoString(row.created_at),
+    updatedAt: toIsoString(row.updated_at),
+  };
 }
 
 /** Clears all persisted AI chat sessions for a document back to an empty state. */

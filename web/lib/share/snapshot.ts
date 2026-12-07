@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isValidAssetId } from "@/lib/assets/types";
 import { getBlockPlainText } from "@/lib/document/agent-edit-diff";
 import { canonicalJsonString } from "@/lib/document/canonical-json";
 import { normalizeLinkUrl } from "@/lib/document/link-utils";
@@ -28,6 +29,7 @@ const ALLOWED_BLOCK_TYPES = new Set([
   "code_block",
   "code_line",
   "hr",
+  "img",
 ]);
 
 const ALLOWED_LEAF_MARKS = [
@@ -185,15 +187,47 @@ export function buildSanitizedSnapshotDoc(rawDoc: unknown): PlateValue {
 
   for (let index = 0; index < normalized.length; index++) {
     const block = normalized[index];
-    const type = ALLOWED_BLOCK_TYPES.has(block.type) ? block.type : "p";
+    const requestedType = ALLOWED_BLOCK_TYPES.has(block.type) ? block.type : "p";
+    const isValidImage =
+      requestedType === "img" && isValidAssetId(block.assetId);
+    const type =
+      requestedType === "img" && !isValidImage ? "p" : requestedType;
     const children =
-      type === "hr" ? [{ text: "" }] : sanitizeChildren(block.children, 1);
+      type === "hr" || type === "img"
+        ? [{ text: "" }]
+        : sanitizeChildren(block.children, 1);
 
     const cleanBlock: PlateBlock = {
       id: "",
       type,
       children,
     };
+
+    if (type === "img" && isValidAssetId(block.assetId)) {
+      cleanBlock.assetId = block.assetId;
+      if (typeof block.alt === "string" && block.alt.length > 0) {
+        cleanBlock.alt = block.alt.slice(0, 1000);
+      }
+      if (typeof block.caption === "string" && block.caption.length > 0) {
+        cleanBlock.caption = block.caption.slice(0, 2000);
+      }
+      if (
+        typeof block.width === "number" &&
+        Number.isInteger(block.width) &&
+        block.width > 0 &&
+        block.width <= 50_000
+      ) {
+        cleanBlock.width = block.width;
+      }
+      if (
+        typeof block.height === "number" &&
+        Number.isInteger(block.height) &&
+        block.height > 0 &&
+        block.height <= 50_000
+      ) {
+        cleanBlock.height = block.height;
+      }
+    }
 
     if (
       typeof block.listStyleType === "string" &&
@@ -302,6 +336,9 @@ export function validateAndBuildAnchor(
     const block = snapshotDoc[blockIndex];
     if (block.type === "hr") {
       return { ok: false, error: "Horizontal rules cannot be commented on." };
+    }
+    if (block.type === "img") {
+      return { ok: false, error: "Images cannot be commented on." };
     }
 
     const blockText = getBlockPlainText(block);

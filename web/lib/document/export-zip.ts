@@ -1,8 +1,18 @@
-import { deflateRawSync } from "zlib";
+import { promisify } from "node:util";
+import { deflateRaw, deflateRawSync } from "node:zlib";
+
+const deflateRawAsync = promisify(deflateRaw);
+
+export type ZipCompression = "deflate" | "store";
 
 export type ZipEntryInput = {
   name: string;
   content: string | Uint8Array;
+  /**
+   * Use `"store"` for already-compressed binary formats (PNG, JPEG, WebP) to
+   * avoid burning CPU and inflating memory; defaults to `"deflate"`.
+   */
+  compression?: ZipCompression;
 };
 
 // Standard IEEE 802.3 CRC-32 lookup table used by PKZIP headers.
@@ -39,77 +49,203 @@ function toDosTimeDate(date: Date): { time: number; dosDate: number } {
   return { time, dosDate };
 }
 
+function buildEntryHeaders({
+  nameBytes,
+  method,
+  time,
+  dosDate,
+  checksum,
+  compressedLength,
+  rawLength,
+  offset,
+}: {
+  nameBytes: Buffer;
+  method: 0 | 8;
+  time: number;
+  dosDate: number;
+  checksum: number;
+  compressedLength: number;
+  rawLength: number;
+  offset: number;
+}): { localHeader: Buffer; centralHeader: Buffer } {
+  // Local file header (30 bytes + filename)
+  const localHeader = Buffer.alloc(30);
+  localHeader.writeUInt32LE(0x04034b50, 0); // local header signature
+  localHeader.writeUInt16LE(20, 4); // version needed to extract (2.0)
+  localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
+  localHeader.writeUInt16LE(method, 8); // 0 = store, 8 = deflate
+  localHeader.writeUInt16LE(time, 10);
+  localHeader.writeUInt16LE(dosDate, 12);
+  localHeader.writeUInt32LE(checksum, 14);
+  localHeader.writeUInt32LE(compressedLength, 18);
+  localHeader.writeUInt32LE(rawLength, 22);
+  localHeader.writeUInt16LE(nameBytes.length, 26);
+  localHeader.writeUInt16LE(0, 28); // extra field length
+
+  // Central directory header (46 bytes + filename)
+  const centralHeader = Buffer.alloc(46);
+  centralHeader.writeUInt32LE(0x02014b50, 0); // central dir signature
+  centralHeader.writeUInt16LE(20, 4); // version made by
+  centralHeader.writeUInt16LE(20, 6); // version needed
+  centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 filename flag
+  centralHeader.writeUInt16LE(method, 10);
+  centralHeader.writeUInt16LE(time, 12);
+  centralHeader.writeUInt16LE(dosDate, 14);
+  centralHeader.writeUInt32LE(checksum, 16);
+  centralHeader.writeUInt32LE(compressedLength, 20);
+  centralHeader.writeUInt32LE(rawLength, 24);
+  centralHeader.writeUInt16LE(nameBytes.length, 28);
+  centralHeader.writeUInt16LE(0, 30); // extra length
+  centralHeader.writeUInt16LE(0, 32); // comment length
+  centralHeader.writeUInt16LE(0, 34); // disk number start
+  centralHeader.writeUInt16LE(0, 36); // internal file attributes
+  centralHeader.writeUInt32LE(0, 38); // external file attributes
+  centralHeader.writeUInt32LE(offset, 42); // relative offset of local header
+
+  return { localHeader, centralHeader };
+}
+
+function buildEocd(
+  entryCount: number,
+  centralDirLength: number,
+  centralDirOffset: number,
+): Buffer {
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(0, 4); // disk number
+  eocd.writeUInt16LE(0, 6); // start disk
+  eocd.writeUInt16LE(entryCount, 8);
+  eocd.writeUInt16LE(entryCount, 10);
+  eocd.writeUInt32LE(centralDirLength, 12);
+  eocd.writeUInt32LE(centralDirOffset, 16);
+  eocd.writeUInt16LE(0, 20); // archive comment length
+  return eocd;
+}
+
+function toRawBytes(content: string | Uint8Array): Uint8Array {
+  return typeof content === "string" ? Buffer.from(content, "utf8") : content;
+}
+
 /**
- * Builds a standard deflated PKZIP archive in memory using Node's built-in
- * `zlib` (no external zip library required).
+ * Streams a standard PKZIP 2.0 archive one entry at a time using async deflate
+ * (for text/JSON) or zero-compression STORE (for already-compressed images).
+ * Keeps peak memory bounded to a single entry plus central directory headers
+ * so large workspaces never exhaust Render's 512 MB RAM limit.
+ */
+export function createStreamingZipStream(
+  entries: AsyncIterable<ZipEntryInput> | Iterable<ZipEntryInput>,
+): ReadableStream<Uint8Array> {
+  const { time, dosDate } = toDosTimeDate(new Date());
+  const centralChunks: Buffer[] = [];
+  let offset = 0;
+  let entryCount = 0;
+
+  let iterator:
+    | AsyncIterator<ZipEntryInput>
+    | Iterator<ZipEntryInput>
+    | null = null;
+
+  return new ReadableStream<Uint8Array>({
+    start() {
+      iterator =
+        Symbol.asyncIterator in entries
+          ? (entries as AsyncIterable<ZipEntryInput>)[Symbol.asyncIterator]()
+          : (entries as Iterable<ZipEntryInput>)[Symbol.iterator]();
+    },
+    async pull(controller) {
+      if (!iterator) {
+        controller.close();
+        return;
+      }
+
+      const next = await iterator.next();
+      if (next.done) {
+        const centralDirectory = Buffer.concat(centralChunks);
+        const eocd = buildEocd(entryCount, centralDirectory.length, offset);
+        if (centralDirectory.length > 0) {
+          controller.enqueue(new Uint8Array(centralDirectory));
+        }
+        controller.enqueue(new Uint8Array(eocd));
+        controller.close();
+        iterator = null;
+        return;
+      }
+
+      const entry = next.value;
+      const nameBytes = Buffer.from(entry.name, "utf8");
+      const rawBytes = toRawBytes(entry.content);
+      const useStore = entry.compression === "store";
+      const method: 0 | 8 = useStore ? 0 : 8;
+      const payload = useStore ? rawBytes : await deflateRawAsync(rawBytes);
+      const checksum = crc32(rawBytes);
+
+      const { localHeader, centralHeader } = buildEntryHeaders({
+        nameBytes,
+        method,
+        time,
+        dosDate,
+        checksum,
+        compressedLength: payload.byteLength,
+        rawLength: rawBytes.byteLength,
+        offset,
+      });
+
+      controller.enqueue(new Uint8Array(localHeader));
+      controller.enqueue(new Uint8Array(nameBytes));
+      if (payload.byteLength > 0) {
+        controller.enqueue(
+          payload instanceof Uint8Array ? payload : new Uint8Array(payload),
+        );
+      }
+
+      centralChunks.push(centralHeader, nameBytes);
+      offset += localHeader.length + nameBytes.length + payload.byteLength;
+      entryCount += 1;
+    },
+    async cancel() {
+      if (iterator && typeof iterator.return === "function") {
+        await iterator.return();
+      }
+      iterator = null;
+    },
+  });
+}
+
+/**
+ * Builds a standard PKZIP archive in memory (useful for small archives/tests).
  */
 export function buildZipBuffer(entries: ZipEntryInput[]): Buffer {
   const { time, dosDate } = toDosTimeDate(new Date());
-  const localChunks: Buffer[] = [];
+  const localChunks: Uint8Array[] = [];
   const centralChunks: Buffer[] = [];
   let offset = 0;
 
   for (const entry of entries) {
     const nameBytes = Buffer.from(entry.name, "utf8");
-    const rawBytes =
-      typeof entry.content === "string"
-        ? Buffer.from(entry.content, "utf8")
-        : Buffer.from(entry.content);
-    const compressed = deflateRawSync(rawBytes);
+    const rawBytes = toRawBytes(entry.content);
+    const useStore = entry.compression === "store";
+    const method: 0 | 8 = useStore ? 0 : 8;
+    const payload = useStore ? rawBytes : deflateRawSync(rawBytes);
     const checksum = crc32(rawBytes);
 
-    // Local file header (30 bytes + filename)
-    const localHeader = Buffer.alloc(30);
-    localHeader.writeUInt32LE(0x04034b50, 0); // local header signature
-    localHeader.writeUInt16LE(20, 4); // version needed to extract (2.0)
-    localHeader.writeUInt16LE(0x0800, 6); // UTF-8 filename flag
-    localHeader.writeUInt16LE(8, 8); // compression method: deflate
-    localHeader.writeUInt16LE(time, 10);
-    localHeader.writeUInt16LE(dosDate, 12);
-    localHeader.writeUInt32LE(checksum, 14);
-    localHeader.writeUInt32LE(compressed.length, 18);
-    localHeader.writeUInt32LE(rawBytes.length, 22);
-    localHeader.writeUInt16LE(nameBytes.length, 26);
-    localHeader.writeUInt16LE(0, 28); // extra field length
+    const { localHeader, centralHeader } = buildEntryHeaders({
+      nameBytes,
+      method,
+      time,
+      dosDate,
+      checksum,
+      compressedLength: payload.byteLength,
+      rawLength: rawBytes.byteLength,
+      offset,
+    });
 
-    localChunks.push(localHeader, nameBytes, compressed);
-
-    // Central directory header (46 bytes + filename)
-    const centralHeader = Buffer.alloc(46);
-    centralHeader.writeUInt32LE(0x02014b50, 0); // central dir signature
-    centralHeader.writeUInt16LE(20, 4); // version made by
-    centralHeader.writeUInt16LE(20, 6); // version needed
-    centralHeader.writeUInt16LE(0x0800, 8); // UTF-8 filename flag
-    centralHeader.writeUInt16LE(8, 10); // deflate
-    centralHeader.writeUInt16LE(time, 12);
-    centralHeader.writeUInt16LE(dosDate, 14);
-    centralHeader.writeUInt32LE(checksum, 16);
-    centralHeader.writeUInt32LE(compressed.length, 20);
-    centralHeader.writeUInt32LE(rawBytes.length, 24);
-    centralHeader.writeUInt16LE(nameBytes.length, 28);
-    centralHeader.writeUInt16LE(0, 30); // extra length
-    centralHeader.writeUInt16LE(0, 32); // comment length
-    centralHeader.writeUInt16LE(0, 34); // disk number start
-    centralHeader.writeUInt16LE(0, 36); // internal file attributes
-    centralHeader.writeUInt32LE(0, 38); // external file attributes
-    centralHeader.writeUInt32LE(offset, 42); // relative offset of local header
-
+    localChunks.push(localHeader, nameBytes, payload);
     centralChunks.push(centralHeader, nameBytes);
-    offset += localHeader.length + nameBytes.length + compressed.length;
+    offset += localHeader.length + nameBytes.length + payload.byteLength;
   }
 
   const centralDirectory = Buffer.concat(centralChunks);
-
-  // End of central directory record (22 bytes)
-  const eocd = Buffer.alloc(22);
-  eocd.writeUInt32LE(0x06054b50, 0);
-  eocd.writeUInt16LE(0, 4); // disk number
-  eocd.writeUInt16LE(0, 6); // start disk
-  eocd.writeUInt16LE(entries.length, 8);
-  eocd.writeUInt16LE(entries.length, 10);
-  eocd.writeUInt32LE(centralDirectory.length, 12);
-  eocd.writeUInt32LE(offset, 16);
-  eocd.writeUInt16LE(0, 20); // archive comment length
+  const eocd = buildEocd(entries.length, centralDirectory.length, offset);
 
   return Buffer.concat([...localChunks, centralDirectory, eocd]);
 }

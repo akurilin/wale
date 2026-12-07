@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Download,
   History,
   ListChecks,
   LogOut,
@@ -135,6 +136,7 @@ export function AppTopBar({
   onConflictLoadLatest,
   onConflictKeepMine,
   onOpenHistory,
+  onExportHugo,
   onOpenSettings,
 }: {
   title?: string;
@@ -158,6 +160,7 @@ export function AppTopBar({
   onConflictLoadLatest?: () => void;
   onConflictKeepMine?: () => void;
   onOpenHistory?: () => void;
+  onExportHugo?: () => void;
   onOpenSettings?: () => void;
 }) {
   const wordDisplay = wordStats
@@ -333,6 +336,19 @@ export function AppTopBar({
             className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <History className="size-[15px]" aria-hidden="true" />
+          </button>
+        )}
+
+        {onExportHugo && (
+          <button
+            type="button"
+            data-testid="export-hugo-button"
+            onClick={onExportHugo}
+            aria-label="Export for Hugo"
+            title="Export for Hugo (.zip)"
+            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+          >
+            <Download className="size-[15px]" aria-hidden="true" />
           </button>
         )}
 

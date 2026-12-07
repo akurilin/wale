@@ -16,6 +16,7 @@ import {
   ReadOnlyFeedbackPaper,
 } from "@/components/editor/readonly-feedback-paper";
 import { WaleLogo } from "@/components/wale-logo";
+import { getShareAssetUrl } from "@/lib/assets/types";
 import {
   MAX_REVIEWER_NAME_LENGTH,
   type PublicFeedbackComment,
@@ -719,6 +720,7 @@ export function SharePageClient({
           onEditMessage={handleEditMessage}
           onDelete={handleDelete}
           canvasRef={canvasRef}
+          assetUrlResolver={(assetId) => getShareAssetUrl(token, assetId)}
         />
       </div>
 

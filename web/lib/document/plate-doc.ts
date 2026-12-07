@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "crypto";
 import type { TElement, TText, Value } from "platejs";
+import { isValidAssetId } from "@/lib/assets/types";
 
 export type PlateLeaf = TText & {
   bold?: boolean;
@@ -17,8 +18,25 @@ export type PlateBlock = TElement & {
   indent?: number;
   checked?: boolean;
   lang?: string;
+  assetId?: string;
+  alt?: string;
+  caption?: string;
+  width?: number;
+  height?: number;
   children: Array<PlateLeaf | TElement>;
 };
+
+export type PlateImageBlock = PlateBlock & {
+  type: "img";
+  assetId: string;
+};
+
+/** Type guard for valid Plate image blocks backed by a persisted asset ID. */
+export function isImageBlock(block: unknown): block is PlateImageBlock {
+  if (typeof block !== "object" || block === null) return false;
+  const candidate = block as { type?: unknown; assetId?: unknown };
+  return candidate.type === "img" && isValidAssetId(candidate.assetId);
+}
 
 export type PlateValue = PlateBlock[];
 
@@ -72,24 +90,68 @@ function isValidPlateChild(node: unknown, depth = 0): boolean {
   );
 }
 
+function isValidImageBlockInput(block: Record<string, unknown>): boolean {
+  if (!isValidAssetId(block.assetId)) return false;
+  // Never allow client-submitted `url` (e.g. `blob:` or `data:`) on image blocks.
+  if (block.url !== undefined) return false;
+  if (
+    block.alt !== undefined &&
+    (typeof block.alt !== "string" || block.alt.length > 1000)
+  ) {
+    return false;
+  }
+  if (
+    block.caption !== undefined &&
+    (typeof block.caption !== "string" || block.caption.length > 2000)
+  ) {
+    return false;
+  }
+  if (
+    block.width !== undefined &&
+    (typeof block.width !== "number" ||
+      !Number.isInteger(block.width) ||
+      block.width <= 0 ||
+      block.width > 50_000)
+  ) {
+    return false;
+  }
+  if (
+    block.height !== undefined &&
+    (typeof block.height !== "number" ||
+      !Number.isInteger(block.height) ||
+      block.height <= 0 ||
+      block.height > 50_000)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Strict structural validator for client-submitted Plate documents on write.
  * Allows valid blank documents (`[{ type: "p", children: [{ text: "" }] }]`),
- * while rejecting empty arrays, plain objects, and malformed trees so a broken
- * client payload can never silently overwrite a document with blank content.
+ * while rejecting empty arrays, plain objects, malformed trees, and invalid
+ * image blocks so a broken client payload can never silently overwrite a
+ * document with blank or broken content.
  */
 export function isValidPlateDocumentInput(raw: unknown): raw is Value {
   if (!Array.isArray(raw) || raw.length === 0) return false;
   return raw.every((block) => {
     if (typeof block !== "object" || block === null) return false;
-    const candidate = block as { type?: unknown; children?: unknown };
-    return (
-      typeof candidate.type === "string" &&
-      candidate.type.trim().length > 0 &&
-      Array.isArray(candidate.children) &&
-      candidate.children.length > 0 &&
-      candidate.children.every((child) => isValidPlateChild(child, 1))
-    );
+    const candidate = block as Record<string, unknown>;
+    if (
+      typeof candidate.type !== "string" ||
+      candidate.type.trim().length === 0 ||
+      !Array.isArray(candidate.children) ||
+      candidate.children.length === 0 ||
+      !candidate.children.every((child) => isValidPlateChild(child, 1))
+    ) {
+      return false;
+    }
+    if (candidate.type === "img") {
+      return isValidImageBlockInput(candidate);
+    }
+    return true;
   });
 }
 

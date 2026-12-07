@@ -1114,10 +1114,24 @@ export function EditorPageClient({
     setShareOpen(true);
   }, []);
 
+  const waitForUploadsRef = useRef<(() => Promise<void>) | null>(null);
+
   const handleBeforeCreateShareLink = useCallback(async () => {
+    await waitForUploadsRef.current?.();
     await save();
     return getRevision();
   }, [getRevision, save]);
+
+  const handleExportHugo = useCallback(async () => {
+    await waitForUploadsRef.current?.();
+    await save().catch(() => {});
+    const link = document.createElement("a");
+    link.href = `/api/export/hugo/${encodeURIComponent(docId)}`;
+    link.download = "";
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  }, [docId, save]);
 
   const handleOpenFeedback = useCallback(async () => {
     // Never discard in-progress AI proposal review rejections.
@@ -1282,6 +1296,7 @@ export function EditorPageClient({
         onConflictLoadLatest={() => void loadLatestFromConflict()}
         onConflictKeepMine={() => void keepLocalDraft()}
         onOpenHistory={handleOpenHistory}
+        onExportHugo={() => void handleExportHugo()}
         onOpenSettings={() => void handleOpenSettings()}
       />
 
@@ -1366,6 +1381,8 @@ export function EditorPageClient({
                   paperRef={paperRef}
                   layoutVersion={layoutVersion}
                   paperClassName={widthConfig.paperMaxClass}
+                  uploadSessionKey={docId}
+                  waitForUploadsRef={waitForUploadsRef}
                   topRightControl={
                     /* Width toggle sits in the paper's top-right padding so it
                        reads as a property of the page, not the whole canvas. */

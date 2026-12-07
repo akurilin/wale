@@ -50,6 +50,7 @@ import {
   type TText,
 } from "platejs";
 import { createPlatePlugin, ParagraphPlugin } from "platejs/react";
+import { extractImageFilesFromDataTransfer } from "@/lib/assets/client";
 import {
   extractStandaloneUrl,
   getLinkAbove,
@@ -65,6 +66,8 @@ import {
 import { splitElementOnBlankLines } from "@/lib/document/split-blocks";
 import { AgentEditFlashPlugin } from "./agent-edit-flash";
 import { BlurredSelectionPlugin } from "./blurred-selection";
+import { ImageElement } from "./image-element";
+import { dispatchEditorImageFiles } from "./image-upload-context";
 import {
   BlockList,
   BlockquoteElement,
@@ -385,6 +388,11 @@ const WalePastePlugin = createSlatePlugin({
       );
       if (hasSlateFragment) {
         insertData(data);
+        return;
+      }
+
+      const imageFiles = extractImageFilesFromDataTransfer(data);
+      if (imageFiles.length > 0 && dispatchEditorImageFiles(editor, imageFiles)) {
         return;
       }
 
@@ -802,6 +810,14 @@ const WaleBlockquotePlugin = BlockquotePlugin.withComponent(
   },
 });
 
+const WaleImagePlugin = createPlatePlugin({
+  key: "img",
+  node: {
+    isElement: true,
+    isVoid: true,
+  },
+}).withComponent(ImageElement);
+
 /**
  * Wale's prose-first Plate v53 plugin kit for essays and long-form writing.
  */
@@ -820,6 +836,7 @@ export const waleEditorPlugins = [
   HorizontalRulePlugin.withComponent(HrElement).extend({
     inputRules: [HorizontalRuleRules.markdown()],
   }),
+  WaleImagePlugin,
 
   // Inline prose marks + Markdown shortcuts
   BoldPlugin.extend({ inputRules: [BoldRules.markdown()] }),

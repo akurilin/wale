@@ -11,6 +11,7 @@ import {
 import { MessageSquarePlus } from "lucide-react";
 import type { Value } from "platejs";
 import { Plate, PlateContent, usePlateEditor } from "platejs/react";
+import { getOwnerAssetUrl } from "@/lib/assets/types";
 import {
   DEFAULT_REVIEWER_PALETTE,
   type ReviewerColorPalette,
@@ -21,6 +22,10 @@ import {
 } from "@/lib/share/selection";
 import type { FeedbackAnchorSegmentInput } from "@/lib/share/types";
 import { cn } from "@/lib/utils";
+import {
+  AssetUrlProvider,
+  type AssetUrlResolver,
+} from "./asset-url-context";
 import {
   type FeedbackDecorationSpan,
   FeedbackHighlightProvider,
@@ -66,6 +71,7 @@ export function ReadOnlyFeedbackPaper({
   onReopen,
   onDelete,
   canvasRef,
+  assetUrlResolver,
 }: {
   snapshotKey: string;
   doc: Value;
@@ -97,6 +103,7 @@ export function ReadOnlyFeedbackPaper({
   onReopen?: (commentId: string) => Promise<void>;
   onDelete?: (commentId: string) => Promise<void>;
   canvasRef?: RefObject<HTMLDivElement | null>;
+  assetUrlResolver?: AssetUrlResolver;
 }) {
   const paperRef = useRef<HTMLDivElement>(null);
   const [layoutVersion, setLayoutVersion] = useState(0);
@@ -266,7 +273,8 @@ export function ReadOnlyFeedbackPaper({
   }, [onStartDraft, pillState]);
 
   return (
-    <FeedbackHighlightProvider value={highlightContext}>
+    <AssetUrlProvider resolver={assetUrlResolver ?? getOwnerAssetUrl}>
+      <FeedbackHighlightProvider value={highlightContext}>
       <div
         className={cn(
           "mx-auto w-full",
@@ -363,6 +371,7 @@ export function ReadOnlyFeedbackPaper({
           />
         )}
       </div>
-    </FeedbackHighlightProvider>
+      </FeedbackHighlightProvider>
+    </AssetUrlProvider>
   );
 }

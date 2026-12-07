@@ -44,6 +44,7 @@ import {
   LinkElement,
   ParagraphElement,
 } from "./plate-elements";
+import { ImageElement } from "./image-element";
 
 export const FEEDBACK_DECORATION_KEY = "feedbackDec";
 const FEEDBACK_ID_PREFIX = "feedbackDec_";
@@ -224,6 +225,14 @@ const ReadOnlyLinkPlugin = createPlatePlugin({
   },
 }).withComponent(LinkElement);
 
+const ReadOnlyImagePlugin = createPlatePlugin({
+  key: "img",
+  node: {
+    isElement: true,
+    isVoid: true,
+  },
+}).withComponent(ImageElement);
+
 /**
  * Lightweight read-only Plate plugin set matching Wale's exact prose styling
  * (headings, quotes, links, lists, inline marks) plus display-only feedback
@@ -236,6 +245,7 @@ export const waleReadOnlyFeedbackPlugins = [
   H3Plugin.withComponent(H3Element),
   BlockquotePlugin.withComponent(BlockquoteElement),
   HorizontalRulePlugin.withComponent(HrElement),
+  ReadOnlyImagePlugin,
   BoldPlugin,
   ItalicPlugin,
   UnderlinePlugin,

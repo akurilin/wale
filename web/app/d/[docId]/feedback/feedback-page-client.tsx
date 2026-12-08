@@ -32,6 +32,13 @@ import {
   FeedbackThreadCard,
   type FeedbackRailThread,
 } from "@/components/editor/feedback-rail";
+import {
+  getNextPageWidth,
+  isPageWidthMode,
+  PAGE_WIDTH_CONFIG,
+  PageWidthToggle,
+  type PageWidthMode,
+} from "@/components/editor/page-width";
 import { ReadOnlyFeedbackPaper } from "@/components/editor/readonly-feedback-paper";
 import {
   deselectEditorOnCanvasMouseDown,
@@ -177,6 +184,7 @@ export function FeedbackPageClient({
   const [desktopView, setDesktopView] = useState<DesktopViewMode>("review");
   const [mobilePane, setMobilePane] = useState<MobilePane>("review");
   const [scrollSyncEnabled, setScrollSyncEnabled] = useState(true);
+  const [pageWidth, setPageWidth] = useState<PageWidthMode>("medium");
   const [splitFiltersOpen, setSplitFiltersOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
@@ -188,7 +196,11 @@ export function FeedbackPageClient({
   const [actionError, setActionError] = useState<string | null>(null);
 
   const persistFeedbackLayout = useCallback(
-    (next: { desktopView: DesktopViewMode; scrollSyncEnabled: boolean }) => {
+    (next: {
+      desktopView: DesktopViewMode;
+      scrollSyncEnabled: boolean;
+      pageWidth: PageWidthMode;
+    }) => {
       try {
         localStorage.setItem(FEEDBACK_LAYOUT_STORAGE_KEY, JSON.stringify(next));
       } catch {
@@ -205,12 +217,16 @@ export function FeedbackPageClient({
       const parsed = JSON.parse(raw) as {
         desktopView?: unknown;
         scrollSyncEnabled?: unknown;
+        pageWidth?: unknown;
       };
       if (parsed.desktopView === "review" || parsed.desktopView === "split") {
         setDesktopView(parsed.desktopView);
       }
       if (typeof parsed.scrollSyncEnabled === "boolean") {
         setScrollSyncEnabled(parsed.scrollSyncEnabled);
+      }
+      if (isPageWidthMode(parsed.pageWidth)) {
+        setPageWidth(parsed.pageWidth);
       }
     } catch {
       // Ignore malformed stored layout
@@ -326,9 +342,13 @@ export function FeedbackPageClient({
         setSplitFiltersOpen(false);
       }
       setDesktopView(next);
-      persistFeedbackLayout({ desktopView: next, scrollSyncEnabled });
+      persistFeedbackLayout({
+        desktopView: next,
+        scrollSyncEnabled,
+        pageWidth,
+      });
     },
-    [desktopView, persistFeedbackLayout, scrollSyncEnabled],
+    [desktopView, pageWidth, persistFeedbackLayout, scrollSyncEnabled],
   );
 
   const handleSelectMobilePane = useCallback(
@@ -357,10 +377,26 @@ export function FeedbackPageClient({
   const handleToggleScrollSync = useCallback(() => {
     setScrollSyncEnabled((prev) => {
       const next = !prev;
-      persistFeedbackLayout({ desktopView, scrollSyncEnabled: next });
+      persistFeedbackLayout({
+        desktopView,
+        scrollSyncEnabled: next,
+        pageWidth,
+      });
       return next;
     });
-  }, [desktopView, persistFeedbackLayout]);
+  }, [desktopView, pageWidth, persistFeedbackLayout]);
+
+  const cyclePageWidth = useCallback(() => {
+    setPageWidth((prev) => {
+      const next = getNextPageWidth(prev);
+      persistFeedbackLayout({
+        desktopView,
+        scrollSyncEnabled,
+        pageWidth: next,
+      });
+      return next;
+    });
+  }, [desktopView, persistFeedbackLayout, scrollSyncEnabled]);
 
   useLayoutEffect(() => {
     const pending = pendingScrollRef.current;
@@ -917,6 +953,7 @@ export function FeedbackPageClient({
   );
 
   const showSaveStatus = showEditorPane || saveStatus !== "saved";
+  const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
   return (
     <div className="flex h-dvh flex-col bg-background">
@@ -1370,7 +1407,9 @@ export function FeedbackPageClient({
               <div
                 className={cn(
                   "mx-auto mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground",
-                  isDesktopSplit ? "max-w-[980px]" : "max-w-[1040px]",
+                  isDesktopSplit
+                    ? "max-w-[980px]"
+                    : widthConfig.containerWithRailMaxClass,
                 )}
               >
                 <div className="flex items-center gap-2">
@@ -1464,6 +1503,10 @@ export function FeedbackPageClient({
                 mode="owner"
                 compact={compact}
                 splitLayout={isDesktopSplit}
+                pageWidth={pageWidth}
+                topRightControl={
+                  <PageWidthToggle mode={pageWidth} onCycle={cyclePageWidth} />
+                }
                 sheetOpen={mobileSheetOpen}
                 onCloseSheet={() => setMobileSheetOpen(false)}
                 threads={railThreads}

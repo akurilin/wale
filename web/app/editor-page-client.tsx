@@ -32,6 +32,13 @@ import {
 } from "@/components/editor/comment-context";
 import { CommentRail } from "@/components/editor/comment-rail";
 import {
+  getNextPageWidth,
+  isPageWidthMode,
+  PAGE_WIDTH_CONFIG,
+  PageWidthToggle,
+  type PageWidthMode,
+} from "@/components/editor/page-width";
+import {
   ProposalReviewBar,
   ProposalReviewPaper,
   ProposalReviewRail,
@@ -101,95 +108,6 @@ function subscribeToWidth(update: () => void) {
   const media = window.matchMedia(COMPACT_QUERY);
   media.addEventListener("change", update);
   return () => media.removeEventListener("change", update);
-}
-
-type PageWidthMode = "narrow" | "medium" | "full";
-
-const PAGE_WIDTH_ORDER: readonly PageWidthMode[] = ["narrow", "medium", "full"];
-
-const PAGE_WIDTH_CONFIG: Record<
-  PageWidthMode,
-  {
-    label: string;
-    nextLabel: string;
-    paperMaxClass: string;
-    containerMaxClass: string;
-    containerWithRailMaxClass: string;
-    canvasBasisClass: string;
-    canvasWithRailBasisClass: string;
-  }
-> = {
-  narrow: {
-    label: "Narrow",
-    nextLabel: "Medium",
-    paperMaxClass: "max-w-[720px]",
-    containerMaxClass: "max-w-[720px]",
-    containerWithRailMaxClass: "max-w-[1020px]",
-    // Paper (720px) + horizontal canvas breathing room (80px).
-    canvasBasisClass: "lg:basis-[800px]",
-    // Paper (720px) + gap (20px) + comment rail (260px) + breathing room (80px).
-    canvasWithRailBasisClass: "lg:basis-[1080px]",
-  },
-  medium: {
-    label: "Medium",
-    nextLabel: "Full",
-    paperMaxClass: "max-w-[960px]",
-    containerMaxClass: "max-w-[960px]",
-    containerWithRailMaxClass: "max-w-[1260px]",
-    // Paper (960px) + horizontal canvas breathing room (80px).
-    canvasBasisClass: "lg:basis-[1040px]",
-    // Paper (960px) + gap (20px) + comment rail (260px) + breathing room (80px).
-    canvasWithRailBasisClass: "lg:basis-[1320px]",
-  },
-  full: {
-    label: "Full",
-    nextLabel: "Narrow",
-    paperMaxClass: "max-w-none",
-    containerMaxClass: "max-w-none",
-    containerWithRailMaxClass: "max-w-none",
-    // Reserve enough room to keep Full visibly wider than Medium before the
-    // assistant sidebar claims surplus width.
-    canvasBasisClass: "lg:basis-[1200px]",
-    canvasWithRailBasisClass: "lg:basis-[1480px]",
-  },
-};
-
-// Inner bar width (out of a 16px frame) per mode, so the icon itself shows
-// how much of the canvas the page takes up.
-const PAGE_WIDTH_ICON_BAR: Record<PageWidthMode, number> = {
-  narrow: 4,
-  medium: 8,
-  full: 12,
-};
-
-function PageWidthIcon({ mode }: { mode: PageWidthMode }) {
-  const bar = PAGE_WIDTH_ICON_BAR[mode];
-  return (
-    <svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
-      <rect
-        x="0.75"
-        y="2.75"
-        width="14.5"
-        height="10.5"
-        rx="2"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-      />
-      <rect
-        x={(16 - bar) / 2}
-        y="5"
-        width={bar}
-        height="6"
-        rx="1"
-        fill="currentColor"
-      />
-    </svg>
-  );
-}
-
-function isPageWidthMode(value: unknown): value is PageWidthMode {
-  return value === "narrow" || value === "medium" || value === "full";
 }
 
 type DraftCommentState = {
@@ -324,9 +242,7 @@ export function EditorPageClient({
 
   const cyclePageWidth = useCallback(() => {
     setPageWidth((prev) => {
-      const nextIndex =
-        (PAGE_WIDTH_ORDER.indexOf(prev) + 1) % PAGE_WIDTH_ORDER.length;
-      const next = PAGE_WIDTH_ORDER[nextIndex];
+      const next = getNextPageWidth(prev);
       persistLayout({ leftOpen, rightOpen, commentsOpen, pageWidth: next });
       return next;
     });
@@ -1386,24 +1302,10 @@ export function EditorPageClient({
                   uploadSessionKey={docId}
                   waitForUploadsRef={waitForUploadsRef}
                   topRightControl={
-                    /* Width toggle sits in the paper's top-right padding so it
-                       reads as a property of the page, not the whole canvas. */
-                    <button
-                      type="button"
-                      data-testid="page-width-toggle"
-                      data-page-width={pageWidth}
-                      // Keep the editor's selection/focus when clicking the toggle
-                      onMouseDown={(e) => e.preventDefault()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        cyclePageWidth();
-                      }}
-                      title={`Page width: ${widthConfig.label} — click for ${widthConfig.nextLabel}`}
-                      aria-label={`Page width: ${widthConfig.label}`}
-                      className="max-lg:hidden absolute top-3 right-3 z-10 inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground/70 transition-colors hover:bg-muted hover:text-foreground select-none"
-                    >
-                      <PageWidthIcon mode={pageWidth} />
-                    </button>
+                    <PageWidthToggle
+                      mode={pageWidth}
+                      onCycle={cyclePageWidth}
+                    />
                   }
                   contentOverride={
                     isReviewing ? (

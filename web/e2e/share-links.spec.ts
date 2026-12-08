@@ -154,6 +154,28 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
       philPage.getByTestId("reviewer-name-disambiguated-banner"),
     ).toHaveCount(0);
 
+    // Reviewer page width defaults to Medium, cycles Full -> Narrow -> Medium, and persists on reload
+    await philPage.setViewportSize({ width: 1800, height: 900 });
+    const philWidthToggle = philPage.getByTestId("page-width-toggle");
+    const philPaper = philPage.getByTestId("readonly-feedback-paper");
+    await expect(philWidthToggle).toHaveAttribute("data-page-width", "medium");
+    const reviewMediumWidth = (await philPaper.boundingBox())!.width;
+
+    await philWidthToggle.click();
+    await expect(philWidthToggle).toHaveAttribute("data-page-width", "full");
+    const reviewFullWidth = (await philPaper.boundingBox())!.width;
+    expect(reviewFullWidth).toBeGreaterThan(reviewMediumWidth);
+
+    await philWidthToggle.click();
+    await expect(philWidthToggle).toHaveAttribute("data-page-width", "narrow");
+    const reviewNarrowWidth = (await philPaper.boundingBox())!.width;
+    expect(reviewNarrowWidth).toBeLessThan(reviewMediumWidth);
+
+    // Leave Phil on Full so the reload below also verifies persistence
+    await philWidthToggle.click(); // medium
+    await philWidthToggle.click(); // full
+    await expect(philWidthToggle).toHaveAttribute("data-page-width", "full");
+
     // Phil posts his first comment -> locks ONLY Phil's own copy
     await selectReadOnlyText(philPage, "Original opening sentence");
     await philPage.getByTestId("reviewer-comment-pill").click();
@@ -190,10 +212,14 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
       await readStoredDocument(doc.id),
     );
 
-    // Reloading preserves Phil's identity, isolated comment, and his locked copy (no post-lock edit)
+    // Reloading preserves Phil's identity, chosen width, isolated comment, and his locked copy
     await philPage.reload();
     await expect(philPage.getByTestId("reviewer-identity-chip")).toContainText(
       "Reviewing as Phil",
+    );
+    await expect(philPage.getByTestId("page-width-toggle")).toHaveAttribute(
+      "data-page-width",
+      "full",
     );
     await expect(philPage.getByTestId("readonly-plate-editor")).toContainText(
       "LIVE_PRE_LOCK_EDIT",
@@ -567,12 +593,38 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
     ).toHaveCount(1);
     await reviewerContext.close();
 
-    // 1. Desktop feedback page starts in Reviewer-only view
-    await page.setViewportSize({ width: 1440, height: 900 });
+    // 1. Desktop feedback page starts in Reviewer-only view with Medium page width
+    await page.setViewportSize({ width: 1800, height: 900 });
     await page.goto(`/d/${doc.id}/feedback`);
     await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
     await expect(page.getByTestId("feedback-editor-canvas")).toBeHidden();
     await expect(page.getByTestId("feedback-filter-sidebar")).toBeVisible();
+
+    const ownerWidthToggle = page.getByTestId("page-width-toggle");
+    const ownerReviewPaper = page.getByTestId("readonly-feedback-paper");
+    await expect(ownerWidthToggle).toHaveAttribute("data-page-width", "medium");
+    const ownerMediumWidth = (await ownerReviewPaper.boundingBox())!.width;
+
+    await ownerWidthToggle.click();
+    await expect(ownerWidthToggle).toHaveAttribute("data-page-width", "full");
+    expect((await ownerReviewPaper.boundingBox())!.width).toBeGreaterThan(
+      ownerMediumWidth,
+    );
+
+    await ownerWidthToggle.click();
+    await expect(ownerWidthToggle).toHaveAttribute("data-page-width", "narrow");
+    expect((await ownerReviewPaper.boundingBox())!.width).toBeLessThan(
+      ownerMediumWidth,
+    );
+
+    await page.reload();
+    await expect(page.getByTestId("page-width-toggle")).toHaveAttribute(
+      "data-page-width",
+      "narrow",
+    );
+
+    // Return to 1440px viewport for the split-view scroll alignment checks
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await expect(
       page
@@ -591,8 +643,9 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
     });
     expect(initialReviewScrollTop).toBeGreaterThan(100);
 
-    // 2. Toggle to Side by side
+    // 2. Toggle to Side by side (page-width toggle is hidden in split mode)
     await page.getByTestId("feedback-view-split").click();
+    await expect(page.getByTestId("page-width-toggle")).toHaveCount(0);
     await expect(page.getByTestId("feedback-editor-canvas")).toBeVisible();
     await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
     await expect(page.getByTestId("feedback-filter-sidebar")).toBeHidden();

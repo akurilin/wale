@@ -6,6 +6,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
   type RefObject,
 } from "react";
 import { MessageSquarePlus } from "lucide-react";
@@ -33,6 +34,7 @@ import {
   waleReadOnlyFeedbackPlugins,
 } from "./feedback-decoration";
 import { FeedbackRail, type FeedbackRailThread } from "./feedback-rail";
+import { PAGE_WIDTH_CONFIG, type PageWidthMode } from "./page-width";
 
 export type PendingFeedbackDraft = {
   segments: FeedbackAnchorSegmentInput[];
@@ -50,6 +52,8 @@ export function ReadOnlyFeedbackPaper({
   mode,
   compact,
   splitLayout = false,
+  pageWidth = "narrow",
+  topRightControl,
   sheetOpen,
   onCloseSheet,
   threads,
@@ -78,6 +82,8 @@ export function ReadOnlyFeedbackPaper({
   mode: "reviewer" | "owner";
   compact: boolean;
   splitLayout?: boolean;
+  pageWidth?: PageWidthMode;
+  topRightControl?: ReactNode;
   sheetOpen: boolean;
   onCloseSheet: () => void;
   threads: FeedbackRailThread[];
@@ -151,7 +157,11 @@ export function ReadOnlyFeedbackPaper({
   useEffect(() => {
     setFeedbackDecorations(editor, decorationsByBlock);
     setLayoutVersion((v) => v + 1);
-  }, [editor, decorationsByBlock, splitLayout]);
+  }, [editor, decorationsByBlock]);
+
+  useEffect(() => {
+    setLayoutVersion((v) => v + 1);
+  }, [splitLayout, pageWidth]);
 
   // Reviewer selection capture for the floating "Add comment" pill.
   const updateSelectionPill = useCallback(() => {
@@ -229,14 +239,21 @@ export function ReadOnlyFeedbackPaper({
     if (draft) setPillState(null);
   }, [draft]);
 
-  // Also recompute pill position on scroll if visible.
+  // Also recompute pill position on scroll or page-width change if visible.
+  const pillVisible = pillState !== null;
   useEffect(() => {
     const canvas = canvasRef?.current;
-    if (!canvas || !pillState) return;
+    if (!canvas || !pillVisible) return;
     const onScroll = () => updateSelectionPill();
     canvas.addEventListener("scroll", onScroll, { passive: true });
     return () => canvas.removeEventListener("scroll", onScroll);
-  }, [canvasRef, pillState, updateSelectionPill]);
+  }, [canvasRef, pillVisible, updateSelectionPill]);
+
+  useEffect(() => {
+    if (!pillVisible) return;
+    const raf = requestAnimationFrame(updateSelectionPill);
+    return () => cancelAnimationFrame(raf);
+  }, [pageWidth, pillVisible, updateSelectionPill]);
 
   const paletteById = useMemo(() => {
     const map = new Map<string, ReviewerColorPalette>();
@@ -260,6 +277,7 @@ export function ReadOnlyFeedbackPaper({
   // Always reserve the desktop rail column in both modes so starting the first
   // comment never causes the article paper to jump left.
   const showDesktopRail = !compact;
+  const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
   const triggerPillDraft = useCallback(() => {
     if (!pillState || pillState.capture.kind !== "ok" || !onStartDraft) return;
@@ -283,19 +301,24 @@ export function ReadOnlyFeedbackPaper({
                 "flex items-start justify-center",
                 splitLayout
                   ? "max-w-[980px] gap-3.5 xl:gap-4"
-                  : "max-w-[1040px] gap-5",
+                  : cn(widthConfig.containerWithRailMaxClass, "gap-5"),
               )
-            : "max-w-[720px]",
+            : splitLayout
+              ? "max-w-[720px]"
+              : widthConfig.containerMaxClass,
         )}
       >
         <div
           ref={paperRef}
           data-testid="readonly-feedback-paper"
           className={cn(
-            "paper relative min-w-0 flex-1 max-w-[720px]",
-            splitLayout && "paper-split",
+            "paper relative min-w-0 flex-1",
+            splitLayout
+              ? "max-w-[720px] paper-split"
+              : widthConfig.paperMaxClass,
           )}
         >
+          {!splitLayout && topRightControl}
           {mode === "reviewer" && pillState && onStartDraft && (
             pillState.capture.kind === "ok" ? (
               <button

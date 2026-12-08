@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -11,6 +12,13 @@ import {
 import { Lock, MessageSquare, RefreshCw, User, X } from "lucide-react";
 import type { Value } from "platejs";
 import type { FeedbackRailThread } from "@/components/editor/feedback-rail";
+import {
+  getNextPageWidth,
+  isPageWidthMode,
+  PAGE_WIDTH_CONFIG,
+  PageWidthToggle,
+  type PageWidthMode,
+} from "@/components/editor/page-width";
 import {
   type PendingFeedbackDraft,
   ReadOnlyFeedbackPaper,
@@ -21,9 +29,13 @@ import {
   MAX_REVIEWER_NAME_LENGTH,
   type PublicFeedbackComment,
 } from "@/lib/share/types";
+import { cn } from "@/lib/utils";
 
 const COMPACT_QUERY = "(width < 64rem)";
 const POLL_INTERVAL_MS = 15_000;
+const SHARE_LAYOUT_STORAGE_KEY = "wale:shareLayout";
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
 
 function subscribeToWidth(update: () => void) {
   const media = window.matchMedia(COMPACT_QUERY);
@@ -144,6 +156,35 @@ export function SharePageClient({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [revokedNotice, setRevokedNotice] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [pageWidth, setPageWidth] = useState<PageWidthMode>("medium");
+
+  useIsomorphicLayoutEffect(() => {
+    try {
+      const raw = localStorage.getItem(SHARE_LAYOUT_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { pageWidth?: unknown };
+      if (isPageWidthMode(parsed.pageWidth)) {
+        setPageWidth(parsed.pageWidth);
+      }
+    } catch {
+      // Ignore malformed stored layout
+    }
+  }, []);
+
+  const cyclePageWidth = useCallback(() => {
+    setPageWidth((prev) => {
+      const next = getNextPageWidth(prev);
+      try {
+        localStorage.setItem(
+          SHARE_LAYOUT_STORAGE_KEY,
+          JSON.stringify({ pageWidth: next }),
+        );
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const apiBase = `/api/share/${encodeURIComponent(token)}`;
 
@@ -563,6 +604,7 @@ export function SharePageClient({
   );
 
   const totalCount = openComments.length + resolvedComments.length;
+  const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
   return (
     <div className="flex h-dvh flex-col bg-background">
@@ -751,7 +793,12 @@ export function SharePageClient({
           setActiveId(null);
         }}
       >
-        <div className="mx-auto mb-4 max-w-[1040px] max-lg:px-4 max-lg:pt-4">
+        <div
+          className={cn(
+            "mx-auto mb-4 max-lg:px-4 max-lg:pt-4",
+            widthConfig.containerWithRailMaxClass,
+          )}
+        >
           <p className="max-w-[720px] text-xs text-muted-foreground">
             Highlight any passage to leave a comment. Your comments are private
             between you and the author.
@@ -763,6 +810,10 @@ export function SharePageClient({
           doc={doc}
           mode="reviewer"
           compact={compact}
+          pageWidth={pageWidth}
+          topRightControl={
+            <PageWidthToggle mode={pageWidth} onCycle={cyclePageWidth} />
+          }
           sheetOpen={sheetOpen}
           onCloseSheet={() => setSheetOpen(false)}
           threads={openThreads}

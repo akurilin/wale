@@ -13,6 +13,7 @@
     "stop": "node scripts/stop.mjs",
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
+    "test:property": "playwright test -c playwright.property.config.ts",
     "screenshots": "WALE_SCREENSHOTS=1 playwright test --reporter=list",
     "db:migrate": "node --env-file-if-exists=.env db/migrate.mjs"
   },
@@ -51,6 +52,7 @@
     "@types/node": "^20.19.43",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
+    "fast-check": "^4.11.0",
     "shadcn": "^4.24.1",
     "tailwindcss": "^4",
     "typescript": "^5.9.3"

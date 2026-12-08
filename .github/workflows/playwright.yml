@@ -45,6 +45,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Run property tests
+        run: npm run test:property
+
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium
 

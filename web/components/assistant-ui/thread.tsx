@@ -9,8 +9,8 @@ import {
   AuiIf,
   BranchPickerPrimitive,
   ComposerPrimitive,
-  type EmptyMessagePartComponent,
   ErrorPrimitive,
+  groupPartByType,
   MessagePrimitive,
   type ReasoningMessagePartComponent,
   ThreadPrimitive,
@@ -28,6 +28,7 @@ import {
   FileDiffIcon,
   FileTextIcon,
   GlobeIcon,
+  ListChecksIcon,
   LoaderIcon,
   MapIcon,
   MessageSquareIcon,
@@ -659,12 +660,53 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
   status,
 }) => {
   const isRunning = status?.type === "running";
-  const record =
-    args && typeof args === "object" ? (args as Record<string, unknown>) : {};
   const cachedCopy =
     !isRunning && toolName === "read_webpage"
       ? formatFirecrawlCachedCopy(result)
       : null;
+  const { label, Icon } = describeToolCall(toolName, args, isRunning);
+
+  return (
+    <div
+      data-testid={
+        WEB_TOOL_NAMES.has(toolName)
+          ? `web-tool-${toolName}`
+          : `tool-status-${toolName}`
+      }
+      data-status={isRunning ? "running" : "complete"}
+      data-cache-state={cachedCopy ? "hit" : undefined}
+      title={cachedCopy?.tooltip}
+      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
+    >
+      {isRunning ? (
+        <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
+      ) : (
+        <Icon className="size-3 shrink-0" />
+      )}
+      <span className="min-w-0 truncate">{label}</span>
+      {cachedCopy && (
+        <span
+          data-testid="web-tool-cache-hint"
+          className="shrink-0 text-[11px] text-muted-foreground/75"
+        >
+          · {cachedCopy.shortLabel}
+        </span>
+      )}
+    </div>
+  );
+};
+
+/**
+ * Human label + icon for a tool call, shared by the per-call pill and the
+ * collapsed activity summary (which shows the live step while streaming).
+ */
+function describeToolCall(
+  toolName: string,
+  args: unknown,
+  isRunning: boolean,
+): { label: string; Icon: typeof CheckIcon } {
+  const record =
+    args && typeof args === "object" ? (args as Record<string, unknown>) : {};
 
   let label = isRunning ? `Running ${toolName}…` : `Used ${toolName}`;
   let Icon = CheckIcon;
@@ -727,38 +769,153 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
     label = isRunning ? "Deleting comment…" : "Deleted comment";
   }
 
-  return (
-    <div
-      data-testid={
-        WEB_TOOL_NAMES.has(toolName)
-          ? `web-tool-${toolName}`
-          : `tool-status-${toolName}`
-      }
-      data-status={isRunning ? "running" : "complete"}
-      data-cache-state={cachedCopy ? "hit" : undefined}
-      title={cachedCopy?.tooltip}
-      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
-    >
-      {isRunning ? (
-        <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
-      ) : (
-        <Icon className="size-3 shrink-0" />
-      )}
-      <span className="min-w-0 truncate">{label}</span>
-      {cachedCopy && (
-        <span
-          data-testid="web-tool-cache-hint"
-          className="shrink-0 text-[11px] text-muted-foreground/75"
-        >
-          · {cachedCopy.shortLabel}
-        </span>
-      )}
-    </div>
-  );
+  return { label, Icon };
+}
+
+/**
+ * Adjacent reasoning + tool-call parts coalesce into one "activity" run so a
+ * long agentic turn reads as a single collapsible line instead of a wall of
+ * pills. Text parts break the run, so prose stays interleaved in order.
+ */
+const ACTIVITY_GROUP = "group-activity";
+const groupActivityParts = groupPartByType({
+  reasoning: [ACTIVITY_GROUP],
+  "tool-call": [ACTIVITY_GROUP],
+});
+
+/** Summary nouns per step kind, e.g. "3 thoughts · 1 read · 2 edits". */
+type ActivityKind = "thought" | "read" | "search" | "edit" | "comment" | "tool";
+const ACTIVITY_NOUNS: Record<ActivityKind, [singular: string, plural: string]> = {
+  thought: ["thought", "thoughts"],
+  read: ["read", "reads"],
+  search: ["search", "searches"],
+  edit: ["edit", "edits"],
+  comment: ["comment", "comments"],
+  tool: ["tool call", "tool calls"],
+};
+const TOOL_ACTIVITY_KIND: Record<string, ActivityKind> = {
+  read_document: "read",
+  read_comments: "read",
+  read_webpage: "read",
+  map_website: "read",
+  web_search: "search",
+  edit_document: "edit",
+  add_comment: "comment",
+  reply_to_comment: "comment",
+  resolve_comment: "comment",
+  delete_comment: "comment",
 };
 
-const ToolStatusGroup: FC<PropsWithChildren> = ({ children }) => {
-  return <div className="my-1.5 flex flex-wrap items-center gap-1.5">{children}</div>;
+type ActivityStep =
+  | { kind: "thought"; isRunning: boolean }
+  | {
+      kind: Exclude<ActivityKind, "thought">;
+      isRunning: boolean;
+      toolName: string;
+      args: unknown;
+    };
+
+/**
+ * Turns a run's raw parts into the steps the user actually sees. Completed
+ * reasoning with no text renders nothing (see ReasoningPart), so it is not
+ * counted as a step either.
+ */
+function toActivitySteps(
+  parts: readonly { type: string; [key: string]: unknown }[],
+): ActivityStep[] {
+  const steps: ActivityStep[] = [];
+  for (const part of parts) {
+    const isRunning =
+      (part.status as { type?: string } | undefined)?.type === "running";
+    if (part.type === "reasoning") {
+      const text = typeof part.text === "string" ? part.text.trim() : "";
+      if (isRunning || text.length > 0) steps.push({ kind: "thought", isRunning });
+    } else if (part.type === "tool-call") {
+      const toolName = String(part.toolName);
+      steps.push({
+        kind: TOOL_ACTIVITY_KIND[toolName] ?? "tool",
+        isRunning,
+        toolName,
+        args: part.args,
+      });
+    }
+  }
+  return steps;
+}
+
+function summarizeActivity(steps: readonly ActivityStep[]): string {
+  const counts = new Map<ActivityKind, number>();
+  for (const step of steps) counts.set(step.kind, (counts.get(step.kind) ?? 0) + 1);
+  return [...counts]
+    .map(([kind, n]) => `${n} ${ACTIVITY_NOUNS[kind][n === 1 ? 0 : 1]}`)
+    .join(" · ");
+}
+
+/**
+ * One collapsible line for a run of reasoning/tool steps, like Claude Desktop:
+ *
+ *   collapsed:  [≡] 6 steps  3 thoughts · 1 read · 2 edits  ›
+ *   streaming:  [⟳] Editing document…  4 steps  ›
+ *   expanded:   header ⌄ + the individual Thought / tool pills underneath
+ *
+ * Children stay mounted while collapsed (just hidden) so each Thought keeps
+ * its own expanded state and the pills remain queryable in tests.
+ */
+const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
+  indices,
+  children,
+}) => {
+  const [expanded, setExpanded] = useState(false);
+  const parts = useAuiState((s) => s.message.parts);
+  const steps = toActivitySteps(indices.map((i) => parts[i]!));
+
+  // A lone step gains nothing from a summary row: show it as-is.
+  if (steps.length <= 1) return <div className="my-1.5">{children}</div>;
+
+  const running = steps.findLast((step) => step.isRunning);
+  const runningLabel = !running
+    ? null
+    : running.kind === "thought"
+      ? "Thinking…"
+      : describeToolCall(running.toolName, running.args, true).label;
+  const stepCount = `${steps.length} steps`;
+
+  return (
+    <div
+      data-testid="assistant-activity-group"
+      data-status={running ? "running" : "complete"}
+      data-expanded={expanded}
+      className="my-1.5"
+    >
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((prev) => !prev)}
+        className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+      >
+        {running ? (
+          <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
+        ) : (
+          <ListChecksIcon className="size-3 shrink-0 text-primary/80" />
+        )}
+        <span className="shrink-0 font-medium">{runningLabel ?? stepCount}</span>
+        <span className="min-w-0 truncate text-muted-foreground/75">
+          {runningLabel ? stepCount : summarizeActivity(steps)}
+        </span>
+        {expanded ? (
+          <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
+        ) : (
+          <ChevronRightIcon className="size-3 shrink-0 opacity-70" />
+        )}
+      </button>
+      <div
+        hidden={!expanded}
+        className="mt-1.5 ml-3 flex flex-col items-start gap-1.5 border-l-2 border-border pl-3 [&>*]:my-0"
+      >
+        {children}
+      </div>
+    </div>
+  );
 };
 
 /**
@@ -779,11 +936,6 @@ const AssistantPendingRow: FC<{ label?: string }> = ({
     <span>{label}</span>
   </div>
 );
-
-const AssistantEmptyPart: EmptyMessagePartComponent = ({ status }) => {
-  if (status.type !== "running") return null;
-  return <AssistantPendingRow />;
-};
 
 /**
  * Collapsible disclosure for model reasoning/thinking parts.
@@ -870,17 +1022,29 @@ const AssistantMessage: FC = () => {
       data-role="assistant"
     >
       <div className="aui-assistant-message-content wrap-break-word px-2 text-foreground leading-relaxed">
-        <MessagePrimitive.Parts
-          components={{
-            Empty: AssistantEmptyPart,
-            Text: MarkdownText,
-            Reasoning: ReasoningPart,
-            ToolGroup: ToolStatusGroup,
-            tools: {
-              Fallback: ToolStatusPill,
-            },
+        <MessagePrimitive.GroupedParts groupBy={groupActivityParts}>
+          {({ part, children }) => {
+            switch (part.type) {
+              case ACTIVITY_GROUP:
+                return (
+                  <ActivityGroup indices={"indices" in part ? part.indices : []}>
+                    {children}
+                  </ActivityGroup>
+                );
+              case "text":
+                return <MarkdownText />;
+              case "reasoning":
+                return <ReasoningPart {...part} />;
+              case "tool-call":
+                return part.toolUI ?? <ToolStatusPill {...part} />;
+              case "indicator":
+                return <AssistantPendingRow />;
+              default:
+                // Images, files, sources etc. use assistant-ui's defaults.
+                return null;
+            }
           }}
-        />
+        </MessagePrimitive.GroupedParts>
         <AssistantTrailingPending />
         <MessageError />
       </div>

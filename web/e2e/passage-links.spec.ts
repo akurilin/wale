@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./helpers/test";
 import type { PlateValue } from "../lib/document/plate-doc";
 import { resetTestDatabase, seedDocument } from "./helpers/storage";
 

@@ -1062,41 +1062,32 @@ export function EditorPageClient({
     router.push(homePath());
   }, [router]);
 
+  // Keep decisions and undo history available until navigation can safely proceed.
+  const saveBeforeLeaving = useCallback(async () => {
+    if (reviewState) {
+      applyReviewedDocument(reviewState.getFinalDoc("accepted"));
+    }
+    try {
+      await saveArticle();
+    } catch {
+      return false;
+    }
+    hasReviewEditsRef.current = false;
+    setReviewSession(null);
+    reviewSnapshotRef.current = null;
+    reviewRequestedRef.current = false;
+    flushScrollMemory();
+    return true;
+  }, [applyReviewedDocument, flushScrollMemory, reviewState, saveArticle]);
+
   const handleSelectDoc = useCallback(
     async (targetId: string | null) => {
       setPanel(null);
-      if (targetId === docId) return;
-      if (reviewState) {
-        applyReviewedDocument(reviewState.getFinalDoc("accepted"));
-      }
-      hasReviewEditsRef.current = false;
-      setReviewSession(null);
-      reviewSnapshotRef.current = null;
-      reviewRequestedRef.current = false;
-      try {
-        await saveArticle();
-      } catch {
-        // Keep the editor mounted whenever a flush fails so unsaved prose is
-        // never silently discarded (top bar shows Retry / Sign in).
-        return;
-      }
-      if (targetId === null) {
-        flushScrollMemory();
-        navigateHome();
-        return;
-      }
-      flushScrollMemory();
-      navigateToDoc(targetId);
+      if (targetId === docId || !(await saveBeforeLeaving())) return;
+      if (targetId === null) navigateHome();
+      else navigateToDoc(targetId);
     },
-    [
-      applyReviewedDocument,
-      docId,
-      flushScrollMemory,
-      navigateHome,
-      navigateToDoc,
-      reviewState,
-      saveArticle,
-    ],
+    [docId, navigateHome, navigateToDoc, saveBeforeLeaving],
   );
 
   const handleDeletedActiveDoc = useCallback(
@@ -1155,26 +1146,8 @@ export function EditorPageClient({
 
   const handleOpenSettings = useCallback(async () => {
     setPanel(null);
-    if (reviewState) {
-      applyReviewedDocument(reviewState.getFinalDoc("accepted"));
-      hasReviewEditsRef.current = false;
-      setReviewSession(null);
-    }
-    try {
-      await saveArticle();
-    } catch {
-      return;
-    }
-    flushScrollMemory();
-    router.push(settingsPath({ from: docId }));
-  }, [
-    applyReviewedDocument,
-    docId,
-    flushScrollMemory,
-    reviewState,
-    router,
-    saveArticle,
-  ]);
+    if (await saveBeforeLeaving()) router.push(settingsPath({ from: docId }));
+  }, [docId, router, saveBeforeLeaving]);
 
   const handleRetrySave = useCallback(() => {
     void saveArticle().catch(() => {});

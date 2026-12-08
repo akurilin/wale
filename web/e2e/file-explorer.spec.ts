@@ -1,4 +1,4 @@
-import { test, expect } from "@playwright/test";
+import { test, expect } from "./helpers/test";
 import {
   createParagraphDocument,
   resetTestDatabase,
@@ -67,7 +67,7 @@ test.describe("File Explorer", () => {
     await expect(explorer.getByText("On Writing Well — Draft 2")).toBeVisible();
   });
 
-  test("deletes a document cleanly", async ({ page }) => {
+  test("reports failed deletes and lets the user retry", async ({ page }) => {
     const d1 = await seedDocument(createParagraphDocument("Keep"), "Keep Me");
     const d2 = await seedDocument(createParagraphDocument("Drop"), "Drop Me");
 
@@ -76,11 +76,20 @@ test.describe("File Explorer", () => {
 
     const explorer = page.getByTestId("file-explorer");
     const row = explorer.locator(`[data-doc-id="${d2.id}"]`);
-    await row.hover();
+    const remove = async () => {
+      await row.hover();
+      page.once("dialog", (dialog) => dialog.accept());
+      await row.getByRole("button", { name: "Delete Drop Me" }).click();
+    };
 
-    page.once("dialog", (dialog) => dialog.accept());
-    await row.getByRole("button", { name: "Delete Drop Me" }).click();
+    const endpoint = `**/api/files?id=${d2.id}`;
+    await page.route(endpoint, (route) => route.abort(), { times: 1 });
+    await remove();
+    await expect(explorer.getByRole("alert")).toContainText("Couldn’t delete “Drop Me”");
+    await expect(row).toBeVisible();
 
-    await expect(explorer.getByText("Drop Me")).not.toBeVisible();
+    await remove();
+    await expect(row).toHaveCount(0);
+    await expect(explorer.getByRole("alert")).toHaveCount(0);
   });
 });

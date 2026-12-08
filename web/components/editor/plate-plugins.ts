@@ -714,6 +714,7 @@ const WaleLiteralSpacesPlugin = createPlatePlugin({
           return true;
         }
       }
+      return;
     },
   },
 });

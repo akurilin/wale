@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import { E2E_APP_URL } from "./global-setup";
 import {
   createEmptyDocument,

@@ -29,6 +29,7 @@ export function FileExplorer({
   onDeletedActive?: (nextDocId: string | null) => void;
 }) {
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -92,24 +93,20 @@ export function FileExplorer({
     }
 
     const params = new URLSearchParams({ id: doc.id });
+    setDeleteError(null);
     try {
-      const res = await fetch(`/api/files?${params}`, {
-        method: "DELETE",
-      });
-      if (res.ok) {
-        const remaining = docs.filter((d) => d.id !== doc.id);
-        setDocs(remaining);
-        if (isDeletingActive) {
-          const nextId = remaining.length > 0 ? remaining[0].id : null;
-          if (onDeletedActive) {
-            onDeletedActive(nextId);
-          } else {
-            onSelectDoc(nextId);
-          }
-        }
-      }
+      const res = await fetch(`/api/files?${params}`, { method: "DELETE" });
+      if (!res.ok) throw new Error(res.statusText);
     } catch {
-      // Silently skip failed deletes
+      setDeleteError(`Couldn’t delete “${doc.title}”. Try again.`);
+      return;
+    }
+
+    const remaining = docs.filter((d) => d.id !== doc.id);
+    setDocs(remaining);
+    if (isDeletingActive) {
+      const selectNext = onDeletedActive ?? onSelectDoc;
+      selectNext(remaining[0]?.id ?? null);
     }
   };
 
@@ -181,6 +178,11 @@ export function FileExplorer({
           New
         </button>
       </div>
+      {deleteError && (
+        <p role="alert" className="px-3 py-2 text-sm break-words text-destructive">
+          {deleteError}
+        </p>
+      )}
       <div className="flex-1 overflow-y-auto py-1">
         {docs.map((doc) => {
           const isActive = doc.id === activeDocId;

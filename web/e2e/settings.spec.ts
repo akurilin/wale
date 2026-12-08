@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test } from "./helpers/test";
 import {
   DEFAULT_DEEP_MODEL_ID,
   DEFAULT_FAST_MODEL_ID,

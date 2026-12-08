@@ -1,9 +1,10 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./helpers/test";
 import type { PlateValue } from "../lib/document/plate-doc";
 import {
   createParagraphDocument,
   getNodeText,
   readStoredChatSession,
+  readStoredDocument,
   readStoredDocumentMeta,
   resetTestDatabase,
   seedDocument,
@@ -18,6 +19,49 @@ async function getEditorValue(page: Page): Promise<PlateValue> {
 test.describe("Assistant Document Tools", () => {
   test.afterEach(async () => {
     await resetTestDatabase();
+  });
+
+  test("keeps review decisions when switching documents fails to save", async ({ page }) => {
+    const draft = await seedDocument([
+      ...createParagraphDocument("First DJ remix.", "p1"),
+      ...createParagraphDocument("Interlude.", "p2"),
+      ...createParagraphDocument("Last DJ remix.", "p3"),
+    ], "Review draft");
+    const next = await seedDocument(createParagraphDocument("Next"), "Next draft");
+    const bar = page.getByTestId("proposal-review-bar");
+    const switchDoc = page
+      .locator(`[data-doc-id="${next.id}"]`)
+      .getByRole("button", { name: next.title, exact: true });
+
+    await test.step("Reject one change and leave the other pending", async () => {
+      await page.goto(`/d/${draft.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
+      const composer = page.getByLabel("Message input");
+      await composer.fill('Please replace all "DJ remix" with "SoundCloud era".');
+      await composer.press("Meta+Enter");
+      await page.getByTestId("review-hunk-reject").click();
+      await expect(bar).toContainText("1 of 2 changes to review");
+    });
+
+    const endpoint = `**/api/document?id=${draft.id}`;
+    await test.step("Keep the review open after the failed save", async () => {
+      await page.route(endpoint, (route) =>
+        route.request().method() === "PUT" ? route.abort() : route.continue(),
+      );
+      await switchDoc.click();
+      await expect(page.getByTestId("save-status")).toContainText("Save failed");
+      await expect(bar).toContainText("1 of 2 changes to review");
+      await expect(page).toHaveURL(`/d/${draft.id}`);
+    });
+
+    await test.step("Save the mixed result and switch after recovery", async () => {
+      await page.unroute(endpoint);
+      await switchDoc.click();
+      await expect(page).toHaveURL(`/d/${next.id}`);
+      const text = getNodeText(await readStoredDocument(draft.id));
+      expect(text).toContain("First DJ remix.");
+      expect(text).toContain("Last SoundCloud era.");
+    });
   });
 
   test("reads and performs a semantic block edit through backend tools", async ({

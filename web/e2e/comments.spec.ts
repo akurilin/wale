@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./helpers/test";
 import { listComments } from "../lib/document/comments";
 import os from "os";
 import type { PlateValue } from "../lib/document/plate-doc";
@@ -705,32 +705,6 @@ test.describe("Inline Comments", () => {
     await draft.getByLabel("New comment").fill("Test comment");
     await draft.getByRole("button", { name: "Comment", exact: true }).click();
     await expect(page.getByText("Test comment", { exact: true })).toBeVisible();
-
-    // Measure exact end of the commented text ("boring.") and a point earlier on the same line
-    const coords = await page.evaluate(() => {
-      const span = document.querySelector("[data-comment-id]") as HTMLElement;
-      const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
-      const textNode = walker.nextNode() as Text;
-      const text = textNode.textContent ?? "";
-      const endRange = document.createRange();
-      endRange.setStart(textNode, text.length - 1);
-      endRange.setEnd(textNode, text.length);
-      const endRect = endRange.getBoundingClientRect();
-
-      const startIdx = text.indexOf("keeping");
-      const startRange = document.createRange();
-      startRange.setStart(textNode, startIdx);
-      startRange.setEnd(textNode, startIdx + 1);
-      const startRect = startRange.getBoundingClientRect();
-
-      return {
-        afterEndX: endRect.right + 12,
-        atEndX: endRect.right - 1,
-        endY: endRect.top + endRect.height / 2,
-        targetX: startRect.left,
-        targetY: startRect.top + startRect.height / 2,
-      };
-    });
 
     await page.setViewportSize({ width: 1440, height: 900 });
 

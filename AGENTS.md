@@ -6,6 +6,7 @@ Wale is a web-based document editor — a reimagining of Kale (an Electron markd
 
 - don't bother with unit tests and integration tests
 - only implement a few solid high-leverag e2e smoke tests to validate you didn't break core flows
+- Import `test` and `expect` from `./helpers/test` in e2e specs so uncaught browser errors fail the test across all tabs and reviewer contexts.
 - never let Playwright open its HTML report (`localhost:9323`) in the default browser — keep `open: "never"` in `playwright.config.ts` and/or pass `--reporter=list`
 - never run manual testing against deployed/official production versions of the product — always test locally or against isolated temporary storage so you never pollute or accidentally delete real user content
 - no fixed sleeps (`waitForTimeout`): wait on a real signal instead — `expect(...).toHaveText/toBeVisible`, `expect.poll`, `expect(async () => ...).toPass()`, `page.waitForResponse` for a save/PUT, stored DB/localStorage state, or `waitForUiSettled` (`web/e2e/helpers/ui.ts`) when asserting that something did *not* move
@@ -41,7 +42,7 @@ Wale natively supports concurrent work across multiple git worktrees (including 
 - **Creating a new worktree manually:** run `make wt-new NAME=<branch-slug>`.
 - **Resetting a worktree schema:** run `make wt-reset` to drop and recreate the worktree's own dev and test schemas and re-apply all migrations from scratch.
 - **Ports & temp files:** never assume port `3000` or `3100` — `make dev` auto-picks a free port and `make test` automatically selects a free, browser-safe `E2E_PORT` (overridable via `E2E_PORT=<port>`) and `/tmp/wale/<workspace-hash>/` directory. Note that Google OAuth callbacks only work on registered redirect URIs, so use Playwright's minted session cookie for authenticated testing on dynamic ports.
-- **Database migrations:** create new migrations with `make migration NAME=<short_description>` (UTC timestamp prefix `YYYYMMDDHHMMSS_<slug>.sql`) rather than sequential numbers (`009_...`) so parallel branches do not collide.
+- **Database migrations:** Never edit, rename or remove applied SQL files. The runner checks filenames and SHA-256 hashes before applying new SQL. To change the schema, create new migrations with `make migration NAME=<short_description>` (UTC timestamp prefix `YYYYMMDDHHMMSS_<slug>.sql`) rather than sequential numbers (`009_...`) so parallel branches do not collide.
 - **Cleanup:** stop your dev server (`make stop`) and remove manual worktrees with `make wt-rm NAME=<slug-or-path>` (add `FORCE=1` if uncommitted/untracked files exist). If a harness auto-deletes worktree folders, run `make wt-prune` to drop any orphaned Postgres schemas.
 
 ### Other Coding Agents

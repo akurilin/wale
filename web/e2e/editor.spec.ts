@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page } from "./helpers/test";
 import os from "os";
 import type { PlateValue } from "../lib/document/plate-doc";
 import { plateDocToMarkdown } from "../lib/document/plate-to-markdown";

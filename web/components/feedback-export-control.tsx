@@ -33,13 +33,11 @@ export function FeedbackExportControl({
   comments,
   selectedCopyId,
   compact,
-  isDesktopSplit,
 }: {
   documentTitle: string;
   comments: FeedbackComment[];
   selectedCopyId: string | "all";
   compact: boolean;
-  isDesktopSplit: boolean;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -329,11 +327,7 @@ export function FeedbackExportControl({
               ) : (
                 <Copy className="size-3.5 text-muted-foreground" />
               )}
-              <span
-                className={cn(
-                  isDesktopSplit ? "max-xl:hidden" : "max-sm:hidden",
-                )}
-              >
+              <span className="max-sm:hidden lg:max-xl:hidden">
                 {isCopied ? copiedNotice : "Copy comments"}
               </span>
             </button>
@@ -378,11 +372,7 @@ export function FeedbackExportControl({
             ) : (
               <Copy className="size-3.5 text-muted-foreground" />
             )}
-            <span
-              className={cn(
-                isDesktopSplit ? "max-xl:hidden" : "max-sm:hidden",
-              )}
-            >
+            <span className="max-sm:hidden lg:max-xl:hidden">
               {isCopied ? copiedNotice : "Copy comments"}
             </span>
             {!compact && <ChevronDown className="size-3 text-muted-foreground" />}

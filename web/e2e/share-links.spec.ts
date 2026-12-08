@@ -702,12 +702,22 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
     expect(initialReviewScrollTop).toBeGreaterThan(100);
 
     // 2. Toggle to Side by side (page-width toggle is hidden in split mode,
-    //    left reviewers sidebar stays open and docked inline by default)
+    //    left reviewers sidebar stays open and docked inline by default, and
+    //    the view-mode toggle does not shift horizontally when clicked)
+    const viewToggleBeforeSplit = (await page
+      .getByTestId("feedback-desktop-view-toggle")
+      .boundingBox())!;
     await page.getByTestId("feedback-view-split").click();
     await expect(page.getByTestId("page-width-toggle")).toHaveCount(0);
     await expect(page.getByTestId("feedback-editor-canvas")).toBeVisible();
     await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
     await expect(page.getByTestId("feedback-filter-sidebar")).toBeVisible();
+    const viewToggleAfterSplit = (await page
+      .getByTestId("feedback-desktop-view-toggle")
+      .boundingBox())!;
+    expect(Math.abs(viewToggleAfterSplit.x - viewToggleBeforeSplit.x)).toBeLessThanOrEqual(
+      0.5,
+    );
 
     const dockedSidebarBox = (await page
       .getByTestId("feedback-filter-sidebar")

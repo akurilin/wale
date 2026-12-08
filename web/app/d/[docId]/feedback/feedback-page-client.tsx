@@ -1035,6 +1035,34 @@ export function FeedbackPageClient({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {isDesktopSplit && (
+            <button
+              type="button"
+              aria-pressed={scrollSyncEnabled}
+              data-testid="feedback-scroll-sync-toggle"
+              onClick={handleToggleScrollSync}
+              title={
+                scrollSyncEnabled
+                  ? "Synced scrolling is on — click to scroll independently"
+                  : "Synced scrolling is off — click to link both panes"
+              }
+              aria-label={
+                scrollSyncEnabled
+                  ? "Disable synced scrolling"
+                  : "Enable synced scrolling"
+              }
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors",
+                scrollSyncEnabled
+                  ? "border-[#129472]/30 bg-[#EAF9F3] text-[#0E7A5E] hover:bg-[#DCF4EA]"
+                  : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+            >
+              <ArrowUpDown className="size-3.5" />
+              <span className="max-xl:hidden">Sync scroll</span>
+            </button>
+          )}
+
           {!compact && (
             <div
               role="group"
@@ -1073,34 +1101,6 @@ export function FeedbackPageClient({
                 <span>Side by side</span>
               </button>
             </div>
-          )}
-
-          {isDesktopSplit && (
-            <button
-              type="button"
-              aria-pressed={scrollSyncEnabled}
-              data-testid="feedback-scroll-sync-toggle"
-              onClick={handleToggleScrollSync}
-              title={
-                scrollSyncEnabled
-                  ? "Synced scrolling is on — click to scroll independently"
-                  : "Synced scrolling is off — click to link both panes"
-              }
-              aria-label={
-                scrollSyncEnabled
-                  ? "Disable synced scrolling"
-                  : "Enable synced scrolling"
-              }
-              className={cn(
-                "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors",
-                scrollSyncEnabled
-                  ? "border-[#129472]/30 bg-[#EAF9F3] text-[#0E7A5E] hover:bg-[#DCF4EA]"
-                  : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
-              )}
-            >
-              <ArrowUpDown className="size-3.5" />
-              <span className="max-xl:hidden">Sync scroll</span>
-            </button>
           )}
 
           {!compact && (
@@ -1172,7 +1172,6 @@ export function FeedbackPageClient({
             comments={payload.comments}
             selectedCopyId={selectedReviewerId}
             compact={compact}
-            isDesktopSplit={isDesktopSplit}
           />
 
           <button

@@ -115,8 +115,16 @@ test.describe("Data Safety & Recovery", () => {
     await expect(page.getByTestId("retry-save-button")).toBeVisible();
 
     // Trying to switch documents must keep the user on d1 so unsaved text isn't dropped
+    // Switching flushes the draft first; once that flush fails, stay put
+    const failedFlush = page.waitForResponse(
+      (res) =>
+        res.url().includes(`/api/document?id=${d1.id}`) &&
+        res.request().method() === "PUT" &&
+        res.status() === 500,
+    );
     await page.getByTestId("file-explorer").getByText("Second Doc").click();
-    await page.waitForTimeout(400);
+    await failedFlush;
+    await expect(page.getByTestId("save-status")).toContainText("Save failed");
     expect(page.url()).toContain(`/d/${d1.id}`);
 
     // Once the server recovers, clicking Retry saves and lets navigation proceed

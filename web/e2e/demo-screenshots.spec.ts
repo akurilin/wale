@@ -26,6 +26,7 @@ import {
 import { getReviewerPalette } from "../lib/share/colors";
 import { replyToFeedbackAsOwner } from "../lib/share/storage";
 import { resetTestDatabase } from "./helpers/storage";
+import { waitForUiSettled } from "./helpers/ui";
 
 const SCREENSHOT_DIR = path.resolve(__dirname, "../../docs/screenshots");
 const VIEWPORT = { width: 1520, height: 920 };
@@ -776,7 +777,7 @@ test.describe("README Demo Screenshots", () => {
       .getByTestId("reviewer-canvas")
       .click({ position: { x: 20, y: 20 } });
     await hideNextDevToolsBadge(mayaPage);
-    await mayaPage.waitForTimeout(300);
+    await waitForUiSettled(mayaPage);
 
     await mayaPage.screenshot({
       path: path.join(SCREENSHOT_DIR, "wale-reviewer-share.png"),
@@ -844,7 +845,7 @@ test.describe("README Demo Screenshots", () => {
     // Click the user comment so its inline reply box + Ask Wale button are open and crisp
     await page.getByTestId(`comment-bubble-${USER_COMMENT_ID}`).click();
     await hideNextDevToolsBadge(page);
-    await page.waitForTimeout(350);
+    await waitForUiSettled(page);
 
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, "wale-workspace.png"),
@@ -854,7 +855,7 @@ test.describe("README Demo Screenshots", () => {
     // Collapse the left documents sidebar so the diff paper + right-margin approval
     // toolbar + assistant panel have generous breathing room.
     await page.getByLabel("Toggle documents panel").click();
-    await page.waitForTimeout(250);
+    await waitForUiSettled(page);
 
     const sseResponse = await buildDiffReviewSseResponse();
     await page.route("**/api/chat", async (route) => {
@@ -888,7 +889,7 @@ test.describe("README Demo Screenshots", () => {
       content:
         'div.fixed.bottom-4.left-1\\/2 { visibility: hidden !important; }',
     });
-    await page.waitForTimeout(350);
+    await waitForUiSettled(page);
 
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, "wale-diff-review.png"),
@@ -915,7 +916,7 @@ test.describe("README Demo Screenshots", () => {
       page.locator('[data-testid^="feedback-bubble-"]'),
     ).toHaveCount(3);
     await hideNextDevToolsBadge(page);
-    await page.waitForTimeout(400);
+    await waitForUiSettled(page);
 
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, "wale-feedback-review.png"),

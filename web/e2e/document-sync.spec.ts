@@ -91,8 +91,13 @@ test.describe("Document Sync", () => {
       expect(getNodeText(stored)).toContain("Content to save.");
     }).toPass({ timeout: 5000 });
 
+    // Once the follow-up edit autosaves, any reload Cmd+S might have queued
+    // has already had its chance to clobber the editor
     await page.keyboard.type(" Extra text after save.");
-    await page.waitForTimeout(2000);
+    await expect(async () => {
+      const stored = await readStoredDocument(doc.id);
+      expect(getNodeText(stored)).toContain("Extra text after save.");
+    }).toPass({ timeout: 5000 });
 
     const value = await getEditorValue(page);
     expect(getNodeText(value)).toContain("Extra text after save.");

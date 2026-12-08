@@ -3,13 +3,29 @@ import os from "os";
 import type { PlateValue } from "../lib/document/plate-doc";
 import { plateDocToMarkdown } from "../lib/document/plate-to-markdown";
 import {
+  getScrollStorageEntryKey,
+  SCROLL_STORAGE_KEY,
+} from "../lib/document/use-scroll-memory";
+import {
   createEmptyDocument,
   getNodeText,
   resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
+import { waitForUiSettled } from "./helpers/ui";
 
 const mod = os.platform() === "darwin" ? "Meta" : "Control";
+
+/** Reads the scrollTop the editor has persisted for a doc (0 when cleared). */
+async function getSavedScrollTop(page: Page, docId: string): Promise<number> {
+  return page.evaluate(
+    ([storageKey, entryKey]) => {
+      const map = JSON.parse(localStorage.getItem(storageKey) ?? "{}");
+      return Math.round(map[entryKey]?.scrollTop ?? 0);
+    },
+    [SCROLL_STORAGE_KEY, getScrollStorageEntryKey(docId)] as const,
+  );
+}
 
 async function getEditorValue(page: Page): Promise<PlateValue> {
   return page.evaluate(
@@ -1139,12 +1155,14 @@ test.describe("Plate Editor", () => {
     });
     expect(anchorBeforeReload?.id).toBeTruthy();
 
-    // Wait briefly so debounced persistence flushes, then reload
-    await page.waitForTimeout(250);
+    // Wait for the debounced save to land in localStorage, then reload
+    await expect
+      .poll(() => getSavedScrollTop(page, longArticle.id))
+      .toBeGreaterThanOrEqual(targetScroll - 5);
     await page.reload();
     await page.waitForFunction(() => !!window.waleEditor);
     // Let post-mount effects settle to verify nothing snaps scroll back to top
-    await page.waitForTimeout(250);
+    await waitForUiSettled(page);
 
     expect(Math.abs((await getScrollTop()) - targetScroll)).toBeLessThanOrEqual(
       10,
@@ -1165,7 +1183,7 @@ test.describe("Plate Editor", () => {
     // Reloading a second time without scrolling preserves the same position
     await page.reload();
     await page.waitForFunction(() => !!window.waleEditor);
-    await page.waitForTimeout(200);
+    await waitForUiSettled(page);
     expect(Math.abs((await getScrollTop()) - targetScroll)).toBeLessThanOrEqual(
       10,
     );
@@ -1179,7 +1197,7 @@ test.describe("Plate Editor", () => {
     await page.getByTestId("file-explorer").getByText("Long Essay").click();
     await page.waitForURL(`**/d/${longArticle.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
-    await page.waitForTimeout(200);
+    await waitForUiSettled(page);
     expect(Math.abs((await getScrollTop()) - targetScroll)).toBeLessThanOrEqual(
       10,
     );
@@ -1215,7 +1233,7 @@ test.describe("Plate Editor", () => {
     await page.reload();
     await page.waitForFunction(() => !!window.waleEditor);
     await expect(widthToggle).toHaveAttribute("data-page-width", "full");
-    await page.waitForTimeout(200);
+    await waitForUiSettled(page);
 
     const fullWidthAnchorAfter = await canvas.evaluate((el, id) => {
       const containerTop = el.getBoundingClientRect().top;
@@ -1233,10 +1251,10 @@ test.describe("Plate Editor", () => {
     await canvas.evaluate((el) => {
       el.scrollTop = 0;
     });
-    await page.waitForTimeout(250);
+    await expect.poll(() => getSavedScrollTop(page, longArticle.id)).toBe(0);
     await page.reload();
     await page.waitForFunction(() => !!window.waleEditor);
-    await page.waitForTimeout(200);
+    await waitForUiSettled(page);
     expect(await getScrollTop()).toBe(0);
   });
 

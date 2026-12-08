@@ -50,6 +50,8 @@ web/test-results/
 web/playwright-report/
 web/blob-report/
 web/playwright/.cache/
+# throwaway verification specs (see AGENTS.md › Verify)
+web/e2e/scratch-*.spec.ts
 
 
 # OS

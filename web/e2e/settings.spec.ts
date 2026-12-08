@@ -34,13 +34,16 @@ test.describe("Assistant Model Tiers & Settings", () => {
     await expect(deepBtn).toHaveAttribute("aria-checked", "false");
     await expect(deepBtn).toHaveAttribute("data-model-id", DEFAULT_DEEP_MODEL_ID);
 
-    // Switching to Deep persists across reloads
+    // Switching to Deep persists across reloads once PUT /api/document/usage lands
+    const tierSaved = page.waitForResponse(
+      (res) =>
+        res.url().includes("/api/document/usage") &&
+        res.request().method() === "PUT",
+    );
     await deepBtn.click();
     await expect(deepBtn).toHaveAttribute("aria-checked", "true");
     await expect(fastBtn).toHaveAttribute("aria-checked", "false");
-
-    // Wait briefly for PUT /api/document/usage to settle before reloading
-    await page.waitForTimeout(250);
+    await tierSaved;
     await page.reload();
     await page.waitForFunction(() => !!window.waleEditor);
     await expect(page.getByTestId("model-tier-deep")).toHaveAttribute(

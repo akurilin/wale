@@ -50,10 +50,15 @@ export default defineConfig({
   globalSetup: "./e2e/global-setup.ts",
   fullyParallel: false,
   forbidOnly: IS_CI,
-  retries: IS_CI ? 2 : 0,
+  // No retries: a test that only passes on a second try is flaky and must be
+  // fixed (or deleted with a written reason), not silently re-run to green.
+  retries: 0,
   workers: 1,
   outputDir: path.join(E2E_OUTPUT_ROOT, "test-results"),
+  // `list` gives agents readable step-by-step output in the terminal; the HTML
+  // report (never auto-opened) holds traces and screenshots for failures.
   reporter: [
+    ["list"],
     [
       "html",
       {
@@ -65,7 +70,10 @@ export default defineConfig({
   use: {
     baseURL: E2E_APP_URL,
     storageState: E2E_STORAGE_STATE_PATH,
-    trace: "on-first-retry",
+    // Keep a full trace and a screenshot of the failing state for every
+    // failure so the cause is visible without re-running the test.
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
   },
   projects: [
     {

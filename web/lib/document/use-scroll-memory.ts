@@ -8,7 +8,7 @@ import {
   type RefObject,
 } from "react";
 
-const SCROLL_STORAGE_KEY = "wale:scrollPositions";
+export const SCROLL_STORAGE_KEY = "wale:scrollPositions";
 const MAX_SAVED_POSITIONS = 100;
 const SAVE_DEBOUNCE_MS = 150;
 
@@ -24,7 +24,7 @@ export type SavedScrollPosition = {
 
 type ScrollPositionMap = Record<string, SavedScrollPosition>;
 
-function getStorageKey(docId: string): string {
+export function getScrollStorageEntryKey(docId: string): string {
   return `prod:${docId}`;
 }
 
@@ -63,7 +63,7 @@ function writeScrollMap(map: ScrollPositionMap): void {
 }
 
 export function readSavedScrollPosition(docId: string): SavedScrollPosition | null {
-  const entry = readScrollMap()[getStorageKey(docId)];
+  const entry = readScrollMap()[getScrollStorageEntryKey(docId)];
   if (!entry || typeof entry.scrollTop !== "number" || !Number.isFinite(entry.scrollTop)) {
     return null;
   }
@@ -72,7 +72,7 @@ export function readSavedScrollPosition(docId: string): SavedScrollPosition | nu
 }
 
 export function clearSavedScrollPosition(docId: string): void {
-  const key = getStorageKey(docId);
+  const key = getScrollStorageEntryKey(docId);
   const map = readScrollMap();
   if (!(key in map)) return;
   delete map[key];
@@ -83,7 +83,7 @@ function saveScrollPosition(
   docId: string,
   position: SavedScrollPosition | null,
 ): void {
-  const key = getStorageKey(docId);
+  const key = getScrollStorageEntryKey(docId);
   const map = readScrollMap();
   if (!position || position.scrollTop <= 0) {
     if (!(key in map)) return;

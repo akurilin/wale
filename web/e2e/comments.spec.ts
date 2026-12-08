@@ -9,6 +9,7 @@ import {
   resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
+import { waitForUiSettled } from "./helpers/ui";
 
 const mod = os.platform() === "darwin" ? "Meta" : "Control";
 
@@ -42,6 +43,15 @@ async function selectSubstring(page: Page, target: string) {
 async function getEditorValue(page: Page): Promise<PlateValue> {
   return page.evaluate(
     () => (window.waleEditor?.children ?? []) as PlateValue,
+  );
+}
+
+/** Returns the editor's selected text ("" when the caret is collapsed). */
+async function getSelectedEditorText(page: Page): Promise<string> {
+  return page.evaluate(() =>
+    window.waleEditor?.selection
+      ? window.waleEditor.api.string(window.waleEditor.selection)
+      : "",
   );
 }
 
@@ -556,7 +566,7 @@ test.describe("Inline Comments", () => {
     const draft = page.getByTestId("draft-comment-bubble");
     await expect(draft).toBeVisible();
     await expect(draft.getByLabel("New comment")).toBeFocused();
-    await page.waitForTimeout(250);
+    await waitForUiSettled(page);
 
     // The highlighted paragraph and draft bubble stay anchored right in view
     // (never jumping back to the top of the article when the rail opens)
@@ -572,7 +582,7 @@ test.describe("Inline Comments", () => {
     await draft.getByRole("button", { name: "Comment", exact: true }).click();
     await expect(page.getByText("Tighten this section", { exact: true })).toBeVisible();
 
-    await page.waitForTimeout(250);
+    await waitForUiSettled(page);
     const p20AfterSubmit = await getViewportTop("p-20");
     expect(Math.abs((p20AfterSubmit ?? 0) - (p20Before ?? 0))).toBeLessThan(20);
     const scrollAfterSubmittingFirst = await canvas.evaluate((el) =>
@@ -590,7 +600,7 @@ test.describe("Inline Comments", () => {
     await expect(draft).toBeVisible();
     await expect(draft.getByLabel("New comment")).toBeFocused();
 
-    await page.waitForTimeout(250);
+    await waitForUiSettled(page);
     const p24WhileDrafting = await getViewportTop("p-24");
     expect(Math.abs((p24WhileDrafting ?? 0) - (p24Before ?? 0))).toBeLessThan(20);
     const scrollWhileDraftingSecond = await canvas.evaluate((el) =>
@@ -723,7 +733,6 @@ test.describe("Inline Comments", () => {
     });
 
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.waitForTimeout(100);
 
     // Measure exact coordinates matching the user's 2-line screenshot
     const info = await page.evaluate(() => {
@@ -755,43 +764,31 @@ test.describe("Inline Comments", () => {
 
     // Test A: With caret at the very end of the commented text, drag UP-LEFT across all lines to "Interviewers"
     await page.mouse.click(info.endChar.right + 10, info.endChar.y);
-    await page.waitForTimeout(400);
+    await expect.poll(() => getSelectedEditorText(page)).toBe("");
     await page.mouse.move(info.endChar.right, info.endChar.y);
     await page.mouse.down();
     await page.mouse.move(info.startChar.left, info.startChar.y, { steps: 15 });
     await page.mouse.up();
     await expect
-      .poll(() =>
-        page.evaluate(() =>
-          window.waleEditor?.selection
-            ? window.waleEditor.api.string(window.waleEditor.selection)
-            : "",
-        ),
-      )
+      .poll(() => getSelectedEditorText(page))
       .toBe(
         "Interviewers will even ask you outright about the most complex system you've ever built. Nobody gets hired for keeping things boring.",
       );
 
     // Test B: Drag from the trailing edge UP-RIGHT to "Nobody" on the preceding line
     await page.mouse.click(info.endChar.right + 10, info.endChar.y);
-    await page.waitForTimeout(400);
+    await expect.poll(() => getSelectedEditorText(page)).toBe("");
     await page.mouse.move(info.endChar.right, info.endChar.y);
     await page.mouse.down();
     await page.mouse.move(info.midLine1.left, info.midLine1.y, { steps: 15 });
     await page.mouse.up();
     await expect
-      .poll(() =>
-        page.evaluate(() =>
-          window.waleEditor?.selection
-            ? window.waleEditor.api.string(window.waleEditor.selection)
-            : "",
-        ),
-      )
+      .poll(() => getSelectedEditorText(page))
       .toBe("Nobody gets hired for keeping things boring.");
 
     // Test C: Drag LEFT along the final line of the commented text
     await page.mouse.click(info.endChar.right + 10, info.endChar.y);
-    await page.waitForTimeout(400);
+    await expect.poll(() => getSelectedEditorText(page)).toBe("");
     await page.mouse.move(info.endChar.right - 2, info.endChar.y);
     await page.mouse.down();
     await page.mouse.move(info.thingsWord.left - 2, info.thingsWord.y, {
@@ -799,13 +796,7 @@ test.describe("Inline Comments", () => {
     });
     await page.mouse.up();
     await expect
-      .poll(() =>
-        page.evaluate(() =>
-          window.waleEditor?.selection
-            ? window.waleEditor.api.string(window.waleEditor.selection)
-            : "",
-        ),
-      )
+      .poll(() => getSelectedEditorText(page))
       .toContain("things boring");
   });
 });

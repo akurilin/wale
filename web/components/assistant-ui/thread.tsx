@@ -49,6 +49,7 @@ import {
 import {
   type FC,
   type PropsWithChildren,
+  type ReactNode,
   useEffect,
   useRef,
   useState,
@@ -65,7 +66,15 @@ const ModelTierToggle: FC<{
   deepModelId: string;
   onTierChange: (tier: AssistantModelTier) => void;
   onOpenSettings?: () => void;
-}> = ({ tier, fastModelId, deepModelId, onTierChange, onOpenSettings }) => {
+  usageIndicator?: ReactNode;
+}> = ({
+  tier,
+  fastModelId,
+  deepModelId,
+  onTierChange,
+  onOpenSettings,
+  usageIndicator,
+}) => {
   const fastName = formatShortModelName(fastModelId);
   const deepName = formatShortModelName(deepModelId);
 
@@ -136,6 +145,8 @@ const ModelTierToggle: FC<{
           </span>
         </button>
       </div>
+
+      {usageIndicator}
 
       {onOpenSettings && (
         <button
@@ -389,6 +400,7 @@ export const Thread: FC<{
   onPrepareSendReview?: (review: boolean) => void;
   isReviewing?: boolean;
   onOpenSettings?: () => void;
+  usageIndicator?: ReactNode;
 }> = ({
   selectionText,
   modelTier,
@@ -398,6 +410,7 @@ export const Thread: FC<{
   onPrepareSendReview,
   isReviewing = false,
   onOpenSettings,
+  usageIndicator,
 }) => {
   return (
     <ThreadPrimitive.Root
@@ -438,6 +451,7 @@ export const Thread: FC<{
               deepModelId={deepModelId}
               onTierChange={onModelTierChange}
               onOpenSettings={onOpenSettings}
+              usageIndicator={usageIndicator}
             />
           </div>
         </ThreadPrimitive.ViewportFooter>

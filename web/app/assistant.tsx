@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type AssistantRuntime,
   AssistantRuntimeProvider,
@@ -61,6 +68,7 @@ const AssistantSession = ({
   onModelTierChange,
   isReviewing,
   onOpenSettings,
+  usageIndicator,
   onFlushDocument,
   onBeforeAssistantRun,
   onSessionChange,
@@ -83,6 +91,7 @@ const AssistantSession = ({
   onModelTierChange: (tier: AssistantModelTier) => void;
   isReviewing?: boolean;
   onOpenSettings?: () => void;
+  usageIndicator?: ReactNode;
   onFlushDocument: () => Promise<void>;
   onBeforeAssistantRun?: (review: boolean) => void;
   onSessionChange: (sessionId: string, session: PersistedChatSession) => void;
@@ -237,6 +246,7 @@ const AssistantSession = ({
           onPrepareSendReview={handlePrepareSendReview}
           isReviewing={isReviewing}
           onOpenSettings={onOpenSettings}
+          usageIndicator={usageIndicator}
         />
       </AssistantRuntimeProvider>
     </div>
@@ -263,6 +273,7 @@ export const Assistant = ({
   onAssistantRunningChange,
   onDocumentToolComplete,
   onOpenSettings,
+  usageIndicator,
 }: {
   editor: PlateEditor;
   docId: string;
@@ -280,6 +291,8 @@ export const Assistant = ({
     options?: { review?: boolean },
   ) => void;
   onOpenSettings?: () => void;
+  /** Spend indicator shown beside the model toggle of the visible tab. */
+  usageIndicator?: ReactNode;
 }) => {
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [modelTier, setModelTier] =
@@ -493,6 +506,9 @@ export const Assistant = ({
             onModelTierChange={handleModelTierChange}
             isReviewing={isReviewing}
             onOpenSettings={onOpenSettings}
+            // Only the visible tab hosts the indicator, so concurrently
+            // mounted background tabs don't duplicate it or its polling.
+            usageIndicator={isActive ? usageIndicator : undefined}
             onFlushDocument={onFlushDocument}
             onBeforeAssistantRun={onBeforeAssistantRun}
             onSessionChange={updateSessionMessages}

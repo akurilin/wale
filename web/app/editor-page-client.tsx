@@ -1443,13 +1443,6 @@ export function EditorPageClient({
           )}
         </div>
 
-        <TokenUsage
-          docId={docId}
-          initialUsage={initialUsage}
-          initialLastReplyUsage={initialLastReplyUsage}
-          usageVersion={usageVersion}
-        />
-
         <div
           data-testid="assistant-panel"
           className={cn(
@@ -1475,6 +1468,14 @@ export function EditorPageClient({
               onAssistantRunningChange={handleAssistantRunningChange}
               onDocumentToolComplete={handleAssistantDocumentToolComplete}
               onOpenSettings={() => void handleOpenSettings()}
+              usageIndicator={
+                <TokenUsage
+                  docId={docId}
+                  initialUsage={initialUsage}
+                  initialLastReplyUsage={initialLastReplyUsage}
+                  usageVersion={usageVersion}
+                />
+              }
             />
           </PassageNavigationProvider>
         </div>

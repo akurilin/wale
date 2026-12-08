@@ -360,8 +360,8 @@ test.describe("Assistant Document Tools", () => {
       expect(meta.lastReplyUsage?.cacheTrackedInputTokens).toBe(100);
     }).toPass({ timeout: 5_000 });
 
-    // TokenUsage pill starts calm (compact), expands on click with non-overlapping
-    // cache breakdown, persists expanded preference across reload, and collapses cleanly.
+    // TokenUsage sits in the assistant footer showing only cost; clicking opens
+    // an upward popover with the non-overlapping cache breakdown; Escape closes it.
     const pill = page.getByTestId("token-usage-pill");
     await expect(pill).toBeVisible({ timeout: 10_000 });
     await expect(pill).toHaveAttribute("data-expanded", "false");
@@ -372,13 +372,7 @@ test.describe("Assistant Document Tools", () => {
     await expect(page.getByTestId("token-usage-last-reply")).toContainText("Written");
     await expect(page.getByTestId("token-usage-last-reply")).toContainText("Fresh");
 
-    await page.reload();
-    await page.waitForFunction(() => !!window.waleEditor);
-    await expect(page.getByTestId("token-usage-pill")).toHaveAttribute(
-      "data-expanded",
-      "true",
-    );
-    await page.getByLabel("Collapse token usage details").click();
+    await page.keyboard.press("Escape");
     await expect(page.getByTestId("token-usage-pill")).toHaveAttribute(
       "data-expanded",
       "false",

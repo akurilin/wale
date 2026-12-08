@@ -1,10 +1,8 @@
 "use client";
 
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { cn } from "@/lib/utils";
 import type { DocumentMeta, LastReplyUsage } from "@/lib/document/envelope";
-
-const EXPANDED_STORAGE_KEY = "wale:token-usage-expanded";
 
 /**
  * Sums the dollar cost OpenRouter reported across all models used on this
@@ -57,11 +55,13 @@ function computeFreshTokens({
 }
 
 /**
- * Two-state resting token-usage pill for the current document:
- * - Calm (default): compact `in · out · $cost` bar.
- * - Expanded (click to toggle, persisted in localStorage): adds the last
- *   reply's non-overlapping cache breakdown (Cached / Written / Fresh / Out)
- *   and cumulative document totals.
+ * Spend indicator for the current document, sitting in the assistant footer
+ * next to the Fast / Deep toggle so cost is visible where the model is chosen.
+ * - Collapsed: just the dollar total (e.g. `$13.23`), or input tokens when the
+ *   provider reported no cost.
+ * - Open (click): an upward popover with token totals, the last reply's
+ *   non-overlapping cache breakdown (Cached / Written / Fresh / Out), and
+ *   cumulative document totals. Closes on outside click or Escape.
  */
 export function TokenUsage({
   docId,
@@ -78,15 +78,8 @@ export function TokenUsage({
   const [lastReplyUsage, setLastReplyUsage] = useState<
     LastReplyUsage | undefined
   >(initialLastReplyUsage);
-  const [expanded, setExpanded] = useState(false);
-
-  useEffect(() => {
-    try {
-      setExpanded(window.localStorage.getItem(EXPANDED_STORAGE_KEY) === "1");
-    } catch {
-      // Ignore storage failures in restricted browsing contexts.
-    }
-  }, []);
+  const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setUsage(initialUsage);
@@ -126,6 +119,23 @@ export function TokenUsage({
     };
   }, [docId, usageVersion]);
 
+  // Dismiss the popover like a menu: clicking elsewhere or pressing Escape.
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
   if (!usage || Object.keys(usage).length === 0) return null;
 
   let totalInput = 0;
@@ -159,46 +169,6 @@ export function TokenUsage({
       )
     : null;
 
-  const toggleExpanded = () => {
-    setExpanded((prev) => {
-      const next = !prev;
-      try {
-        window.localStorage.setItem(EXPANDED_STORAGE_KEY, next ? "1" : "0");
-      } catch {
-        // Ignore storage failures.
-      }
-      return next;
-    });
-  };
-
-  if (!expanded) {
-    return (
-      <button
-        type="button"
-        onClick={toggleExpanded}
-        aria-expanded={false}
-        aria-label="Expand token usage and cache details"
-        data-testid="token-usage-pill"
-        data-expanded="false"
-        className="max-lg:hidden fixed bottom-4 left-1/2 z-10 -translate-x-1/2 cursor-pointer rounded-lg border bg-background/80 px-3 py-2 text-xs text-muted-foreground shadow-sm backdrop-blur-sm transition-colors hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <span className="flex items-center gap-3">
-          <span title="Total input tokens">{formatTokens(totalInput)} in</span>
-          <span title="Total output tokens">{formatTokens(totalOutput)} out</span>
-          {totalCost > 0 && (
-            <span className="font-medium" title="Cost reported by OpenRouter">
-              {formatCost(totalCost)}
-            </span>
-          )}
-          <ChevronUpIcon
-            className="size-3 opacity-50"
-            aria-hidden="true"
-          />
-        </span>
-      </button>
-    );
-  }
-
   const lastReplyFresh = lastReplyUsage
     ? computeFreshTokens({
         inputTokens: lastReplyUsage.inputTokens,
@@ -214,30 +184,46 @@ export function TokenUsage({
 
   return (
     <div
+      ref={rootRef}
       data-testid="token-usage-pill"
-      data-expanded="true"
-      className="max-lg:hidden fixed bottom-4 left-1/2 z-10 w-[312px] -translate-x-1/2 rounded-xl border bg-background/95 text-xs text-muted-foreground shadow-md backdrop-blur-sm"
+      data-expanded={open ? "true" : "false"}
+      className="relative shrink-0"
     >
       <button
         type="button"
-        onClick={toggleExpanded}
-        aria-expanded={true}
-        aria-label="Collapse token usage details"
-        className="flex w-full cursor-pointer items-center justify-between gap-3 rounded-t-xl px-3 py-2 text-left transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label="Token usage and cost for this document"
+        title="Assistant spend on this document"
+        className={cn(
+          "flex h-9 cursor-pointer items-center rounded-xl border border-border bg-background px-2.5 text-xs tabular-nums text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          open && "bg-accent text-foreground",
+        )}
       >
-        <span className="flex items-center gap-2.5">
-          <span className="font-medium text-foreground">
-            {formatTokens(totalInput)} in
-          </span>
-          <span>{formatTokens(totalOutput)} out</span>
-          {totalCost > 0 && (
-            <span className="font-medium text-foreground">
-              {formatCost(totalCost)}
-            </span>
-          )}
-        </span>
-        <ChevronDownIcon className="size-3.5 shrink-0 opacity-60" aria-hidden="true" />
+        {totalCost > 0 ? formatCost(totalCost) : `${formatTokens(totalInput)} in`}
       </button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Token usage details"
+          className="absolute bottom-full right-0 z-20 mb-2 w-[312px] rounded-xl border bg-background/95 text-xs text-muted-foreground shadow-md backdrop-blur-sm"
+        >
+          <div className="flex items-center gap-2.5 px-3 py-2">
+            <span className="font-medium text-foreground">
+              {formatTokens(totalInput)} in
+            </span>
+            <span>{formatTokens(totalOutput)} out</span>
+            {totalCost > 0 && (
+              <span
+                className="font-medium text-foreground"
+                title="Cost reported by OpenRouter"
+              >
+                {formatCost(totalCost)}
+              </span>
+            )}
+          </div>
 
       <div className="space-y-2.5 border-t border-border/70 px-3 py-2.5">
         {lastReplyUsage && (
@@ -370,6 +356,8 @@ export function TokenUsage({
           )}
         </div>
       </div>
+        </div>
+      )}
     </div>
   );
 }

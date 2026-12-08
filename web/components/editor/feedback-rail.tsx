@@ -750,7 +750,7 @@ export function FeedbackRail({
       {visibleIds.length === 0 && resolvedThreads.length === 0 && (
         <p className="pb-4 text-xs text-muted-foreground">
           {mode === "reviewer"
-            ? "Highlight any passage to leave a private comment (⌘⌥M)."
+            ? `Highlight any passage to leave a private comment${compact ? "" : " (⌘⌥M)"}.`
             : "No comments match the current filter."}
         </p>
       )}

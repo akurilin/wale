@@ -231,6 +231,39 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
       philPage.locator('[data-testid^="feedback-bubble-"]'),
     ).toHaveCount(1);
 
+    // Mobile & tablet viewports: full-bleed paper without overflow, width toggle hidden, mobile comments sheet works
+    await philPage.setViewportSize({ width: 390, height: 844 });
+    await expect(philPage.getByTestId("page-width-toggle")).toBeHidden();
+    const mobilePaperWidth = Math.round(
+      (await philPage.getByTestId("readonly-feedback-paper").boundingBox())!
+        .width,
+    );
+    expect(mobilePaperWidth).toBe(390);
+    const mobileOverflow = await philPage.evaluate(
+      () =>
+        document.documentElement.scrollWidth >
+        document.documentElement.clientWidth,
+    );
+    expect(mobileOverflow).toBe(false);
+    await philPage.getByTestId("reviewer-mobile-comments-toggle").click();
+    await expect(philPage.getByTestId("feedback-rail")).toBeVisible();
+    await expect(philPage.getByTestId("feedback-rail")).toContainText(
+      "Tighten this opening sentence.",
+    );
+    await philPage.getByRole("button", { name: "Close comments" }).click();
+
+    // Tablet (< 64rem) also stays full-bleed even when desktop width was saved as narrow/full
+    await philPage.setViewportSize({ width: 820, height: 1024 });
+    await expect(philPage.getByTestId("page-width-toggle")).toBeHidden();
+    const tabletPaperWidth = Math.round(
+      (await philPage.getByTestId("readonly-feedback-paper").boundingBox())!
+        .width,
+    );
+    expect(tabletPaperWidth).toBe(820);
+
+    // Restore desktop viewport for the remaining assertions
+    await philPage.setViewportSize({ width: 1280, height: 720 });
+
     // 3. Anonymous Reviewer B ("Sarah") opens the EXACT SAME link AFTER owner edited:
     //    she gets her OWN live copy containing LIVE_POST_PHIL_EDIT!
     const sarahContext = await browser.newContext({
@@ -623,6 +656,17 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
       "narrow",
     );
 
+    // Even with Narrow saved on desktop, tablet (< 64rem) stays full-bleed
+    await page.setViewportSize({ width: 820, height: 1024 });
+    await expect(page.getByTestId("feedback-mobile-view-toggle")).toBeVisible();
+    await expect(page.getByTestId("page-width-toggle")).toBeHidden();
+    expect(
+      Math.round(
+        (await page.getByTestId("readonly-feedback-paper").boundingBox())!
+          .width,
+      ),
+    ).toBe(820);
+
     // Return to 1440px viewport for the split-view scroll alignment checks
     await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -738,11 +782,18 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
     expect(storedAfterEdit).toContain("APPLIED_FEEDBACK_EDIT");
     expect(storedAfterEdit).toContain("comment_c_keep1");
 
-    // 3. Mobile viewport: quick flip between Reviewer and My draft keeps scroll position
+    // 3. Mobile viewport: quick flip between Reviewer and My draft keeps scroll position and stays full-bleed
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(page.getByTestId("feedback-mobile-view-toggle")).toBeVisible();
     await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
     await expect(page.getByTestId("feedback-editor-canvas")).toBeHidden();
+    await expect(page.getByTestId("page-width-toggle")).toBeHidden();
+    expect(
+      Math.round(
+        (await page.getByTestId("readonly-feedback-paper").boundingBox())!
+          .width,
+      ),
+    ).toBe(390);
 
     await page.evaluate(() => {
       const review = document.querySelector<HTMLElement>(

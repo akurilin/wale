@@ -611,7 +611,7 @@ export function SharePageClient({
       {/* Minimal reviewer top bar */}
       <header
         data-testid="reviewer-top-bar"
-        className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border bg-background px-4 select-none"
+        className="flex h-11 max-lg:h-12 max-lg:px-2.5 shrink-0 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-background px-4 select-none"
       >
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <span className="inline-flex shrink-0 items-center gap-1.5 font-semibold tracking-tight text-foreground">
@@ -649,20 +649,33 @@ export function SharePageClient({
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             data-testid="reviewer-identity-chip"
+            aria-label={
+              reviewerName ? `Reviewing as ${reviewerName}` : "Enter your name"
+            }
+            title={
+              reviewerName ? `Reviewing as ${reviewerName}` : "Enter your name"
+            }
             onClick={() => {
               setNameInput(reviewerName ?? suggestedReviewerName);
               setNameError(null);
               setIdentityModalOpen(true);
             }}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-2.5 py-1 text-xs font-medium text-[#3647A8] transition-colors hover:bg-[#E0E7FF]"
+            className="inline-flex min-h-8 max-lg:min-h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[#C7D2FE] bg-[#EEF2FF] px-2.5 py-1 text-xs font-medium text-[#3647A8] transition-colors hover:bg-[#E0E7FF]"
           >
-            <User className="size-3" />
-            <span className="max-w-[140px] truncate">
-              {reviewerName ? `Reviewing as ${reviewerName}` : "Enter your name"}
+            <User className="size-3 shrink-0" />
+            <span className="max-w-[140px] max-sm:max-w-[100px] truncate">
+              {reviewerName ? (
+                <>
+                  <span className="max-sm:hidden">Reviewing as </span>
+                  {reviewerName}
+                </>
+              ) : (
+                "Enter your name"
+              )}
             </span>
           </button>
 
@@ -670,13 +683,17 @@ export function SharePageClient({
             <button
               type="button"
               data-testid="reviewer-mobile-comments-toggle"
+              aria-pressed={sheetOpen}
               onClick={() => setSheetOpen((v) => !v)}
-              className="relative flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              className={cn(
+                "relative flex size-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+                sheetOpen && "bg-accent text-foreground",
+              )}
               aria-label={`Comments (${totalCount})`}
             >
-              <MessageSquare className="size-4" />
+              <MessageSquare className="size-[18px]" />
               {totalCount > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-[#4F46E5] px-1 text-[10px] leading-4 text-white">
+                <span className="absolute top-1 right-1 min-w-4 rounded-full bg-[#4F46E5] px-1 text-[10px] leading-4 text-white">
                   {totalCount}
                 </span>
               )}
@@ -732,7 +749,7 @@ export function SharePageClient({
             type="button"
             onClick={clearStashedDraft}
             aria-label="Discard saved comment"
-            className="cursor-pointer rounded p-0.5 hover:bg-white/60"
+            className="shrink-0 cursor-pointer rounded p-0.5 max-lg:p-1.5 hover:bg-white/60"
           >
             <X className="size-3" />
           </button>
@@ -757,7 +774,7 @@ export function SharePageClient({
             type="button"
             onClick={() => setDisambiguatedNotice(null)}
             aria-label="Dismiss name notice"
-            className="cursor-pointer rounded p-0.5 hover:bg-white/60"
+            className="shrink-0 cursor-pointer rounded p-0.5 max-lg:p-1.5 hover:bg-white/60"
           >
             <X className="size-3" />
           </button>
@@ -775,7 +792,7 @@ export function SharePageClient({
             type="button"
             onClick={() => setActionError(null)}
             aria-label="Dismiss error"
-            className="cursor-pointer rounded p-0.5 hover:bg-white/60"
+            className="shrink-0 cursor-pointer rounded p-0.5 max-lg:p-1.5 hover:bg-white/60"
           >
             <X className="size-3" />
           </button>
@@ -795,7 +812,7 @@ export function SharePageClient({
       >
         <div
           className={cn(
-            "mx-auto mb-4 max-lg:px-4 max-lg:pt-4",
+            "mx-auto mb-4 max-lg:mb-0 max-lg:border-b max-lg:border-border/70 max-lg:bg-muted/40 max-lg:px-4 max-lg:py-2",
             widthConfig.containerWithRailMaxClass,
           )}
         >
@@ -877,7 +894,7 @@ export function SharePageClient({
                 maxLength={MAX_REVIEWER_NAME_LENGTH}
                 placeholder="Your name (e.g. Phil)"
                 aria-label="Your name"
-                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground focus:border-[#4F46E5] focus:outline-none"
+                className="w-full rounded-lg border border-border bg-background px-3 py-2 text-sm max-lg:text-base text-foreground placeholder:text-muted-foreground focus:border-[#4F46E5] focus:outline-none"
               />
 
               {nameError && (
@@ -892,7 +909,7 @@ export function SharePageClient({
                     type="button"
                     data-testid="reviewer-identity-cancel"
                     onClick={() => setIdentityModalOpen(false)}
-                    className="cursor-pointer rounded-md px-3 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+                    className="cursor-pointer rounded-md px-3 py-1.5 max-lg:min-h-10 max-lg:px-4 text-xs max-lg:text-sm font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
                   >
                     Cancel
                   </button>
@@ -901,7 +918,7 @@ export function SharePageClient({
                   type="submit"
                   data-testid="reviewer-identity-submit"
                   disabled={!nameInput.trim() || savingName}
-                  className="cursor-pointer rounded-md bg-[#4F46E5] px-3.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-40"
+                  className="cursor-pointer rounded-md bg-[#4F46E5] px-3.5 py-1.5 max-lg:min-h-10 max-lg:px-4 text-xs max-lg:text-sm font-medium text-white transition-colors hover:bg-[#4338CA] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {savingName
                     ? "Saving…"

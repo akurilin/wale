@@ -337,7 +337,7 @@ export function ReadOnlyFeedbackPaper({
                   top: `${pillState.top}px`,
                   left: `${pillState.left}px`,
                 }}
-                className="absolute z-30 flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-lg border border-[#C7D2FE] bg-white/95 px-2.5 py-1.5 text-xs font-medium text-[#3647A8] shadow-md backdrop-blur transition-colors hover:bg-[#EEF2FF]"
+                className="absolute z-30 flex -translate-x-1/2 cursor-pointer items-center gap-1.5 rounded-lg border border-[#C7D2FE] bg-white/95 px-2.5 py-1.5 max-lg:px-3 max-lg:py-2 text-xs font-medium text-[#3647A8] shadow-md backdrop-blur transition-colors hover:bg-[#EEF2FF]"
               >
                 <MessageSquarePlus className="size-3.5 text-[#4F46E5]" />
                 <span>Comment</span>
@@ -350,7 +350,7 @@ export function ReadOnlyFeedbackPaper({
                   top: `${pillState.top}px`,
                   left: `${pillState.left}px`,
                 }}
-                className="pointer-events-none absolute z-30 -translate-x-1/2 whitespace-nowrap rounded-lg border border-[#F5C6D2] bg-[#FFF5F7]/95 px-2.5 py-1 text-[11px] font-medium text-[#A83353] shadow-sm backdrop-blur"
+                className="pointer-events-none absolute z-30 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-lg border border-[#F5C6D2] bg-[#FFF5F7]/95 px-2.5 py-1 text-center text-[11px] font-medium text-[#A83353] shadow-sm backdrop-blur sm:whitespace-nowrap"
               >
                 {pillState.capture.reason}
               </div>

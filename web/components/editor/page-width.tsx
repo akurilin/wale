@@ -23,9 +23,9 @@ export const PAGE_WIDTH_CONFIG: Record<
   narrow: {
     label: "Narrow",
     nextLabel: "Medium",
-    paperMaxClass: "max-w-[720px]",
-    containerMaxClass: "max-w-[720px]",
-    containerWithRailMaxClass: "max-w-[1020px]",
+    paperMaxClass: "lg:max-w-[720px]",
+    containerMaxClass: "lg:max-w-[720px]",
+    containerWithRailMaxClass: "lg:max-w-[1020px]",
     // Paper (720px) + horizontal canvas breathing room (80px).
     canvasBasisClass: "lg:basis-[800px]",
     // Paper (720px) + gap (20px) + comment rail (260px) + breathing room (80px).
@@ -34,9 +34,9 @@ export const PAGE_WIDTH_CONFIG: Record<
   medium: {
     label: "Medium",
     nextLabel: "Full",
-    paperMaxClass: "max-w-[960px]",
-    containerMaxClass: "max-w-[960px]",
-    containerWithRailMaxClass: "max-w-[1260px]",
+    paperMaxClass: "lg:max-w-[960px]",
+    containerMaxClass: "lg:max-w-[960px]",
+    containerWithRailMaxClass: "lg:max-w-[1260px]",
     // Paper (960px) + horizontal canvas breathing room (80px).
     canvasBasisClass: "lg:basis-[1040px]",
     // Paper (960px) + gap (20px) + comment rail (260px) + breathing room (80px).
@@ -45,9 +45,9 @@ export const PAGE_WIDTH_CONFIG: Record<
   full: {
     label: "Full",
     nextLabel: "Narrow",
-    paperMaxClass: "max-w-none",
-    containerMaxClass: "max-w-none",
-    containerWithRailMaxClass: "max-w-none",
+    paperMaxClass: "lg:max-w-none",
+    containerMaxClass: "lg:max-w-none",
+    containerWithRailMaxClass: "lg:max-w-none",
     // Reserve enough room to keep Full visibly wider than Medium before the
     // assistant sidebar claims surplus width.
     canvasBasisClass: "lg:basis-[1200px]",

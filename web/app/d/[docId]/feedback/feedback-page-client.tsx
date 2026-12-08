@@ -960,7 +960,7 @@ export function FeedbackPageClient({
       {/* Top bar */}
       <header
         data-testid="feedback-top-bar"
-        className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-3 select-none"
+        className="flex h-11 max-lg:h-12 max-lg:px-2 shrink-0 items-center justify-between gap-2 border-b border-border bg-background px-3 select-none"
       >
         <div className="flex min-w-0 items-center gap-2 text-sm">
           <Link
@@ -1097,14 +1097,18 @@ export function FeedbackPageClient({
               type="button"
               onClick={() => setMobileFiltersOpen((v) => !v)}
               aria-label="Toggle filters"
+              aria-pressed={mobileFiltersOpen}
               data-testid="feedback-mobile-filters-toggle"
-              className="relative flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              className={cn(
+                "relative flex size-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+                mobileFiltersOpen && "bg-accent text-foreground",
+              )}
             >
-              <Filter className="size-4" />
+              <Filter className="size-[18px]" />
               {hasNonDefaultFilters && (
                 <span
                   aria-hidden="true"
-                  className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-[#4F46E5]"
+                  className="absolute top-2 right-2 size-1.5 rounded-full bg-[#4F46E5]"
                 />
               )}
             </button>
@@ -1114,11 +1118,15 @@ export function FeedbackPageClient({
               type="button"
               onClick={() => setMobileSheetOpen((v) => !v)}
               aria-label={`Comments (${railThreads.length})`}
-              className="relative flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+              aria-pressed={mobileSheetOpen}
+              className={cn(
+                "relative flex size-10 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground",
+                mobileSheetOpen && "bg-accent text-foreground",
+              )}
             >
-              <MessageSquare className="size-4" />
+              <MessageSquare className="size-[18px]" />
               {railThreads.length > 0 && (
-                <span className="absolute -top-0.5 -right-0.5 min-w-4 rounded-full bg-[#4F46E5] px-1 text-[10px] leading-4 text-white">
+                <span className="absolute top-1 right-1 min-w-4 rounded-full bg-[#4F46E5] px-1 text-[10px] leading-4 text-white">
                   {railThreads.length}
                 </span>
               )}
@@ -1242,8 +1250,9 @@ export function FeedbackPageClient({
           <div
             className={cn(
               "w-[250px] shrink-0 border-r border-border bg-sidebar",
-              filtersAsOverlay &&
-                "absolute inset-y-0 left-0 z-30 flex flex-col shadow-xl",
+              filtersAsOverlay
+                ? "absolute inset-y-0 left-0 z-30 flex flex-col shadow-xl"
+                : "max-lg:hidden",
             )}
           >
             {filtersAsOverlay && (
@@ -1321,7 +1330,9 @@ export function FeedbackPageClient({
                   "px-4 py-6 xl:px-6 xl:py-8",
                   showingSnapshot ? "basis-[56%] grow-[56]" : "basis-1/2 grow",
                 )
-              : "flex-1 px-6 py-8 max-lg:p-4",
+              : showingSnapshot
+                ? "flex-1 px-6 py-8 max-lg:p-0"
+                : "flex-1 px-6 py-8 max-lg:p-4",
           )}
           onClick={() => setActiveId(null)}
         >
@@ -1406,7 +1417,7 @@ export function FeedbackPageClient({
             <div>
               <div
                 className={cn(
-                  "mx-auto mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground",
+                  "mx-auto mb-4 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground max-lg:mb-0 max-lg:border-b max-lg:border-border/70 max-lg:bg-muted/40 max-lg:px-4 max-lg:py-2.5",
                   isDesktopSplit
                     ? "max-w-[980px]"
                     : widthConfig.containerWithRailMaxClass,

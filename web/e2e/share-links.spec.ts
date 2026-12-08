@@ -559,9 +559,14 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
       page.getByTestId(`feedback-bubble-${philCommentId}`),
     ).toContainText("Link revoked — replies disabled");
 
-    // 8. Owner permanently deletes Phil's review copy (two-step confirm) -> never stuck on Loading
-    await page.getByTestId("delete-reviewer-copy-button").click();
+    // 8. Owner permanently deletes Phil's review copy from the reviewers
+    //    sidebar via a confirmation dialog -> never stuck on Loading
+    const philCopyId = await philFilter.getAttribute("data-copy-id");
+    await page.getByTestId(`delete-reviewer-${philCopyId}`).click();
+    const deleteDialog = page.getByTestId("delete-reviewer-dialog");
+    await expect(deleteDialog).toContainText("Delete Phil’s review?");
     await page.getByTestId("delete-reviewer-copy-confirm").click();
+    await expect(deleteDialog).toHaveCount(0);
     await expect(
       page.locator('[data-testid^="feedback-bubble-"]'),
     ).toHaveCount(0);

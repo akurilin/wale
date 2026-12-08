@@ -46,6 +46,7 @@ import {
   WaleDocumentPaper,
 } from "@/components/editor/wale-editor";
 import { FeedbackExportControl } from "@/components/feedback-export-control";
+import { DeleteReviewerDialog } from "@/components/delete-reviewer-dialog";
 import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { ShareLinksModal } from "@/components/share-links-modal";
 import { WaleLogo } from "@/components/wale-logo";
@@ -801,16 +802,28 @@ export function FeedbackPageClient({
           return;
         }
         setConfirmDeleteCopyId(null);
-        setActiveId(null);
-        await fetchPayload(undefined, true, { syncDefaultSelection: true });
+        // Deleting the reviewer being viewed falls back to the default
+        // selection; deleting another one (e.g. from the sidebar) keeps the
+        // current view and just refreshes counts and the reviewer list.
+        if (copyId === selectedReviewerId) {
+          setActiveId(null);
+          await fetchPayload(undefined, true, { syncDefaultSelection: true });
+        } else {
+          await fetchPayload(selectedReviewerId, false);
+        }
       } catch {
         setActionError("Network error while deleting reviewer copy.");
       } finally {
         setDeletingCopyId(null);
       }
     },
-    [deletingCopyId, fetchPayload],
+    [deletingCopyId, fetchPayload, selectedReviewerId],
   );
+
+  const closeDeleteReviewerDialog = useCallback(() => {
+    setConfirmDeleteCopyId(null);
+    setActionError(null);
+  }, []);
 
   const reviewerById = useMemo(
     () => new Map(payload.reviewers.map((r) => [r.id, r])),
@@ -851,6 +864,10 @@ export function FeedbackPageClient({
     () => payload.comments.filter((c) => c.status === "resolved").length,
     [payload.comments],
   );
+
+  const confirmDeleteReviewer = confirmDeleteCopyId
+    ? reviewerById.get(confirmDeleteCopyId) ?? null
+    : null;
 
   const selectedReviewer =
     selectedReviewerId !== "all"
@@ -941,47 +958,72 @@ export function FeedbackPageClient({
           {payload.reviewers.map((r) => {
             const palette = getReviewerPalette(r.id);
             const isSelected = selectedReviewerId === r.id;
+            // Row = select button + a sibling delete button pinned to the
+            // bottom-right (buttons can't nest). The trash icon appears on
+            // hover/focus, stays visible on the selected row and on touch
+            // devices, and opens a confirmation dialog rather than deleting.
             return (
-              <button
-                key={r.id}
-                type="button"
-                aria-pressed={isSelected}
-                data-testid={`participant-filter-${r.id}`}
-                data-participant-name={r.reviewerName}
-                data-copy-id={r.id}
-                onClick={() => handleSelectReviewer(r.id)}
-                className={cn(
-                  "flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors",
-                  isSelected
-                    ? "bg-accent font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                )}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <span
-                      aria-hidden="true"
-                      className={cn("size-2 shrink-0 rounded-full", palette.dot)}
-                    />
-                    <span className="truncate">{r.reviewerName}</span>
-                  </span>
-                  <span className="shrink-0 tabular-nums text-[11px]">
-                    {r.openCount}
-                    {r.resolvedCount > 0
-                      ? `/${r.openCount + r.resolvedCount}`
-                      : ""}
-                  </span>
-                </div>
-                {r.lockedAt && (
+              <div key={r.id} className="group relative">
+                <button
+                  type="button"
+                  aria-pressed={isSelected}
+                  data-testid={`participant-filter-${r.id}`}
+                  data-participant-name={r.reviewerName}
+                  data-copy-id={r.id}
+                  onClick={() => handleSelectReviewer(r.id)}
+                  className={cn(
+                    "flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors",
+                    isSelected
+                      ? "bg-accent font-medium text-foreground"
+                      : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                  )}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="flex min-w-0 items-center gap-2">
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "size-2 shrink-0 rounded-full",
+                          palette.dot,
+                        )}
+                      />
+                      <span className="truncate">{r.reviewerName}</span>
+                    </span>
+                    <span className="shrink-0 tabular-nums text-[11px]">
+                      {r.openCount}
+                      {r.resolvedCount > 0
+                        ? `/${r.openCount + r.resolvedCount}`
+                        : ""}
+                    </span>
+                  </div>
                   <span
                     suppressHydrationWarning
-                    className="pl-4 text-[10px] font-normal text-muted-foreground"
+                    className="min-h-4 truncate pl-4 pr-6 text-[10px] font-normal text-muted-foreground"
                   >
-                    Locked {formatDate(r.lockedAt)}
-                    {r.linkRevokedAt ? " · Revoked" : ""}
+                    {r.lockedAt && (
+                      <>
+                        Locked {formatDate(r.lockedAt)}
+                        {r.linkRevokedAt ? " · Revoked" : ""}
+                      </>
+                    )}
                   </span>
-                )}
-              </button>
+                </button>
+                <button
+                  type="button"
+                  data-testid={`delete-reviewer-${r.id}`}
+                  onClick={() => setConfirmDeleteCopyId(r.id)}
+                  aria-label={`Delete ${r.reviewerName}’s review`}
+                  title={`Delete ${r.reviewerName}’s review copy and comments`}
+                  className={cn(
+                    "absolute right-1.5 bottom-1.5 flex size-6 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-opacity hover:bg-[#FDEBF0] hover:text-[#D44466] focus-visible:opacity-100 [@media(hover:none)]:opacity-100",
+                    isSelected
+                      ? "opacity-100"
+                      : "opacity-0 group-hover:opacity-100",
+                  )}
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </div>
             );
           })}
         </div>
@@ -1504,49 +1546,21 @@ export function FeedbackPageClient({
                     {railThreads.length === 1 ? "comment" : "comments"}
                   </span>
 
-                  {selectedReviewer &&
-                    (confirmDeleteCopyId === selectedReviewer.id ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          data-testid="delete-reviewer-copy-confirm"
-                          disabled={deletingCopyId === selectedReviewer.id}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleDeleteReviewerCopy(selectedReviewer.id);
-                          }}
-                          className="cursor-pointer rounded-md bg-[#D44466] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#B83252] disabled:opacity-50"
-                        >
-                          {deletingCopyId === selectedReviewer.id
-                            ? "Deleting…"
-                            : "Confirm delete"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setConfirmDeleteCopyId(null);
-                          }}
-                          className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        data-testid="delete-reviewer-copy-button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setConfirmDeleteCopyId(selectedReviewer.id);
-                        }}
-                        title={`Delete ${selectedReviewer.reviewerName}’s review copy and comments`}
-                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466]"
-                      >
-                        <Trash2 className="size-3" />
-                        <span>Delete review</span>
-                      </button>
-                    ))}
+                  {selectedReviewer && (
+                    <button
+                      type="button"
+                      data-testid="delete-reviewer-copy-button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setConfirmDeleteCopyId(selectedReviewer.id);
+                      }}
+                      title={`Delete ${selectedReviewer.reviewerName}’s review copy and comments`}
+                      className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466]"
+                    >
+                      <Trash2 className="size-3" />
+                      <span>Delete review</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1663,6 +1677,20 @@ export function FeedbackPageClient({
           )}
         </div>
       </div>
+
+      {confirmDeleteReviewer && (
+        <DeleteReviewerDialog
+          reviewerName={confirmDeleteReviewer.reviewerName}
+          openCount={confirmDeleteReviewer.openCount}
+          resolvedCount={confirmDeleteReviewer.resolvedCount}
+          deleting={deletingCopyId === confirmDeleteReviewer.id}
+          error={actionError}
+          onConfirm={() =>
+            void handleDeleteReviewerCopy(confirmDeleteReviewer.id)
+          }
+          onCancel={closeDeleteReviewerDialog}
+        />
+      )}
 
       {shareModalOpen && (
         <ShareLinksModal

@@ -16,6 +16,7 @@ import {
   MessageSquarePlus,
   Quote,
   Strikethrough,
+  Superscript,
   Underline,
 } from "lucide-react";
 import { KEYS } from "platejs";
@@ -29,6 +30,7 @@ import { getLinkAbove } from "@/lib/document/link-utils";
 import { rangeTouchesPendingHunk } from "@/lib/document/review-hunks";
 import { cn } from "@/lib/utils";
 import { useCommentInteraction } from "./comment-context";
+import { useFootnotePopover } from "./footnote-popover";
 import { useLinkPopover } from "./link-popover";
 
 const MARK_BUTTONS = [
@@ -55,6 +57,7 @@ export function FloatingToolbar() {
   const focusedEditorId = useEventEditorValue("focus");
   const commentInteraction = useCommentInteraction();
   const linkPopover = useLinkPopover();
+  const footnotePopover = useFootnotePopover();
 
   const touchesPendingHunk = useEditorSelector(
     (ed) => rangeTouchesPendingHunk(ed, ed.selection),
@@ -64,7 +67,7 @@ export function FloatingToolbar() {
   const floatingToolbarState = useFloatingToolbarState({
     editorId,
     focusedEditorId,
-    hideToolbar: Boolean(linkPopover?.isOpen) || touchesPendingHunk,
+    hideToolbar: Boolean(linkPopover?.isOpen || footnotePopover?.isOpen) || touchesPendingHunk,
     floatingOptions: {
       placement: "top",
       middleware: [offset(10), flip({ padding: 12 })],
@@ -136,6 +139,20 @@ export function FloatingToolbar() {
           )}
         >
           <Link2 className="size-3.5" />
+        </button>
+      )}
+
+      {footnotePopover?.canEdit && (
+        <button
+          type="button"
+          title="Add footnote (⌘⌥F / Ctrl+Alt+F)"
+          aria-label="Add footnote"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={footnotePopover.open}
+          className="flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium text-[#54687B] transition-colors hover:bg-[#FDEBF0] hover:text-[#A83353]"
+        >
+          <Superscript className="size-3.5" />
+          <span className="hidden sm:inline">Footnote</span>
         </button>
       )}
 

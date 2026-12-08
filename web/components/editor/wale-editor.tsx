@@ -35,6 +35,7 @@ import {
   type CommentInteractionContextValue,
 } from "./comment-context";
 import { FloatingToolbar } from "./floating-toolbar";
+import { FootnotePopoverProvider } from "./footnote-popover";
 import { registerEditorImageHandler } from "./image-upload-context";
 import { LinkPopoverProvider } from "./link-popover";
 import { waleEditorPlugins } from "./plate-plugins";
@@ -64,7 +65,7 @@ export const HIDDEN_COMMENTS_INTERACTION: CommentInteractionContextValue = {
 };
 
 const INTERACTIVE_CANVAS_SELECTOR =
-  '[data-testid="plate-editor"], [data-testid^="comment-bubble-"], [data-testid="draft-comment-bubble"], [data-testid="floating-toolbar"], [data-testid="link-popover"], [data-testid="link-preview-bar"], [data-testid="page-width-toggle"], [data-testid="image-upload-status"]';
+  '[data-testid="plate-editor"], [data-testid^="comment-bubble-"], [data-testid="draft-comment-bubble"], [data-testid="floating-toolbar"], [data-testid="link-popover"], [data-testid="link-preview-bar"], [data-testid="footnote-popover"], [data-testid="page-width-toggle"], [data-testid="image-upload-status"]';
 
 type PendingImageUpload = {
   id: string;
@@ -167,14 +168,16 @@ export function WaleEditor({
       onSelectionChange={onSelectionChange}
     >
       <LinkPopoverProvider>
-        {!readOnly && <FloatingToolbar />}
-        <PlateContent
-          data-testid="plate-editor"
-          placeholder="Start writing..."
-          autoCorrect="off"
-          autoCapitalize="off"
-          className="wale-editor min-h-[calc(100vh-12rem)] outline-none"
-        />
+        <FootnotePopoverProvider readOnly={readOnly}>
+          {!readOnly && <FloatingToolbar />}
+          <PlateContent
+            data-testid="plate-editor"
+            placeholder="Start writing..."
+            autoCorrect="off"
+            autoCapitalize="off"
+            className="wale-editor min-h-[calc(100vh-12rem)] outline-none"
+          />
+        </FootnotePopoverProvider>
       </LinkPopoverProvider>
     </Plate>
   );

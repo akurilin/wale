@@ -66,6 +66,7 @@ import {
 import { splitElementOnBlankLines } from "@/lib/document/split-blocks";
 import { AgentEditFlashPlugin } from "./agent-edit-flash";
 import { BlurredSelectionPlugin } from "./blurred-selection";
+import { FootnotePlugin } from "./footnote-popover";
 import { PassagePulsePlugin } from "./passage-navigation";
 import { ImageElement } from "./image-element";
 import { dispatchEditorImageFiles } from "./image-upload-context";
@@ -858,6 +859,7 @@ export const waleEditorPlugins = [
   PassagePulsePlugin,
   BlurredSelectionPlugin,
   WaleLinkPlugin,
+  FootnotePlugin,
   WalePastePlugin,
   WaleShortcutsPlugin,
   WaleLiteralSpacesPlugin,

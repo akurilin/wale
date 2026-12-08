@@ -34,6 +34,7 @@ import {
   waleReadOnlyFeedbackPlugins,
 } from "./feedback-decoration";
 import { FeedbackRail, type FeedbackRailThread } from "./feedback-rail";
+import { FootnotePopoverProvider } from "./footnote-popover";
 import { PAGE_WIDTH_CONFIG, type PageWidthMode } from "./page-width";
 
 export type PendingFeedbackDraft = {
@@ -360,10 +361,12 @@ export function ReadOnlyFeedbackPaper({
           )}
 
           <Plate editor={editor} readOnly>
-            <PlateContent
-              data-testid="readonly-plate-editor"
-              className="wale-editor min-h-[calc(100vh-14rem)] outline-none"
-            />
+            <FootnotePopoverProvider readOnly>
+              <PlateContent
+                data-testid="readonly-plate-editor"
+                className="wale-editor min-h-[calc(100vh-14rem)] outline-none"
+              />
+            </FootnotePopoverProvider>
           </Plate>
         </div>
 

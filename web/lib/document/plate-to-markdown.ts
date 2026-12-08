@@ -1,12 +1,6 @@
 import { isValidAssetId } from "@/lib/assets/types";
-import {
-  getNodeText,
-  isTextLeaf,
-  type PlateBlock,
-  type PlateLeaf,
-  type PlateNode,
-  type PlateValue,
-} from "./plate-doc";
+import type { PlateBlock, PlateLeaf, PlateNode, PlateValue } from "./plate-doc";
+import { getNodeText, isTextLeaf } from "./plate-text";
 
 export type ImageBlockContext = {
   assetId: string;

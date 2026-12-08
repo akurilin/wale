@@ -32,6 +32,7 @@ import {
   FeedbackHighlightProvider,
   useFeedbackHighlight,
 } from "./feedback-highlight-context";
+import { FootnotePlugin } from "./footnote-popover";
 import {
   BlockList,
   BlockquoteElement,
@@ -253,6 +254,7 @@ export const waleReadOnlyFeedbackPlugins = [
   CodePlugin.withComponent(CodeLeaf),
   HighlightPlugin.withComponent(HighlightLeaf),
   ReadOnlyLinkPlugin,
+  FootnotePlugin,
   FeedbackDecorationPlugin,
   IndentPlugin.configure({
     inject: {

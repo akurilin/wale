@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "crypto";
 import type { TElement, TText, Value } from "platejs";
 import { isValidAssetId } from "@/lib/assets/types";
+import { isTextLeaf } from "./plate-text";
+
+export { getNodeText, isTextLeaf } from "./plate-text";
 
 export type PlateLeaf = TText & {
   bold?: boolean;
@@ -65,16 +68,6 @@ export function createEmptyDocument(blockId = generateBlockId()): PlateValue {
       children: [{ text: "" }],
     },
   ];
-}
-
-/** Type guard for Slate/Plate text leaves. */
-export function isTextLeaf(node: unknown): node is PlateLeaf {
-  return (
-    typeof node === "object" &&
-    node !== null &&
-    "text" in node &&
-    typeof (node as { text?: unknown }).text === "string"
-  );
 }
 
 function isValidPlateChild(node: unknown, depth = 0): boolean {
@@ -153,24 +146,6 @@ export function isValidPlateDocumentInput(raw: unknown): raw is Value {
     }
     return true;
   });
-}
-
-/** Recursively extracts plain text from any Plate node or block array. */
-export function getNodeText(node: unknown): string {
-  if (!node) return "";
-  if (Array.isArray(node)) {
-    return node.map(getNodeText).join("");
-  }
-  if (isTextLeaf(node)) {
-    return node.text;
-  }
-  if (typeof node === "object" && "children" in node) {
-    const children = (node as { children?: unknown[] }).children;
-    if (Array.isArray(children)) {
-      return children.map(getNodeText).join("");
-    }
-  }
-  return "";
 }
 
 /**

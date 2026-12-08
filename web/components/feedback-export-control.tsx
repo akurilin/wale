@@ -11,11 +11,11 @@ import {
 } from "lucide-react";
 import { getReviewerPalette } from "@/lib/share/colors";
 import { formatFeedbackExport } from "@/lib/share/export-feedback";
-import type { FeedbackComment, ShareLinkSummary } from "@/lib/share/types";
+import type { FeedbackComment } from "@/lib/share/types";
 import { cn } from "@/lib/utils";
 
 type ScopeParticipant = {
-  authorId: string;
+  copyId: string;
   authorName: string;
   openCount: number;
   resolvedCount: number;
@@ -31,17 +31,13 @@ type ScopeParticipant = {
 export function FeedbackExportControl({
   documentTitle,
   comments,
-  links,
-  selectedLinkId,
-  selectedAuthorId,
+  selectedCopyId,
   compact,
   isDesktopSplit,
 }: {
   documentTitle: string;
   comments: FeedbackComment[];
-  links: ShareLinkSummary[];
-  selectedLinkId: string | "all";
-  selectedAuthorId: string | "all";
+  selectedCopyId: string | "all";
   compact: boolean;
   isDesktopSplit: boolean;
 }) {
@@ -58,33 +54,24 @@ export function FeedbackExportControl({
 
   // Preview / fallback modal state
   const [modalOpen, setModalOpen] = useState(false);
-  const [modalAuthorId, setModalAuthorId] = useState<string | "all">("all");
+  const [modalCopyId, setModalCopyId] = useState<string | "all">("all");
   const [modalText, setModalText] = useState("");
   const [modalClipboardFallback, setModalClipboardFallback] = useState(false);
   const [modalCopied, setModalCopied] = useState(false);
 
-  // All non-deleted comments (open + resolved) for the selected snapshot scope.
-  const linkScopedComments = useMemo(
-    () =>
-      comments.filter((c) => {
-        if (c.status === "deleted") return false;
-        if (selectedLinkId !== "all" && c.shareLinkId !== selectedLinkId) {
-          return false;
-        }
-        return true;
-      }),
-    [comments, selectedLinkId],
+  const activeComments = useMemo(
+    () => comments.filter((c) => c.status !== "deleted"),
+    [comments],
   );
 
-  // Participants who have at least one comment (open or resolved) in scope.
   const scopeParticipants = useMemo<ScopeParticipant[]>(() => {
     const map = new Map<string, ScopeParticipant>();
-    for (const c of linkScopedComments) {
+    for (const c of activeComments) {
       const isResolved = c.status === "resolved";
-      const existing = map.get(c.authorId);
+      const existing = map.get(c.reviewerCopyId);
       if (!existing) {
-        map.set(c.authorId, {
-          authorId: c.authorId,
+        map.set(c.reviewerCopyId, {
+          copyId: c.reviewerCopyId,
           authorName: c.authorName,
           openCount: isResolved ? 0 : 1,
           resolvedCount: isResolved ? 1 : 0,
@@ -104,34 +91,32 @@ export function FeedbackExportControl({
     return Array.from(map.values()).sort((a, b) =>
       b.latestAt.localeCompare(a.latestAt),
     );
-  }, [linkScopedComments]);
+  }, [activeComments]);
 
   // When a single reviewer is unambiguous (either filtered in the sidebar or
-  // the only reviewer in this snapshot), clicking the main button copies
+  // the only reviewer on this document), clicking the main button copies
   // immediately in one click without risking leaking another reviewer's notes.
-  const directAuthor = useMemo<ScopeParticipant | null>(() => {
-    if (selectedAuthorId !== "all") {
+  const directParticipant = useMemo<ScopeParticipant | null>(() => {
+    if (selectedCopyId !== "all") {
       return (
-        scopeParticipants.find((p) => p.authorId === selectedAuthorId) ?? null
+        scopeParticipants.find((p) => p.copyId === selectedCopyId) ?? null
       );
     }
     if (scopeParticipants.length === 1) {
       return scopeParticipants[0];
     }
     return null;
-  }, [scopeParticipants, selectedAuthorId]);
+  }, [scopeParticipants, selectedCopyId]);
 
   const buildExport = useCallback(
-    (authorId: string | "all", withResolved: boolean) =>
+    (copyId: string | "all", withResolved: boolean) =>
       formatFeedbackExport({
         documentTitle,
         comments,
-        links,
-        selectedLinkId,
-        authorId,
+        copyId,
         includeResolved: withResolved,
       }),
-    [comments, documentTitle, links, selectedLinkId],
+    [comments, documentTitle],
   );
 
   const flashCopied = useCallback((label: string) => {
@@ -144,12 +129,12 @@ export function FeedbackExportControl({
 
   const openPreviewModal = useCallback(
     (
-      authorId: string | "all",
+      copyId: string | "all",
       options: { clipboardFallback?: boolean; withResolved?: boolean } = {},
     ) => {
       const resolvedFlag = options.withResolved ?? includeResolved;
-      const result = buildExport(authorId, resolvedFlag);
-      setModalAuthorId(authorId);
+      const result = buildExport(copyId, resolvedFlag);
+      setModalCopyId(copyId);
       setModalText(result.text);
       setModalClipboardFallback(Boolean(options.clipboardFallback));
       setModalCopied(false);
@@ -159,9 +144,9 @@ export function FeedbackExportControl({
     [buildExport, includeResolved],
   );
 
-  const copyForAuthor = useCallback(
-    async (authorId: string | "all", labelForNotice?: string) => {
-      const result = buildExport(authorId, includeResolved);
+  const copyForReviewer = useCallback(
+    async (copyId: string | "all", labelForNotice?: string) => {
+      const result = buildExport(copyId, includeResolved);
       if (result.commentCount === 0) {
         setMenuOpen(true);
         return;
@@ -172,22 +157,32 @@ export function FeedbackExportControl({
         await navigator.clipboard.writeText(result.text);
         flashCopied(labelForNotice ?? "Copied");
       } catch {
-        // Fallback: open preview modal with text ready for manual Cmd/Ctrl+C.
-        openPreviewModal(authorId, { clipboardFallback: true });
+        openPreviewModal(copyId, { clipboardFallback: true });
       }
     },
     [buildExport, flashCopied, includeResolved, openPreviewModal],
   );
 
-  // Sync modal textarea when switching reviewer or resolved toggle inside modal.
   const modalExport = useMemo(
-    () => buildExport(modalAuthorId, includeResolved),
-    [buildExport, includeResolved, modalAuthorId],
+    () => buildExport(modalCopyId, includeResolved),
+    [buildExport, includeResolved, modalCopyId],
   );
 
-  const handleModalSelectAuthor = (nextAuthorId: string | "all") => {
-    setModalAuthorId(nextAuthorId);
-    setModalText(buildExport(nextAuthorId, includeResolved).text);
+  // Clear stale text if the previewed reviewer copy disappears after a refresh.
+  useEffect(() => {
+    if (!modalOpen) return;
+    if (
+      modalCopyId !== "all" &&
+      !scopeParticipants.some((p) => p.copyId === modalCopyId)
+    ) {
+      setModalText("");
+      setModalCopied(false);
+    }
+  }, [modalCopyId, modalOpen, scopeParticipants]);
+
+  const handleModalSelectCopy = (nextCopyId: string | "all") => {
+    setModalCopyId(nextCopyId);
+    setModalText(buildExport(nextCopyId, includeResolved).text);
     setModalClipboardFallback(false);
     setModalCopied(false);
   };
@@ -195,7 +190,7 @@ export function FeedbackExportControl({
   const handleToggleIncludeResolved = (checked: boolean) => {
     setIncludeResolved(checked);
     if (modalOpen) {
-      setModalText(buildExport(modalAuthorId, checked).text);
+      setModalText(buildExport(modalCopyId, checked).text);
       setModalCopied(false);
     }
   };
@@ -220,7 +215,6 @@ export function FeedbackExportControl({
     }
   };
 
-  // Auto-select textarea if opened due to clipboard fallback.
   useEffect(() => {
     if (!modalOpen || !modalClipboardFallback) return;
     const raf = requestAnimationFrame(() => {
@@ -230,7 +224,6 @@ export function FeedbackExportControl({
     return () => cancelAnimationFrame(raf);
   }, [modalClipboardFallback, modalOpen]);
 
-  // Close dropdown on outside click or Escape.
   useEffect(() => {
     if (!menuOpen) return;
     const onPointerDown = (e: PointerEvent) => {
@@ -255,7 +248,6 @@ export function FeedbackExportControl({
     };
   }, [menuOpen]);
 
-  // Close preview modal on Escape.
   useEffect(() => {
     if (!modalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -268,7 +260,6 @@ export function FeedbackExportControl({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [modalOpen]);
 
-  // Clear timers on unmount.
   useEffect(() => {
     return () => {
       if (copyResetTimerRef.current) clearTimeout(copyResetTimerRef.current);
@@ -278,36 +269,36 @@ export function FeedbackExportControl({
     };
   }, []);
 
-  if (linkScopedComments.length === 0) {
+  if (activeComments.length === 0) {
     return null;
   }
 
   const totalMatchingAll = includeResolved
-    ? linkScopedComments.length
-    : linkScopedComments.filter((c) => c.status === "open").length;
+    ? activeComments.length
+    : activeComments.filter((c) => c.status === "open").length;
 
-  const directCount = directAuthor
+  const directCount = directParticipant
     ? includeResolved
-      ? directAuthor.totalCount
-      : directAuthor.openCount
+      ? directParticipant.totalCount
+      : directParticipant.openCount
     : 0;
 
   const isCopied = copiedNotice !== null;
 
-  const buttonTooltip = directAuthor
-    ? `Copy ${directAuthor.authorName}’s comments & your replies${includeResolved ? " (including resolved)" : ""}`
+  const buttonTooltip = directParticipant
+    ? `Copy ${directParticipant.authorName}’s comments & your replies${includeResolved ? " (including resolved)" : ""}`
     : `Copy reviewer comments & your replies${includeResolved ? " (including resolved)" : ""}`;
 
-  const defaultPreviewAuthor: string | "all" = directAuthor
-    ? directAuthor.authorId
+  const defaultPreviewCopy: string | "all" = directParticipant
+    ? directParticipant.copyId
     : scopeParticipants.length === 1
-      ? scopeParticipants[0].authorId
+      ? scopeParticipants[0].copyId
       : "all";
 
   return (
     <>
       <div ref={containerRef} className="relative inline-flex items-center">
-        {directAuthor ? (
+        {directParticipant ? (
           <div
             className={cn(
               "inline-flex h-7 items-center overflow-hidden rounded-md border text-xs font-medium transition-colors",
@@ -325,7 +316,7 @@ export function FeedbackExportControl({
                 if (directCount === 0) {
                   setMenuOpen(true);
                 } else {
-                  void copyForAuthor(directAuthor.authorId, "Copied");
+                  void copyForReviewer(directParticipant.copyId, "Copied");
                 }
               }}
               className={cn(
@@ -429,17 +420,17 @@ export function FeedbackExportControl({
 
             <div className="max-h-56 space-y-0.5 overflow-y-auto">
               {scopeParticipants.map((p) => {
-                const palette = getReviewerPalette(p.authorId);
+                const palette = getReviewerPalette(p.copyId);
                 const count = includeResolved ? p.totalCount : p.openCount;
                 return (
                   <button
-                    key={p.authorId}
+                    key={p.copyId}
                     type="button"
                     role="menuitem"
                     disabled={count === 0}
-                    data-testid={`feedback-copy-reviewer-${p.authorId}`}
+                    data-testid={`feedback-copy-reviewer-${p.copyId}`}
                     data-reviewer-name={p.authorName}
-                    onClick={() => void copyForAuthor(p.authorId, "Copied")}
+                    onClick={() => void copyForReviewer(p.copyId, "Copied")}
                     className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -465,7 +456,7 @@ export function FeedbackExportControl({
                   role="menuitem"
                   disabled={totalMatchingAll === 0}
                   data-testid="feedback-copy-reviewer-all"
-                  onClick={() => void copyForAuthor("all", "Copied")}
+                  onClick={() => void copyForReviewer("all", "Copied")}
                   className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-accent disabled:cursor-not-allowed disabled:opacity-45"
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -485,7 +476,7 @@ export function FeedbackExportControl({
               type="button"
               role="menuitem"
               data-testid="feedback-export-preview-button"
-              onClick={() => openPreviewModal(defaultPreviewAuthor)}
+              onClick={() => openPreviewModal(defaultPreviewCopy)}
               className="flex w-full cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
             >
               <Eye className="size-3.5" />
@@ -536,15 +527,15 @@ export function FeedbackExportControl({
                 {scopeParticipants.length > 1 && (
                   <>
                     {scopeParticipants.map((p) => {
-                      const palette = getReviewerPalette(p.authorId);
-                      const isSelected = modalAuthorId === p.authorId;
+                      const palette = getReviewerPalette(p.copyId);
+                      const isSelected = modalCopyId === p.copyId;
                       return (
                         <button
-                          key={p.authorId}
+                          key={p.copyId}
                           type="button"
                           aria-pressed={isSelected}
-                          data-testid={`feedback-export-modal-reviewer-${p.authorId}`}
-                          onClick={() => handleModalSelectAuthor(p.authorId)}
+                          data-testid={`feedback-export-modal-reviewer-${p.copyId}`}
+                          onClick={() => handleModalSelectCopy(p.copyId)}
                           className={cn(
                             "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
                             isSelected
@@ -562,12 +553,12 @@ export function FeedbackExportControl({
                     })}
                     <button
                       type="button"
-                      aria-pressed={modalAuthorId === "all"}
+                      aria-pressed={modalCopyId === "all"}
                       data-testid="feedback-export-modal-reviewer-all"
-                      onClick={() => handleModalSelectAuthor("all")}
+                      onClick={() => handleModalSelectCopy("all")}
                       className={cn(
                         "inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
-                        modalAuthorId === "all"
+                        modalCopyId === "all"
                           ? "border-[#4F46E5]/40 bg-[#EEF2FF] text-[#3647A8]"
                           : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
                       )}
@@ -583,7 +574,7 @@ export function FeedbackExportControl({
                       aria-hidden="true"
                       className={cn(
                         "size-2 rounded-full",
-                        getReviewerPalette(scopeParticipants[0].authorId).dot,
+                        getReviewerPalette(scopeParticipants[0].copyId).dot,
                       )}
                     />
                     {scopeParticipants[0].authorName}
@@ -658,7 +649,7 @@ export function FeedbackExportControl({
                 <button
                   type="button"
                   data-testid="feedback-export-modal-copy"
-                  disabled={!modalText.trim()}
+                  disabled={modalExport.commentCount === 0 || !modalText.trim()}
                   onClick={() => void handleCopyFromModal()}
                   className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#129472] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-45"
                 >

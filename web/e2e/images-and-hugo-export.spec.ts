@@ -244,7 +244,7 @@ test.describe("Images & Hugo Export", () => {
     // Create a share link
     const createLinkRes = await request.post("/api/share-links", {
       headers: { origin: E2E_APP_URL },
-      data: { docId: doc.id, label: "Beta Reviewer" },
+      data: { docId: doc.id },
     });
     expect(createLinkRes.status()).toBe(201);
     const { link } = (await createLinkRes.json()) as {

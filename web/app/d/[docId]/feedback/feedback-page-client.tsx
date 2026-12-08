@@ -23,6 +23,7 @@ import {
   MessageSquare,
   MessageSquareText,
   PencilLine,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -52,6 +53,7 @@ import { getReviewerPalette } from "@/lib/share/colors";
 import type {
   DocumentFeedbackPayload,
   FeedbackComment,
+  ReviewerCopySummary,
 } from "@/lib/share/types";
 import { cn } from "@/lib/utils";
 
@@ -125,17 +127,27 @@ function toOwnerRailThread(
     canResolve: true,
     canReply: !isLinkRevoked,
     createdAt: comment.createdAt,
-    palette: getReviewerPalette(comment.authorId),
+    palette: getReviewerPalette(comment.reviewerCopyId),
   };
+}
+
+function getDefaultSelectedReviewerId(
+  payload: DocumentFeedbackPayload,
+): string | "all" {
+  if (payload.reviewers.length === 0) return "all";
+  if (payload.sharedRevision) return "all";
+  return payload.selectedSnapshot?.id ?? payload.reviewers[0]?.id ?? "all";
 }
 
 export function FeedbackPageClient({
   initialPayload,
+  initialSelectedReviewerId,
   initialDoc,
   initialRevision,
   backHref,
 }: {
   initialPayload: DocumentFeedbackPayload;
+  initialSelectedReviewerId: string | "all";
   initialDoc: Value;
   initialRevision: string;
   backHref: string;
@@ -149,17 +161,14 @@ export function FeedbackPageClient({
     () => false,
   );
 
-  // Prevents out-of-order responses when rapidly switching snapshots or on focus refresh.
+  // Prevents out-of-order responses when rapidly switching reviewers or on focus refresh.
   const fetchSeqRef = useRef(0);
   const fetchAbortRef = useRef<AbortController | null>(null);
 
   const [payload, setPayload] =
     useState<DocumentFeedbackPayload>(initialPayload);
-  const [selectedLinkId, setSelectedLinkId] = useState<string | "all">(
-    initialPayload.selectedSnapshot?.id ?? initialPayload.links[0]?.id ?? "all",
-  );
-  const [selectedAuthorId, setSelectedAuthorId] = useState<string | "all">(
-    "all",
+  const [selectedReviewerId, setSelectedReviewerId] = useState<string | "all">(
+    initialSelectedReviewerId,
   );
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("open");
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -172,6 +181,10 @@ export function FeedbackPageClient({
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
+  const [confirmDeleteCopyId, setConfirmDeleteCopyId] = useState<string | null>(
+    null,
+  );
+  const [deletingCopyId, setDeletingCopyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
   const persistFeedbackLayout = useCallback(
@@ -185,7 +198,6 @@ export function FeedbackPageClient({
     [],
   );
 
-  // Restore saved desktop feedback view pre-paint after mount (avoids SSR hydration mismatch).
   useIsomorphicLayoutEffect(() => {
     try {
       const raw = localStorage.getItem(FEEDBACK_LAYOUT_STORAGE_KEY);
@@ -205,7 +217,6 @@ export function FeedbackPageClient({
     }
   }, []);
 
-  // Reuses the exact same Plate editor setup as the primary document view.
   const { editor, handleSelectionChange } = useWaleEditor({
     initialValue: initialDoc,
   });
@@ -252,7 +263,6 @@ export function FeedbackPageClient({
       try {
         await save();
       } catch {
-        // Keep the page mounted when flush fails so save status / conflict UI stays visible.
         return;
       }
       router.push(backHref);
@@ -352,7 +362,6 @@ export function FeedbackPageClient({
     });
   }, [desktopView, persistFeedbackLayout]);
 
-  // Apply scroll alignment synchronously pre-paint after toggling split view or flipping on mobile.
   useLayoutEffect(() => {
     const pending = pendingScrollRef.current;
     if (!pending) return;
@@ -396,7 +405,6 @@ export function FeedbackPageClient({
     }
   }, [applyProgrammaticScroll, compact, desktopView, mobilePane]);
 
-  // Live linked scroll synchronization in desktop Side-by-side mode.
   useEffect(() => {
     if (!isDesktopSplit || !scrollSyncEnabled) return;
     const editorEl = editorCanvasRef.current;
@@ -489,7 +497,11 @@ export function FeedbackPageClient({
   }, [applyProgrammaticScroll, isDesktopSplit, scrollSyncEnabled]);
 
   const fetchPayload = useCallback(
-    async (linkTarget: string | "all", showSpinner = false) => {
+    async (
+      reviewerTarget: string | "all" | undefined,
+      showSpinner = false,
+      options: { syncDefaultSelection?: boolean } = {},
+    ) => {
       fetchAbortRef.current?.abort();
       const controller = new AbortController();
       fetchAbortRef.current = controller;
@@ -499,8 +511,10 @@ export function FeedbackPageClient({
       try {
         const params = new URLSearchParams({
           docId: payload.documentId,
-          linkId: linkTarget,
         });
+        if (reviewerTarget !== undefined) {
+          params.set("reviewer", reviewerTarget);
+        }
         const res = await fetch(`/api/feedback?${params.toString()}`, {
           cache: "no-store",
           signal: controller.signal,
@@ -511,17 +525,17 @@ export function FeedbackPageClient({
         if (seq !== fetchSeqRef.current || !next) return;
         setPayload(next);
         if (
-          linkTarget !== "all" &&
-          !next.links.some((l) => l.id === linkTarget)
+          options.syncDefaultSelection ||
+          (reviewerTarget !== undefined &&
+            reviewerTarget !== "all" &&
+            !next.reviewers.some((r) => r.id === reviewerTarget))
         ) {
-          setSelectedLinkId(
-            next.selectedSnapshot?.id ?? next.links[0]?.id ?? "all",
-          );
+          setSelectedReviewerId(getDefaultSelectedReviewerId(next));
         }
       } catch {
         // Ignore aborted or transient refresh failures
       } finally {
-        if (seq === fetchSeqRef.current && showSpinner) {
+        if (seq === fetchSeqRef.current) {
           setLoadingSnapshot(false);
         }
       }
@@ -529,34 +543,41 @@ export function FeedbackPageClient({
     [payload.documentId],
   );
 
+  // Abort any in-flight feedback fetch only on unmount (not when switching reviewers).
+  useEffect(() => {
+    return () => {
+      fetchAbortRef.current?.abort();
+    };
+  }, []);
+
   // Refresh on tab focus / visibility return so new reviewer comments appear.
   useEffect(() => {
     const onReturn = () => {
       if (document.visibilityState === "visible") {
-        void fetchPayload(selectedLinkId, false);
+        void fetchPayload(selectedReviewerId, false);
       }
     };
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("focus", onReturn);
     return () => {
-      fetchAbortRef.current?.abort();
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
     };
-  }, [fetchPayload, selectedLinkId]);
+  }, [fetchPayload, selectedReviewerId]);
 
   const closeOverlayFilters = useCallback(() => {
     setMobileFiltersOpen(false);
     setSplitFiltersOpen(false);
   }, []);
 
-  const handleSelectLink = useCallback(
-    (linkId: string | "all", focusCommentId?: string) => {
-      setSelectedLinkId(linkId);
+  const handleSelectReviewer = useCallback(
+    (copyId: string | "all", focusCommentId?: string) => {
+      setSelectedReviewerId(copyId);
       setActiveId(focusCommentId ?? null);
+      setConfirmDeleteCopyId(null);
       closeOverlayFilters();
       setActionError(null);
-      void fetchPayload(linkId, true);
+      void fetchPayload(copyId, true);
     },
     [closeOverlayFilters, fetchPayload],
   );
@@ -663,7 +684,7 @@ export function FeedbackPageClient({
     [patchLocalComment, statusFilter],
   );
 
-  const handleDelete = useCallback(
+  const handleDeleteComment = useCallback(
     async (commentId: string) => {
       setActionError(null);
       try {
@@ -675,26 +696,63 @@ export function FeedbackPageClient({
           setActionError(body?.error ?? "Could not delete thread.");
           return;
         }
+        const remainingComments = payload.comments.filter(
+          (c) => c.id !== commentId,
+        );
+        const nextPayload = rebuildCounts(payload, remainingComments);
         removeLocalComment(commentId);
         setActiveId((curr) => (curr === commentId ? null : curr));
+        if (
+          selectedReviewerId !== "all" &&
+          !nextPayload.reviewers.some((r) => r.id === selectedReviewerId)
+        ) {
+          setConfirmDeleteCopyId(null);
+          void fetchPayload(undefined, true, { syncDefaultSelection: true });
+        }
       } catch {
         setActionError("Network error while deleting thread.");
       }
     },
-    [removeLocalComment],
+    [fetchPayload, payload, removeLocalComment, selectedReviewerId],
   );
 
-  const linkById = useMemo(
-    () => new Map(payload.links.map((l) => [l.id, l])),
-    [payload.links],
+  const handleDeleteReviewerCopy = useCallback(
+    async (copyId: string) => {
+      if (deletingCopyId) return;
+      setDeletingCopyId(copyId);
+      setActionError(null);
+      try {
+        const res = await fetch(`/api/reviewer-copies/${copyId}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          const body = await safeJson<{ error?: string }>(res);
+          setActionError(body?.error ?? "Could not delete reviewer copy.");
+          return;
+        }
+        setConfirmDeleteCopyId(null);
+        setActiveId(null);
+        await fetchPayload(undefined, true, { syncDefaultSelection: true });
+      } catch {
+        setActionError("Network error while deleting reviewer copy.");
+      } finally {
+        setDeletingCopyId(null);
+      }
+    },
+    [deletingCopyId, fetchPayload],
+  );
+
+  const reviewerById = useMemo(
+    () => new Map(payload.reviewers.map((r) => [r.id, r])),
+    [payload.reviewers],
   );
 
   const filteredComments = useMemo(() => {
     return payload.comments.filter((c) => {
-      if (selectedLinkId !== "all" && c.shareLinkId !== selectedLinkId) {
-        return false;
-      }
-      if (selectedAuthorId !== "all" && c.authorId !== selectedAuthorId) {
+      if (
+        selectedReviewerId !== "all" &&
+        c.reviewerCopyId !== selectedReviewerId
+      ) {
         return false;
       }
       if (statusFilter !== "all" && c.status !== statusFilter) {
@@ -702,14 +760,17 @@ export function FeedbackPageClient({
       }
       return true;
     });
-  }, [payload.comments, selectedAuthorId, selectedLinkId, statusFilter]);
+  }, [payload.comments, selectedReviewerId, statusFilter]);
 
   const railThreads = useMemo(
     () =>
       filteredComments.map((c) =>
-        toOwnerRailThread(c, linkById.get(c.shareLinkId)?.revokedAt !== null),
+        toOwnerRailThread(
+          c,
+          reviewerById.get(c.reviewerCopyId)?.linkRevokedAt !== null,
+        ),
       ),
-    [filteredComments, linkById],
+    [filteredComments, reviewerById],
   );
 
   const totalOpen = useMemo(
@@ -721,8 +782,19 @@ export function FeedbackPageClient({
     [payload.comments],
   );
 
+  const selectedReviewer =
+    selectedReviewerId !== "all"
+      ? reviewerById.get(selectedReviewerId) ?? null
+      : null;
+
+  const showingSnapshot =
+    payload.selectedSnapshot !== null &&
+    (selectedReviewerId === "all"
+      ? payload.sharedRevision
+      : payload.selectedSnapshot.id === selectedReviewerId);
+
   const hasNonDefaultFilters =
-    statusFilter !== "open" || selectedAuthorId !== "all";
+    statusFilter !== "open" || selectedReviewerId !== "all";
 
   const filterSidebar = (
     <aside
@@ -761,137 +833,81 @@ export function FeedbackPageClient({
         </div>
       </div>
 
-      {/* Reviewers / Participants */}
+      {/* Reviewers (each backed by their own isolated copy/snapshot) */}
       <div>
         <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
           <Users className="size-3" />
-          <span>Reviewers ({payload.participants.length})</span>
+          <span>Reviewers ({payload.reviewers.length})</span>
         </div>
         <div className="space-y-1">
           <button
             type="button"
-            aria-pressed={selectedAuthorId === "all"}
+            aria-pressed={selectedReviewerId === "all"}
             data-testid="participant-filter-all"
-            onClick={() => {
-              setSelectedAuthorId("all");
-              closeOverlayFilters();
-            }}
+            onClick={() => handleSelectReviewer("all")}
             className={cn(
-              "flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs transition-colors",
-              selectedAuthorId === "all"
+              "flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors",
+              selectedReviewerId === "all"
                 ? "bg-accent font-medium text-foreground"
                 : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
             )}
           >
-            <span>All reviewers</span>
-            <span className="tabular-nums text-[11px]">
-              {payload.comments.length}
-            </span>
+            <div className="flex items-center justify-between gap-2">
+              <span>All reviewers</span>
+              <span className="tabular-nums text-[11px]">
+                {payload.comments.length}
+              </span>
+            </div>
+            {payload.reviewers.length > 1 && !payload.sharedRevision && (
+              <span className="text-[10px] font-normal text-muted-foreground">
+                Combined feed across copies
+              </span>
+            )}
           </button>
 
-          {payload.participants.map((p) => {
-            const palette = getReviewerPalette(p.authorId);
-            const isSelected = selectedAuthorId === p.authorId;
+          {payload.reviewers.map((r) => {
+            const palette = getReviewerPalette(r.id);
+            const isSelected = selectedReviewerId === r.id;
             return (
               <button
-                key={p.authorId}
+                key={r.id}
                 type="button"
                 aria-pressed={isSelected}
-                data-testid={`participant-filter-${p.authorId}`}
-                data-participant-name={p.authorName}
-                data-author-id={p.authorId}
-                onClick={() => {
-                  setSelectedAuthorId(p.authorId);
-                  closeOverlayFilters();
-                }}
+                data-testid={`participant-filter-${r.id}`}
+                data-participant-name={r.reviewerName}
+                data-copy-id={r.id}
+                onClick={() => handleSelectReviewer(r.id)}
                 className={cn(
-                  "flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-xs transition-colors",
+                  "flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2.5 py-2 text-left text-xs transition-colors",
                   isSelected
                     ? "bg-accent font-medium text-foreground"
                     : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
                 )}
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    aria-hidden="true"
-                    className={cn("size-2 shrink-0 rounded-full", palette.dot)}
-                  />
-                  <span className="truncate">{p.authorName}</span>
-                </span>
-                <span className="shrink-0 tabular-nums text-[11px]">
-                  {p.openCount}
-                  {p.resolvedCount > 0 ? `/${p.openCount + p.resolvedCount}` : ""}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* Snapshots / Share links */}
-      <div>
-        <div className="mb-2 flex items-center gap-1.5 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
-          <Lock className="size-3" />
-          <span>Snapshots ({payload.links.length})</span>
-        </div>
-        <div className="space-y-1">
-          <button
-            type="button"
-            aria-pressed={selectedLinkId === "all"}
-            data-testid="snapshot-filter-all"
-            onClick={() => handleSelectLink("all")}
-            className={cn(
-              "flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-1.5 text-xs transition-colors",
-              selectedLinkId === "all"
-                ? "bg-accent font-medium text-foreground"
-                : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-            )}
-          >
-            <span>All snapshots (feed)</span>
-            <span className="tabular-nums text-[11px]">
-              {payload.comments.length}
-            </span>
-          </button>
-
-          {payload.links.map((link) => {
-            const isSelected = selectedLinkId === link.id;
-            const isRevoked = link.revokedAt !== null;
-            const isLocked = link.lockedAt !== null;
-            return (
-              <button
-                key={link.id}
-                type="button"
-                aria-pressed={isSelected}
-                data-testid={`snapshot-filter-${link.id}`}
-                onClick={() => handleSelectLink(link.id)}
-                className={cn(
-                  "flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2.5 py-2 text-left transition-colors",
-                  isSelected
-                    ? "bg-accent text-foreground"
-                    : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
-                )}
-              >
                 <div className="flex items-center justify-between gap-2">
-                  <span
-                    suppressHydrationWarning
-                    className="truncate text-xs font-medium"
-                  >
-                    {link.label || formatDate(link.createdAt)}
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={cn("size-2 shrink-0 rounded-full", palette.dot)}
+                    />
+                    <span className="truncate">{r.reviewerName}</span>
                   </span>
                   <span className="shrink-0 tabular-nums text-[11px]">
-                    {link.openCount}
+                    {r.openCount}
+                    {r.resolvedCount > 0
+                      ? `/${r.openCount + r.resolvedCount}`
+                      : ""}
                   </span>
                 </div>
-                <span
-                  suppressHydrationWarning
-                  className="text-[10px] text-muted-foreground"
-                >
-                  {isLocked
-                    ? `Locked ${formatDate(link.lockedAt!)}${isRevoked ? " · Revoked" : ""}`
-                    : isRevoked
-                      ? `${formatDate(link.createdAt)} · Revoked`
-                      : `${formatDate(link.createdAt)} · Live`}
-                </span>
+                {r.lockedAt && (
+                  <span
+                    suppressHydrationWarning
+                    className="pl-4 text-[10px] font-normal text-muted-foreground"
+                  >
+                    Locked {formatDate(r.lockedAt)}
+                    {r.linkRevokedAt ? " · Revoked" : ""}
+                  </span>
+                )}
               </button>
             );
           })}
@@ -899,14 +915,6 @@ export function FeedbackPageClient({
       </div>
     </aside>
   );
-
-  const selectedLink =
-    selectedLinkId !== "all" ? linkById.get(selectedLinkId) ?? null : null;
-
-  const showingSnapshot =
-    selectedLinkId !== "all" &&
-    payload.selectedSnapshot !== null &&
-    payload.selectedSnapshot.id === selectedLinkId;
 
   const showSaveStatus = showEditorPane || saveStatus !== "saved";
 
@@ -938,8 +946,8 @@ export function FeedbackPageClient({
               isDesktopSplit ? "max-xl:hidden" : "max-md:hidden",
             )}
           >
-            {totalOpen} open · {payload.participants.length}{" "}
-            {payload.participants.length === 1 ? "reviewer" : "reviewers"}
+            {totalOpen} open · {payload.reviewers.length}{" "}
+            {payload.reviewers.length === 1 ? "reviewer" : "reviewers"}
           </span>
 
           {showSaveStatus && (
@@ -953,7 +961,6 @@ export function FeedbackPageClient({
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          {/* Desktop view mode toggle: Reviewer only vs Side by side */}
           {!compact && (
             <div
               role="group"
@@ -994,7 +1001,6 @@ export function FeedbackPageClient({
             </div>
           )}
 
-          {/* Desktop side-by-side utilities: scroll sync + overlay filters */}
           {isDesktopSplit && (
             <>
               <button
@@ -1029,7 +1035,7 @@ export function FeedbackPageClient({
                 data-testid="feedback-filters-toggle"
                 onClick={() => setSplitFiltersOpen((v) => !v)}
                 aria-label="Toggle filters"
-                title="Filter by status, reviewer, or snapshot"
+                title="Filter by status or reviewer"
                 className={cn(
                   "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors",
                   splitFiltersOpen
@@ -1049,7 +1055,6 @@ export function FeedbackPageClient({
             </>
           )}
 
-          {/* Mobile review utilities */}
           {compact && showReviewPane && (
             <button
               type="button"
@@ -1086,9 +1091,7 @@ export function FeedbackPageClient({
           <FeedbackExportControl
             documentTitle={payload.documentTitle}
             comments={payload.comments}
-            links={payload.links}
-            selectedLinkId={selectedLinkId}
-            selectedAuthorId={selectedAuthorId}
+            selectedCopyId={selectedReviewerId}
             compact={compact}
             isDesktopSplit={isDesktopSplit}
           />
@@ -1100,7 +1103,7 @@ export function FeedbackPageClient({
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#129472] px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
           >
             <Link2 className="size-3.5" />
-            <span className="max-sm:hidden">Share links</span>
+            <span className="max-sm:hidden">Share link</span>
           </button>
         </div>
       </header>
@@ -1190,7 +1193,6 @@ export function FeedbackPageClient({
 
       {/* Body */}
       <div className="relative flex min-h-0 flex-1">
-        {/* Overlay backdrop for collapsible filters in split/mobile modes */}
         {filtersAsOverlay && showFilters && (
           <div
             aria-hidden="true"
@@ -1199,7 +1201,6 @@ export function FeedbackPageClient({
           />
         )}
 
-        {/* Filter sidebar */}
         {showFilters && (
           <div
             className={cn(
@@ -1225,7 +1226,7 @@ export function FeedbackPageClient({
           </div>
         )}
 
-        {/* Left pane: Active live document editor (reuses shared WaleDocumentPaper) */}
+        {/* Left pane: Active live document editor */}
         <div
           ref={editorCanvasRef}
           data-testid="feedback-editor-canvas"
@@ -1271,7 +1272,7 @@ export function FeedbackPageClient({
           </div>
         </div>
 
-        {/* Right (or full) pane: Reviewer feedback snapshot & comments */}
+        {/* Right (or full) pane: Reviewer feedback copy & comments */}
         <div
           ref={reviewCanvasRef}
           data-testid="feedback-main-canvas"
@@ -1287,29 +1288,80 @@ export function FeedbackPageClient({
           )}
           onClick={() => setActiveId(null)}
         >
-          {payload.links.length === 0 ? (
-            <div className="mx-auto flex max-w-md flex-col items-center justify-center py-20 text-center">
-              <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-[#EEF2FF] text-[#4F46E5]">
-                <Users className="size-5" />
-              </div>
-              <h2 className="text-base font-semibold text-foreground">
-                No review links yet
-              </h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                Share a read-only link for this article with reviewers. It stays
-                live until the first comment locks it in place, and all
-                reviewers&rsquo; notes appear here for you to review.
-              </p>
-              <button
-                type="button"
-                onClick={() => setShareModalOpen(true)}
-                className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#129472] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90"
+          {payload.reviewers.length === 0 ? (
+            payload.activeLink ? (
+              <div
+                data-testid="feedback-live-unlocked-state"
+                className="mx-auto flex max-w-md flex-col items-center justify-center py-20 text-center"
               >
-                <Link2 className="size-3.5" />
-                Create review link
-              </button>
-            </div>
-          ) : loadingSnapshot ? (
+                <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                  <Link2 className="size-5" />
+                </div>
+                <h2 className="text-base font-semibold text-foreground">
+                  Live review link — waiting for feedback
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                  Each reviewer who opens your link sees the latest saved draft
+                  and gets their own private copy locked on their first comment.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShareModalOpen(true)}
+                  className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-3.5 py-2 text-xs font-medium text-foreground hover:bg-accent"
+                >
+                  <Link2 className="size-3.5" />
+                  Copy review link
+                </button>
+              </div>
+            ) : payload.hasRevokedLink ? (
+              <div
+                data-testid="feedback-revoked-unlocked-state"
+                className="mx-auto flex max-w-md flex-col items-center justify-center py-20 text-center"
+              >
+                <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
+                  <Link2 className="size-5" />
+                </div>
+                <h2 className="text-base font-semibold text-foreground">
+                  Revoked before feedback
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                  Your review link was revoked before any reviewer commented, so
+                  no copies were locked.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShareModalOpen(true)}
+                  className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#129472] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90"
+                >
+                  <Link2 className="size-3.5" />
+                  Create new review link
+                </button>
+              </div>
+            ) : (
+              <div className="mx-auto flex max-w-md flex-col items-center justify-center py-20 text-center">
+                <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-[#EEF2FF] text-[#4F46E5]">
+                  <Users className="size-5" />
+                </div>
+                <h2 className="text-base font-semibold text-foreground">
+                  No review link yet
+                </h2>
+                <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
+                  Create one review link to share with a person or a group. Each
+                  reviewer gets their own isolated copy that locks on their
+                  first comment, and all feedback appears here.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShareModalOpen(true)}
+                  className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#129472] px-3.5 py-2 text-xs font-medium text-white hover:opacity-90"
+                >
+                  <Link2 className="size-3.5" />
+                  Create review link
+                </button>
+              </div>
+            )
+          ) : loadingSnapshot ||
+            (selectedReviewerId !== "all" && !showingSnapshot) ? (
             <div className="py-16 text-center text-xs text-muted-foreground">
               Loading snapshot…
             </div>
@@ -1323,33 +1375,91 @@ export function FeedbackPageClient({
               >
                 <div className="flex items-center gap-2">
                   <Lock className="size-3.5" />
-                  <span>
-                    Snapshot:{" "}
-                    <strong
-                      suppressHydrationWarning
-                      className="font-medium text-foreground"
-                    >
-                      {payload.selectedSnapshot.label ||
-                        formatDate(payload.selectedSnapshot.lockedAt)}
-                    </strong>
-                    {payload.selectedSnapshot.revokedAt ? " (Revoked)" : ""}
-                  </span>
+                  {selectedReviewer ? (
+                    <span>
+                      Copy for{" "}
+                      <strong className="font-medium text-foreground">
+                        {selectedReviewer.reviewerName}
+                      </strong>
+                      {selectedReviewer.lockedAt && (
+                        <span suppressHydrationWarning>
+                          {" "}
+                          · Locked {formatDate(selectedReviewer.lockedAt)}
+                        </span>
+                      )}
+                      {selectedReviewer.linkRevokedAt ? " (Revoked)" : ""}
+                    </span>
+                  ) : (
+                    <span>
+                      Shared draft revision ·{" "}
+                      <strong className="font-medium text-foreground">
+                        {payload.reviewers.length}{" "}
+                        {payload.reviewers.length === 1
+                          ? "reviewer"
+                          : "reviewers"}
+                      </strong>
+                    </span>
+                  )}
                 </div>
-                <span>
-                  Showing {railThreads.length}{" "}
-                  {railThreads.length === 1 ? "comment" : "comments"}
-                  {selectedAuthorId !== "all"
-                    ? ` from ${
-                        payload.participants.find(
-                          (p) => p.authorId === selectedAuthorId,
-                        )?.authorName ?? "reviewer"
-                      }`
-                    : ""}
-                </span>
+
+                <div className="flex items-center gap-3">
+                  <span>
+                    Showing {railThreads.length}{" "}
+                    {railThreads.length === 1 ? "comment" : "comments"}
+                  </span>
+
+                  {selectedReviewer &&
+                    (confirmDeleteCopyId === selectedReviewer.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          data-testid="delete-reviewer-copy-confirm"
+                          disabled={deletingCopyId === selectedReviewer.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDeleteReviewerCopy(selectedReviewer.id);
+                          }}
+                          className="cursor-pointer rounded-md bg-[#D44466] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#B83252] disabled:opacity-50"
+                        >
+                          {deletingCopyId === selectedReviewer.id
+                            ? "Deleting…"
+                            : "Confirm delete"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteCopyId(null);
+                          }}
+                          className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        data-testid="delete-reviewer-copy-button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setConfirmDeleteCopyId(selectedReviewer.id);
+                        }}
+                        title={`Delete ${selectedReviewer.reviewerName}’s review copy and comments`}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466]"
+                      >
+                        <Trash2 className="size-3" />
+                        <span>Delete review</span>
+                      </button>
+                    ))}
+                </div>
               </div>
 
               <ReadOnlyFeedbackPaper
-                snapshotKey={`${payload.selectedSnapshot.id}:${payload.selectedSnapshot.sourceRev}`}
+                snapshotKey={
+                  selectedReviewerId === "all" && payload.sharedRevision
+                    ? `shared:${payload.selectedSnapshot.sourceRev}`
+                    : `${payload.selectedSnapshot.id}:${payload.selectedSnapshot.sourceRev}`
+                }
                 doc={payload.selectedSnapshot.snapshotDoc}
                 mode="owner"
                 compact={compact}
@@ -1368,41 +1478,22 @@ export function FeedbackPageClient({
                 onEditMessage={handleEditMessage}
                 onResolve={(id) => handleUpdateStatus(id, "resolved")}
                 onReopen={(id) => handleUpdateStatus(id, "open")}
-                onDelete={handleDelete}
+                onDelete={handleDeleteComment}
                 canvasRef={reviewCanvasRef}
               />
             </div>
-          ) : selectedLink && selectedLink.lockedAt === null ? (
-            <div
-              data-testid={
-                selectedLink.revokedAt
-                  ? "feedback-revoked-unlocked-state"
-                  : "feedback-live-unlocked-state"
-              }
-              className="mx-auto flex max-w-md flex-col items-center justify-center py-20 text-center"
-            >
-              <div className="mb-3 flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground">
-                <Link2 className="size-5" />
-              </div>
-              <h2 className="text-base font-semibold text-foreground">
-                {selectedLink.revokedAt
-                  ? "Revoked before feedback"
-                  : "Live review link — waiting for feedback"}
-              </h2>
-              <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">
-                {selectedLink.revokedAt
-                  ? "This link was revoked before any reviewer commented, so no snapshot was locked."
-                  : "Reviewers see your latest saved draft whenever they open this link. The snapshot locks automatically once someone posts the first comment."}
-              </p>
-            </div>
           ) : (
-            /* All snapshots cross-link inbox feed */
-            <div className="mx-auto max-w-2xl space-y-3">
+            /* Cross-copy inbox feed when reviewers commented on different draft revisions */
+            <div
+              data-testid="feedback-cross-copy-feed"
+              className="mx-auto max-w-2xl space-y-3"
+            >
               <div className="mb-3 flex items-center justify-between text-xs text-muted-foreground">
                 <span>
-                  All snapshots · {filteredComments.length}{" "}
+                  All reviewers · {filteredComments.length}{" "}
                   {filteredComments.length === 1 ? "comment" : "comments"}
                 </span>
+                <span>Reviewers commented on different draft revisions</span>
               </div>
 
               {filteredComments.length === 0 ? (
@@ -1411,30 +1502,35 @@ export function FeedbackPageClient({
                 </p>
               ) : (
                 filteredComments.map((comment) => {
-                  const link = linkById.get(comment.shareLinkId);
+                  const reviewer = reviewerById.get(comment.reviewerCopyId);
                   const thread = toOwnerRailThread(
                     comment,
-                    link?.revokedAt !== null,
+                    reviewer?.linkRevokedAt !== null,
                   );
                   return (
                     <div key={comment.id} className="space-y-1.5">
                       <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
                         <span suppressHydrationWarning>
-                          {link?.label ||
-                            (link
-                              ? `Snapshot · ${formatDate(link.createdAt)}`
-                              : "Snapshot")}
-                          {link?.revokedAt ? " (Revoked)" : ""}
+                          {reviewer?.reviewerName ?? comment.authorName}
+                          {reviewer?.lockedAt
+                            ? ` · Locked ${formatDate(reviewer.lockedAt)}`
+                            : ""}
+                          {reviewer?.linkRevokedAt ? " (Revoked)" : ""}
                         </span>
                         <button
                           type="button"
-                          onClick={() =>
-                            handleSelectLink(comment.shareLinkId, comment.id)
-                          }
+                          data-testid={`view-in-copy-${comment.id}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectReviewer(
+                              comment.reviewerCopyId,
+                              comment.id,
+                            );
+                          }}
                           className="inline-flex cursor-pointer items-center gap-1 font-medium text-[#4F46E5] hover:underline"
                         >
                           <Eye className="size-3" />
-                          View in snapshot
+                          View in copy
                         </button>
                       </div>
                       <FeedbackThreadCard
@@ -1453,7 +1549,7 @@ export function FeedbackPageClient({
                           handleUpdateStatus(comment.id, "resolved")
                         }
                         onReopen={() => handleUpdateStatus(comment.id, "open")}
-                        onDelete={() => handleDelete(comment.id)}
+                        onDelete={() => handleDeleteComment(comment.id)}
                       />
                     </div>
                   );
@@ -1476,7 +1572,7 @@ export function FeedbackPageClient({
           onBeforeCreate={handleBeforeCreateShareLink}
           onClose={() => {
             setShareModalOpen(false);
-            void fetchPayload(selectedLinkId, false);
+            void fetchPayload(selectedReviewerId, false);
           }}
         />
       )}
@@ -1484,72 +1580,54 @@ export function FeedbackPageClient({
   );
 }
 
-/** Recomputes link & participant counts locally after an owner status/delete mutation. */
+/** Recomputes reviewer counts & sharedRevision locally after an owner mutation. */
 function rebuildCounts(
   prev: DocumentFeedbackPayload,
   nextComments: FeedbackComment[],
 ): DocumentFeedbackPayload {
-  const openByLink = new Map<string, number>();
-  const resolvedByLink = new Map<string, number>();
-  const authorsByLink = new Map<string, Set<string>>();
-  const participantMap = new Map<
-    string,
-    {
-      authorId: string;
-      authorName: string;
-      openCount: number;
-      resolvedCount: number;
-      latestAt: string;
-    }
-  >();
+  const openByCopy = new Map<string, number>();
+  const resolvedByCopy = new Map<string, number>();
+  const latestByCopy = new Map<string, string>();
 
   for (const c of nextComments) {
-    const isOpen = c.status === "open";
-    if (isOpen) {
-      openByLink.set(c.shareLinkId, (openByLink.get(c.shareLinkId) ?? 0) + 1);
-    } else {
-      resolvedByLink.set(
-        c.shareLinkId,
-        (resolvedByLink.get(c.shareLinkId) ?? 0) + 1,
+    if (c.status === "open") {
+      openByCopy.set(
+        c.reviewerCopyId,
+        (openByCopy.get(c.reviewerCopyId) ?? 0) + 1,
+      );
+    } else if (c.status === "resolved") {
+      resolvedByCopy.set(
+        c.reviewerCopyId,
+        (resolvedByCopy.get(c.reviewerCopyId) ?? 0) + 1,
       );
     }
-    let set = authorsByLink.get(c.shareLinkId);
-    if (!set) {
-      set = new Set();
-      authorsByLink.set(c.shareLinkId, set);
-    }
-    set.add(c.authorId);
-
-    const existing = participantMap.get(c.authorId);
-    if (!existing) {
-      participantMap.set(c.authorId, {
-        authorId: c.authorId,
-        authorName: c.authorName,
-        openCount: isOpen ? 1 : 0,
-        resolvedCount: isOpen ? 0 : 1,
-        latestAt: c.updatedAt,
-      });
-    } else {
-      if (isOpen) existing.openCount += 1;
-      else existing.resolvedCount += 1;
-      if (c.updatedAt >= existing.latestAt) {
-        existing.latestAt = c.updatedAt;
-        existing.authorName = c.authorName;
-      }
+    const existingLatest = latestByCopy.get(c.reviewerCopyId);
+    if (!existingLatest || c.updatedAt > existingLatest) {
+      latestByCopy.set(c.reviewerCopyId, c.updatedAt);
     }
   }
+
+  const nextReviewers: ReviewerCopySummary[] = prev.reviewers
+    .map((r) => ({
+      ...r,
+      openCount: openByCopy.get(r.id) ?? 0,
+      resolvedCount: resolvedByCopy.get(r.id) ?? 0,
+      latestAt: latestByCopy.get(r.id) ?? r.latestAt,
+    }))
+    .filter((r) => r.openCount + r.resolvedCount > 0)
+    .sort((a, b) => b.latestAt.localeCompare(a.latestAt));
+
+  const distinctRevs = new Set(
+    nextReviewers
+      .map((r) => r.sourceRev)
+      .filter((rev): rev is string => typeof rev === "string" && rev.length > 0),
+  );
+  const sharedRevision = nextReviewers.length > 0 && distinctRevs.size === 1;
 
   return {
     ...prev,
     comments: nextComments,
-    links: prev.links.map((l) => ({
-      ...l,
-      openCount: openByLink.get(l.id) ?? 0,
-      resolvedCount: resolvedByLink.get(l.id) ?? 0,
-      participantCount: authorsByLink.get(l.id)?.size ?? 0,
-    })),
-    participants: Array.from(participantMap.values()).sort((a, b) =>
-      b.latestAt.localeCompare(a.latestAt),
-    ),
+    reviewers: nextReviewers,
+    sharedRevision,
   };
 }

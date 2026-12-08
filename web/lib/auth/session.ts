@@ -18,6 +18,9 @@ export const SHARE_TOKEN_RE = /^([A-Za-z0-9_-]{12})\.([A-Za-z0-9_-]{24})$/;
 /** Exact shape of a feedback comment ID (`rc_` + 8..36 base64url chars). */
 export const FEEDBACK_COMMENT_ID_RE = /^rc_[A-Za-z0-9_-]{8,36}$/;
 
+/** Exact shape of a reviewer copy ID (`cp_` + 8..36 base64url chars). */
+export const REVIEWER_COPY_ID_RE = /^cp_[A-Za-z0-9_-]{8,36}$/;
+
 /** Minimum byte length required for AUTH_SECRET so we never sign with a weak key. */
 const MIN_AUTH_SECRET_BYTES = 32;
 

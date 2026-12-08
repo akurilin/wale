@@ -2,7 +2,7 @@ import { z } from "zod";
 import { shareJson, withShareToken } from "@/lib/share/server";
 import {
   createReviewerComment,
-  getEffectiveShareLinkState,
+  getEffectiveReviewerCopyState,
   listReviewerComments,
 } from "@/lib/share/storage";
 import { MAX_ANCHOR_SEGMENTS, MAX_MESSAGE_LENGTH } from "@/lib/share/types";
@@ -23,18 +23,16 @@ const createCommentSchema = z.object({
 });
 
 /**
- * Returns ONLY the calling reviewer's own isolated threads on this share link
- * plus the effective `revision` and `lockedAt` so stale tabs know when to
- * refresh. Unidentified visitors receive empty thread lists (zero leakage).
+ * Returns ONLY the calling reviewer's own isolated threads on their reviewer
+ * copy plus their effective `revision` and `lockedAt` so stale tabs know when
+ * to refresh. Unidentified visitors receive empty thread lists (zero leakage).
  */
 export const GET = withShareToken(async ({ link, reviewer }) => {
   try {
-    const [effectiveState, comments] = await Promise.all([
-      getEffectiveShareLinkState(link),
-      reviewer
-        ? listReviewerComments(link.id, reviewer.reviewerId)
-        : Promise.resolve({ open: [], resolved: [] }),
-    ]);
+    const effectiveState = await getEffectiveReviewerCopyState(
+      link,
+      reviewer?.reviewerId,
+    );
 
     if (!effectiveState) {
       return shareJson(
@@ -46,10 +44,15 @@ export const GET = withShareToken(async ({ link, reviewer }) => {
       );
     }
 
+    const comments = effectiveState.copyId
+      ? await listReviewerComments(effectiveState.copyId)
+      : { open: [], resolved: [] };
+
     return shareJson({
       ...comments,
       revision: effectiveState.revision,
       lockedAt: effectiveState.lockedAt,
+      reviewerName: effectiveState.reviewerName,
     });
   } catch {
     return shareJson(
@@ -60,14 +63,17 @@ export const GET = withShareToken(async ({ link, reviewer }) => {
 });
 
 /**
- * Creates a new reviewer-isolated comment. Locks an unlocked link atomically
- * on the first valid comment and returns 409 if the reviewer is viewing a
- * stale revision.
+ * Creates a new reviewer-isolated comment. Locks the calling reviewer's own
+ * copy atomically on their first valid comment and returns 409 if the reviewer
+ * is viewing a stale revision.
  */
 export const POST = withShareToken(async ({ req, link, reviewer }) => {
   if (!reviewer) {
     return shareJson(
-      { error: "Please enter your name before commenting." },
+      {
+        error: "Please enter your name before commenting.",
+        code: "identity_required",
+      },
       { status: 401 },
     );
   }
@@ -91,7 +97,6 @@ export const POST = withShareToken(async ({ req, link, reviewer }) => {
     const result = await createReviewerComment({
       shareLinkId: link.id,
       reviewerId: reviewer.reviewerId,
-      reviewerName: reviewer.name,
       segments: parsed.data.segments,
       message: parsed.data.message,
       expectedRevision: parsed.data.expectedRevision,

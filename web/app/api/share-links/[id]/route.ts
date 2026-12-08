@@ -3,30 +3,28 @@ import { z } from "zod";
 import { withAuth } from "@/lib/auth/server";
 import {
   deleteShareLink,
+  getDocumentShareState,
   isValidShareLinkId,
-  updateShareLink,
+  revokeShareLink,
 } from "@/lib/share/storage";
-import { MAX_LINK_LABEL_LENGTH } from "@/lib/share/types";
 
 type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
-const patchShareLinkSchema = z
-  .object({
-    label: z.string().max(MAX_LINK_LABEL_LENGTH).optional(),
-    revoke: z.literal(true).optional(),
-  })
-  .refine((data) => data.label !== undefined || data.revoke === true, {
-    message: "Provide label or revoke.",
-  });
+const patchShareLinkSchema = z.object({
+  revoke: z.literal(true),
+});
 
-/** Renames a share link's private label and/or permanently revokes access. */
+/** Permanently revokes a share link while preserving collected reviewer feedback. */
 export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
   const { id } = await context.params;
 
   if (!isValidShareLinkId(id)) {
-    return NextResponse.json({ error: "Invalid share link id." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid share link id." },
+      { status: 400 },
+    );
   }
 
   let rawBody: unknown;
@@ -45,31 +43,35 @@ export const PATCH = withAuth(async (req: Request, context: RouteContext) => {
   }
 
   try {
-    const link = await updateShareLink(id, parsed.data);
+    const link = await revokeShareLink(id);
     if (!link) {
       return NextResponse.json(
         { error: "Share link not found." },
         { status: 404 },
       );
     }
+    const state = await getDocumentShareState(link.documentId);
     return NextResponse.json(
-      { link },
+      { link, state },
       { headers: { "cache-control": "no-store" } },
     );
   } catch {
     return NextResponse.json(
-      { error: "Failed to update share link." },
+      { error: "Failed to revoke share link." },
       { status: 500 },
     );
   }
 });
 
-/** Permanently deletes a share link, its frozen snapshot, and its comments. */
+/** Permanently deletes a share link and cascades deletion of its reviewer copies. */
 export const DELETE = withAuth(async (_req: Request, context: RouteContext) => {
   const { id } = await context.params;
 
   if (!isValidShareLinkId(id)) {
-    return NextResponse.json({ error: "Invalid share link id." }, { status: 400 });
+    return NextResponse.json(
+      { error: "Invalid share link id." },
+      { status: 400 },
+    );
   }
 
   try {

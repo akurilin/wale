@@ -1,15 +1,12 @@
-import type { FeedbackComment, ShareLinkSummary } from "./types";
+import type { FeedbackComment } from "./types";
 
 const MAX_EXPORT_QUOTE_CHARS = 280;
 
 export type FormatFeedbackExportInput = {
   documentTitle: string;
   comments: FeedbackComment[];
-  links: ShareLinkSummary[];
-  /** Currently selected snapshot link id, or "all" for cross-snapshot view. */
-  selectedLinkId: string | "all";
-  /** Target reviewer authorId, or "all" to export all reviewers in scope. */
-  authorId: string | "all";
+  /** Target reviewer copy ID, or "all" to export all reviewers. */
+  copyId: string | "all";
   /** Whether to include resolved threads (defaults to true). */
   includeResolved?: boolean;
 };
@@ -48,22 +45,10 @@ function formatCountSummary(total: number, resolved: number): string {
   return `${total} ${unit}, ${resolved} resolved`;
 }
 
-function getLinkLabel(link: ShareLinkSummary | undefined): string {
-  if (!link) return "";
-  return link.label.trim();
-}
-
 function compareCommentsInDocumentOrder(
   a: FeedbackComment,
   b: FeedbackComment,
-  linkOrderById: Map<string, number>,
 ): number {
-  if (a.shareLinkId !== b.shareLinkId) {
-    const orderA = linkOrderById.get(a.shareLinkId) ?? Number.MAX_SAFE_INTEGER;
-    const orderB = linkOrderById.get(b.shareLinkId) ?? Number.MAX_SAFE_INTEGER;
-    if (orderA !== orderB) return orderA - orderB;
-  }
-
   const segA = a.anchor.segments[0];
   const segB = b.anchor.segments[0];
   const blockA = segA?.blockIndex ?? Number.MAX_SAFE_INTEGER;
@@ -79,16 +64,9 @@ function compareCommentsInDocumentOrder(
   return a.id.localeCompare(b.id);
 }
 
-function formatThreadBlock(
-  comment: FeedbackComment,
-  index: number,
-  snapshotLabel?: string,
-): string {
+function formatThreadBlock(comment: FeedbackComment, index: number): string {
   const quote = cleanQuote(comment.quotedText);
-  const tags: string[] = [];
-  if (snapshotLabel) tags.push(snapshotLabel);
-  if (comment.status === "resolved") tags.push("Resolved");
-  const tagSuffix = tags.length > 0 ? ` [${tags.join(" · ")}]` : "";
+  const tagSuffix = comment.status === "resolved" ? " [Resolved]" : "";
 
   const heading = quote
     ? `${index}. "${quote}"${tagSuffix}`
@@ -113,28 +91,13 @@ function formatThreadBlock(
 export function formatFeedbackExport({
   documentTitle,
   comments,
-  links,
-  selectedLinkId,
-  authorId,
+  copyId,
   includeResolved = true,
 }: FormatFeedbackExportInput): FormatFeedbackExportResult {
-  const linkById = new Map(links.map((l) => [l.id, l]));
-
-  // Chronological snapshot ordering (oldest -> newest) when exporting across snapshots.
-  const chronologicalLinks = [...links].sort((a, b) =>
-    a.createdAt.localeCompare(b.createdAt),
-  );
-  const linkOrderById = new Map(
-    chronologicalLinks.map((l, idx) => [l.id, idx]),
-  );
-
   const matching = comments
     .filter((c) => {
       if (c.status === "deleted") return false;
-      if (selectedLinkId !== "all" && c.shareLinkId !== selectedLinkId) {
-        return false;
-      }
-      if (authorId !== "all" && c.authorId !== authorId) {
+      if (copyId !== "all" && c.reviewerCopyId !== copyId) {
         return false;
       }
       if (!includeResolved && c.status === "resolved") {
@@ -142,7 +105,7 @@ export function formatFeedbackExport({
       }
       return true;
     })
-    .sort((a, b) => compareCommentsInDocumentOrder(a, b, linkOrderById));
+    .sort(compareCommentsInDocumentOrder);
 
   if (matching.length === 0) {
     return {
@@ -160,61 +123,47 @@ export function formatFeedbackExport({
   let replyCount = 0;
   const byReviewer = new Map<
     string,
-    { authorId: string; authorName: string; comments: FeedbackComment[] }
+    { copyId: string; reviewerName: string; comments: FeedbackComment[] }
   >();
-  const distinctSnapshots = new Set<string>();
 
   for (const c of matching) {
     if (c.status === "resolved") resolvedCount += 1;
     else openCount += 1;
-    distinctSnapshots.add(c.shareLinkId);
 
     for (const msg of c.messages) {
       if (msg.authorType === "owner") replyCount += 1;
     }
 
-    const group = byReviewer.get(c.authorId);
+    const group = byReviewer.get(c.reviewerCopyId);
     if (!group) {
-      byReviewer.set(c.authorId, {
-        authorId: c.authorId,
-        authorName: c.authorName,
+      byReviewer.set(c.reviewerCopyId, {
+        copyId: c.reviewerCopyId,
+        reviewerName: c.authorName,
         comments: [c],
       });
     } else {
       group.comments.push(c);
-      group.authorName = c.authorName;
+      group.reviewerName = c.authorName;
     }
   }
 
   const reviewerGroups = Array.from(byReviewer.values());
-  const reviewerNames = reviewerGroups.map((g) => g.authorName);
+  const reviewerNames = reviewerGroups.map((g) => g.reviewerName);
 
-  const selectedLink =
-    selectedLinkId !== "all" ? linkById.get(selectedLinkId) : undefined;
-  const selectedLabel = getLinkLabel(selectedLink);
-  const showPerThreadSnapshot =
-    selectedLinkId === "all" && distinctSnapshots.size > 1;
-
-  const titleLine = selectedLabel
-    ? `Feedback on "${documentTitle}" (${selectedLabel})`
-    : `Feedback on "${documentTitle}"`;
-
+  const titleLine = `Feedback on "${documentTitle}"`;
   const countSummary = formatCountSummary(matching.length, resolvedCount);
   const subtitleLine =
     reviewerGroups.length === 1
-      ? `Reviewer: ${reviewerGroups[0].authorName} (${countSummary})`
+      ? `Reviewer: ${reviewerGroups[0].reviewerName} (${countSummary})`
       : `Reviewers: ${reviewerNames.join(", ")} (${countSummary})`;
 
   const sections: string[] = [`${titleLine}\n${subtitleLine}`];
 
   if (reviewerGroups.length === 1) {
     const onlyGroup = reviewerGroups[0];
-    const blocks = onlyGroup.comments.map((comment, idx) => {
-      const snapLabel = showPerThreadSnapshot
-        ? getLinkLabel(linkById.get(comment.shareLinkId)) || undefined
-        : undefined;
-      return formatThreadBlock(comment, idx + 1, snapLabel);
-    });
+    const blocks = onlyGroup.comments.map((comment, idx) =>
+      formatThreadBlock(comment, idx + 1),
+    );
     sections.push(...blocks);
   } else {
     for (const group of reviewerGroups) {
@@ -225,14 +174,11 @@ export function formatFeedbackExport({
         group.comments.length,
         groupResolved,
       );
-      const blocks = group.comments.map((comment, idx) => {
-        const snapLabel = showPerThreadSnapshot
-          ? getLinkLabel(linkById.get(comment.shareLinkId)) || undefined
-          : undefined;
-        return formatThreadBlock(comment, idx + 1, snapLabel);
-      });
+      const blocks = group.comments.map((comment, idx) =>
+        formatThreadBlock(comment, idx + 1),
+      );
       sections.push(
-        `--- ${group.authorName} (${groupSummary}) ---\n\n${blocks.join("\n\n")}`,
+        `--- ${group.reviewerName} (${groupSummary}) ---\n\n${blocks.join("\n\n")}`,
       );
     }
   }

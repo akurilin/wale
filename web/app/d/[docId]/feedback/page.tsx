@@ -6,7 +6,7 @@ import {
 } from "@/lib/document/storage";
 import { docPath, feedbackPath } from "@/lib/routes";
 import {
-  isValidShareLinkId,
+  isValidReviewerCopyId,
   readDocumentFeedbackPayload,
 } from "@/lib/share/storage";
 import { FeedbackPageClient } from "./feedback-page-client";
@@ -25,9 +25,8 @@ export const dynamic = "force-dynamic";
 
 /**
  * Dedicated owner-only feedback review page for a specific article.
- * Aggregates comments across all isolated reviewers and frozen snapshots so the
- * owner can filter by participant, inspect original frozen context, reply
- * privately to each reviewer, and resolve threads.
+ * Aggregates comments across all isolated reviewer copies so the owner can
+ * inspect each reviewer's locked snapshot, reply privately, and resolve threads.
  */
 export default async function DocumentFeedbackPage({
   params,
@@ -38,26 +37,26 @@ export default async function DocumentFeedbackPage({
 }) {
   const { docId } = await params;
   const query = await searchParams;
-  const linkParam = getSingleParam(query.link);
+  const reviewerParam = getSingleParam(query.reviewer);
 
   await requirePageAuth(
-    feedbackPath(docId, { link: linkParam }),
+    feedbackPath(docId, { reviewer: reviewerParam }),
   );
 
   if (!isValidDocumentId(docId)) {
     notFound();
   }
 
-  let selectedLinkId: string | null | undefined;
-  if (linkParam === "all") {
-    selectedLinkId = null;
-  } else if (linkParam && isValidShareLinkId(linkParam)) {
-    selectedLinkId = linkParam;
+  let selectedCopyId: string | null | undefined;
+  if (reviewerParam === "all") {
+    selectedCopyId = null;
+  } else if (reviewerParam && isValidReviewerCopyId(reviewerParam)) {
+    selectedCopyId = reviewerParam;
   }
 
   const [payload, record] = await Promise.all([
     readDocumentFeedbackPayload(docId, {
-      selectedLinkId,
+      selectedCopyId,
     }),
     readDocumentRecord(docId),
   ]);
@@ -66,10 +65,19 @@ export default async function DocumentFeedbackPage({
   }
 
   const backHref = docPath(docId);
+  const initialSelectedReviewerId: string | "all" =
+    reviewerParam === "all"
+      ? "all"
+      : reviewerParam && payload.reviewers.some((r) => r.id === reviewerParam)
+        ? reviewerParam
+        : payload.reviewers.length === 0 || payload.sharedRevision
+          ? "all"
+          : (payload.selectedSnapshot?.id ?? payload.reviewers[0]?.id ?? "all");
 
   return (
     <FeedbackPageClient
       initialPayload={payload}
+      initialSelectedReviewerId={initialSelectedReviewerId}
       initialDoc={record.value}
       initialRevision={record.revision}
       backHref={backHref}

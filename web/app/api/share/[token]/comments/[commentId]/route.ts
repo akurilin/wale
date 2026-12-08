@@ -55,7 +55,6 @@ export const PATCH = withShareToken<{ token: string; commentId: string }>(
               shareLinkId: link.id,
               commentId: params.commentId,
               reviewerId: reviewer.reviewerId,
-              reviewerName: reviewer.name,
               content: data.message,
             })
           : await editReviewerMessage({

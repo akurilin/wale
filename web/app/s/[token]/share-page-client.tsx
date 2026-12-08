@@ -82,6 +82,7 @@ export function SharePageClient({
   revision,
   initialLockedAt,
   initialReviewerName,
+  suggestedReviewerName,
   initialOpenComments,
   initialResolvedComments,
 }: {
@@ -93,6 +94,7 @@ export function SharePageClient({
   revision: string;
   initialLockedAt: string | null;
   initialReviewerName: string | null;
+  suggestedReviewerName: string;
   initialOpenComments: PublicFeedbackComment[];
   initialResolvedComments: PublicFeedbackComment[];
 }) {
@@ -122,9 +124,13 @@ export function SharePageClient({
   const [identityModalOpen, setIdentityModalOpen] = useState(
     initialReviewerName === null,
   );
-  const [nameInput, setNameInput] = useState(initialReviewerName ?? "");
+  const [nameInput, setNameInput] = useState(suggestedReviewerName);
   const [savingName, setSavingName] = useState(false);
   const [nameError, setNameError] = useState<string | null>(null);
+  const [disambiguatedNotice, setDisambiguatedNotice] = useState<{
+    requestedName: string;
+    assignedName: string;
+  } | null>(null);
 
   const [openComments, setOpenComments] = useState<PublicFeedbackComment[]>(
     initialOpenComments,
@@ -212,6 +218,7 @@ export function SharePageClient({
         resolved?: PublicFeedbackComment[];
         revision?: string;
         lockedAt?: string | null;
+        reviewerName?: string | null;
       }>(res);
       if (seqAtStart !== mutationSeqRef.current) return;
 
@@ -220,10 +227,28 @@ export function SharePageClient({
         return;
       }
 
-      if (body?.lockedAt) {
-        setLockedAt(body.lockedAt);
+      if (body && "lockedAt" in body) {
+        setLockedAt(body.lockedAt ?? null);
       }
-      if (reviewerName) {
+
+      if (body && "reviewerName" in body) {
+        if (body.reviewerName === null && reviewerName !== null) {
+          // Owner deleted this reviewer's copy -> reset local state cleanly.
+          setReviewerName(null);
+          setOpenComments([]);
+          setResolvedComments([]);
+          setActiveId(null);
+          setDraft(null);
+          setIdentityModalOpen(true);
+          return;
+        }
+        if (body.reviewerName && body.reviewerName !== reviewerName) {
+          setReviewerName(body.reviewerName);
+          setNameInput(body.reviewerName);
+        }
+      }
+
+      if (body?.reviewerName || reviewerName) {
         if (Array.isArray(body?.open)) setOpenComments(body.open);
         if (Array.isArray(body?.resolved)) setResolvedComments(body.resolved);
       }
@@ -283,7 +308,11 @@ export function SharePageClient({
         body: JSON.stringify({ name: trimmed }),
       });
       const body = await safeJson<{
-        reviewer?: { name: string };
+        reviewer?: {
+          name: string;
+          requestedName?: string;
+          disambiguated?: boolean;
+        };
         code?: string;
         error?: string;
       }>(res);
@@ -299,12 +328,23 @@ export function SharePageClient({
       const nextName = body.reviewer.name;
       setReviewerName(nextName);
       setNameInput(nextName);
-      setOpenComments((prev) =>
-        prev.map((c) => ({ ...c, authorName: nextName })),
-      );
-      setResolvedComments((prev) =>
-        prev.map((c) => ({ ...c, authorName: nextName })),
-      );
+      if (body.reviewer.disambiguated && body.reviewer.requestedName) {
+        setDisambiguatedNotice({
+          requestedName: body.reviewer.requestedName,
+          assignedName: nextName,
+        });
+      } else {
+        setDisambiguatedNotice(null);
+      }
+      const renameComment = (c: PublicFeedbackComment): PublicFeedbackComment => ({
+        ...c,
+        authorName: nextName,
+        messages: c.messages.map((m) =>
+          m.authorType === "reviewer" ? { ...m, authorName: nextName } : m,
+        ),
+      });
+      setOpenComments((prev) => prev.map(renameComment));
+      setResolvedComments((prev) => prev.map(renameComment));
       setIdentityModalOpen(false);
     } catch {
       setNameError("Network error. Please try again.");
@@ -367,6 +407,10 @@ export function SharePageClient({
         if (res.status === 404 && (!body?.code || body.code === "link_unavailable")) {
           setRevokedNotice(true);
           setDraft(null);
+          return false;
+        }
+        if (res.status === 401 && body?.code === "identity_required") {
+          setIdentityModalOpen(true);
           return false;
         }
         if (res.status === 409 && body?.code === "revision_changed") {
@@ -549,7 +593,7 @@ export function SharePageClient({
             {lockedAt ? (
               <>
                 <Lock className="size-2.5" />
-                Read-only snapshot · {formatSnapshotDate(lockedAt)}
+                Your snapshot · {formatSnapshotDate(lockedAt)}
               </>
             ) : (
               <>
@@ -557,7 +601,7 @@ export function SharePageClient({
                   aria-hidden="true"
                   className="size-1.5 rounded-full bg-[#129472]"
                 />
-                Live draft · locks on first comment
+                Live draft · locks on your first comment
               </>
             )}
           </span>
@@ -568,7 +612,7 @@ export function SharePageClient({
             type="button"
             data-testid="reviewer-identity-chip"
             onClick={() => {
-              setNameInput(reviewerName ?? "");
+              setNameInput(reviewerName ?? suggestedReviewerName);
               setNameError(null);
               setIdentityModalOpen(true);
             }}
@@ -646,6 +690,31 @@ export function SharePageClient({
             type="button"
             onClick={clearStashedDraft}
             aria-label="Discard saved comment"
+            className="cursor-pointer rounded p-0.5 hover:bg-white/60"
+          >
+            <X className="size-3" />
+          </button>
+        </div>
+      )}
+
+      {disambiguatedNotice && !revokedNotice && (
+        <div
+          role="status"
+          data-testid="reviewer-name-disambiguated-banner"
+          className="flex items-center justify-center gap-2 border-b border-[#C7D2FE] bg-[#F5F7FF] px-4 py-1.5 text-xs text-[#3647A8]"
+        >
+          <span>
+            &ldquo;{disambiguatedNotice.requestedName}&rdquo; was already taken
+            on this draft, so you&rsquo;re reviewing as{" "}
+            <strong className="font-medium">
+              {disambiguatedNotice.assignedName}
+            </strong>
+            .
+          </span>
+          <button
+            type="button"
+            onClick={() => setDisambiguatedNotice(null)}
+            aria-label="Dismiss name notice"
             className="cursor-pointer rounded p-0.5 hover:bg-white/60"
           >
             <X className="size-3" />
@@ -743,8 +812,8 @@ export function SharePageClient({
               No account needed.
             </p>
             <p className="mt-1.5 text-[11px] text-muted-foreground/85">
-              Your comments are private to you and saved to this browser
-              profile.
+              You get your own private copy of this draft, saved to this browser
+              profile. It stays live until you post your first comment.
             </p>
 
             <form onSubmit={handleSaveIdentity} className="mt-4 space-y-3">

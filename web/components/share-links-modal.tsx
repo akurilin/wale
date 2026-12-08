@@ -8,11 +8,10 @@ import {
   ExternalLink,
   Link2,
   MessageSquareText,
-  Trash2,
+  RefreshCw,
   X,
 } from "lucide-react";
-import type { ShareLinkSummary } from "@/lib/share/types";
-import { cn } from "@/lib/utils";
+import type { DocumentShareState, ShareLinkSummary } from "@/lib/share/types";
 
 function formatTimestamp(iso: string): string {
   const date = new Date(iso);
@@ -26,9 +25,9 @@ function formatTimestamp(iso: string): string {
 }
 
 /**
- * Owner modal for creating and managing frozen read-only share links for the
- * active document. Each reviewer opening a link gets their own isolated comment
- * space, and all feedback can be reviewed together on `/d/[docId]/feedback`.
+ * Owner modal for managing the single review link for an article.
+ * Any number of reviewers can open the same link; each enters their name and
+ * receives their own isolated copy that locks lazily on their first comment.
  */
 export function ShareLinksModal({
   docId,
@@ -46,18 +45,17 @@ export function ShareLinksModal({
   onOpenFeedbackPage?: () => void;
   onClose: () => void;
 }) {
-  const [links, setLinks] = useState<ShareLinkSummary[]>([]);
+  const [state, setState] = useState<DocumentShareState | null>(null);
   const [loading, setLoading] = useState(true);
-  const [label, setLabel] = useState("");
   const [creating, setCreating] = useState(false);
-  const [confirmRevokeId, setConfirmRevokeId] = useState<string | null>(null);
-  const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmAction, setConfirmAction] = useState<
+    "revoke" | "replace" | null
+  >(null);
+  const [mutating, setMutating] = useState(false);
+  const [copied, setCopied] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadLinks = useCallback(async () => {
+  const loadState = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -66,18 +64,18 @@ export function ShareLinksModal({
         cache: "no-store",
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = (await res.json()) as { links: ShareLinkSummary[] };
-      setLinks(body.links ?? []);
+      const body = (await res.json()) as DocumentShareState;
+      setState(body);
     } catch {
-      setError("Could not load share links.");
+      setError("Could not load share link.");
     } finally {
       setLoading(false);
     }
   }, [docId]);
 
   useEffect(() => {
-    void loadLinks();
-  }, [loadLinks]);
+    void loadState();
+  }, [loadState]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -90,32 +88,29 @@ export function ShareLinksModal({
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [onClose]);
 
-  const copyLink = async (link: ShareLinkSummary) => {
+  const copyUrl = async (url: string) => {
     try {
-      await navigator.clipboard.writeText(link.shareUrl);
-      setCopiedId(link.id);
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
       setTimeout(() => {
-        setCopiedId((curr) => (curr === link.id ? null : curr));
+        setCopied(false);
       }, 2000);
     } catch {
       // Fallback if clipboard API is unavailable
     }
   };
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (creating || disabledReason) return;
-    setCreating(true);
+  const handleCreateOrReplace = async (replace: boolean) => {
+    if (creating || mutating || disabledReason) return;
+    if (replace) setMutating(true);
+    else setCreating(true);
     setError(null);
     try {
       await onBeforeCreate?.();
-      const res = await fetch(`/api/share-links`, {
+      const res = await fetch("/api/share-links", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          docId,
-          label: label.trim() || undefined,
-        }),
+        body: JSON.stringify({ docId, replace }),
       });
       const body = (await res.json()) as {
         link?: ShareLinkSummary;
@@ -125,19 +120,26 @@ export function ShareLinksModal({
         setError(body.error ?? "Failed to create share link.");
         return;
       }
-      setLinks((prev) => [body.link!, ...prev]);
-      setLabel("");
-      void copyLink(body.link);
+      setConfirmAction(null);
+      setState((prev) => ({
+        activeLink: body.link!,
+        hasRevokedLink: prev ? prev.hasRevokedLink || replace : replace,
+        totalOpen: prev?.totalOpen ?? 0,
+        totalResolved: prev?.totalResolved ?? 0,
+        totalReviewers: prev?.totalReviewers ?? 0,
+      }));
+      void copyUrl(body.link.shareUrl);
     } catch {
       setError("Could not save current edits before creating a share link.");
     } finally {
       setCreating(false);
+      setMutating(false);
     }
   };
 
   const handleRevoke = async (linkId: string) => {
-    if (revokingId) return;
-    setRevokingId(linkId);
+    if (mutating) return;
+    setMutating(true);
     setError(null);
     try {
       const res = await fetch(`/api/share-links/${linkId}`, {
@@ -146,37 +148,22 @@ export function ShareLinksModal({
         body: JSON.stringify({ revoke: true }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const body = (await res.json()) as { link: ShareLinkSummary };
-      setLinks((prev) =>
-        prev.map((l) => (l.id === body.link.id ? body.link : l)),
-      );
-      setConfirmRevokeId(null);
+      const body = (await res.json()) as { state?: DocumentShareState };
+      setConfirmAction(null);
+      if (body.state) {
+        setState(body.state);
+      } else {
+        await loadState();
+      }
     } catch {
-      setError("Failed to revoke share link.");
+      setError("Failed to revoke review link.");
     } finally {
-      setRevokingId(null);
+      setMutating(false);
     }
   };
 
-  const handleDelete = async (linkId: string) => {
-    if (deletingId) return;
-    setDeletingId(linkId);
-    setError(null);
-    try {
-      const res = await fetch(`/api/share-links/${linkId}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      setLinks((prev) => prev.filter((l) => l.id !== linkId));
-      setConfirmDeleteId(null);
-    } catch {
-      setError("Failed to delete review link.");
-    } finally {
-      setDeletingId(null);
-    }
-  };
-
-  const totalOpen = links.reduce((sum, l) => sum + l.openCount, 0);
+  const activeLink = state?.activeLink ?? null;
+  const totalOpen = state?.totalOpen ?? 0;
 
   return (
     <div
@@ -188,7 +175,7 @@ export function ShareLinksModal({
       onClick={onClose}
     >
       <div
-        className="flex max-h-[82vh] w-full max-w-xl flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl"
+        className="flex max-h-[82vh] w-full max-w-lg flex-col overflow-hidden rounded-xl border border-border bg-background shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -197,10 +184,11 @@ export function ShareLinksModal({
             <h2 className="truncate text-sm font-semibold text-foreground">
               Share for review — {docTitle}
             </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              Stays live with your latest saved edits until a reviewer posts the
-              first comment, then locks in place. Reviewers enter their name (no
-              account needed) and each sees only their own comments.
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+              Share one link with a person or a group. Each reviewer enters
+              their name (no account needed) and gets their own private
+              copy&mdash;staying live with your edits until they post their
+              first comment.
             </p>
           </div>
           <button
@@ -213,249 +201,208 @@ export function ShareLinksModal({
           </button>
         </div>
 
-        {/* Create new snapshot form */}
-        <form
-          onSubmit={handleCreate}
-          className="border-b border-border bg-muted/25 px-5 py-3.5"
-        >
-          {disabledReason ? (
-            <p className="text-xs text-[#D44466]">{disabledReason}</p>
-          ) : (
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                autoFocus
-                data-testid="share-link-label-input"
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                maxLength={100}
-                placeholder="Private label (optional, e.g. Draft 1 for Phil)"
-                className="min-w-0 flex-1 rounded-md border border-border bg-background px-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-[#129472] focus:outline-none"
-              />
-              <button
-                type="submit"
-                data-testid="create-share-link-button"
-                disabled={creating}
-                className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-md bg-[#129472] px-3 py-1.5 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Link2 className="size-3.5" />
-                {creating ? "Creating…" : "Create review link"}
-              </button>
-            </div>
-          )}
-        </form>
-
         {error && (
           <div className="border-b border-border bg-destructive/10 px-5 py-2 text-xs text-destructive">
             {error}
           </div>
         )}
 
-        {/* Existing links */}
-        <div className="flex-1 overflow-y-auto px-5 py-3">
+        {/* Body */}
+        <div className="px-5 py-4">
           {loading ? (
             <p className="py-6 text-center text-xs text-muted-foreground">
-              Loading share links…
+              Loading review link…
             </p>
-          ) : links.length === 0 ? (
-            <p className="py-6 text-center text-xs text-muted-foreground">
-              No review links yet. Create one above to share a read-only link
-              for this article.
-            </p>
-          ) : (
-            <ul data-testid="share-links-list" className="space-y-2.5">
-              {links.map((link) => {
-                const isRevoked = link.revokedAt !== null;
-                const isLocked = link.lockedAt !== null;
-                const isCopied = copiedId === link.id;
-                return (
-                  <li
-                    key={link.id}
-                    data-testid={`share-link-item-${link.id}`}
-                    data-revoked={isRevoked}
-                    data-locked={isLocked}
-                    className={cn(
-                      "rounded-lg border border-border p-3",
-                      isRevoked && "bg-muted/35 opacity-75",
-                    )}
+          ) : activeLink ? (
+            <div
+              data-testid="active-share-link-card"
+              data-link-id={activeLink.id}
+              className="space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F7F0] px-2 py-0.5 text-[11px] font-medium text-[#0E6E54]">
+                    <span
+                      aria-hidden="true"
+                      className="size-1.5 rounded-full bg-[#129472]"
+                    />
+                    Active link
+                  </span>
+                  <span
+                    suppressHydrationWarning
+                    className="text-[11px] text-muted-foreground"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-xs font-medium text-foreground">
-                            {link.label || `Review link · ${formatTimestamp(link.createdAt)}`}
-                          </span>
-                          <span
-                            className={cn(
-                              "shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium",
-                              isRevoked
-                                ? "bg-muted text-muted-foreground"
-                                : isLocked
-                                  ? "bg-[#EEF2FF] text-[#3647A8]"
-                                  : "bg-[#E3F7F0] text-[#0E6E54]",
-                            )}
-                          >
-                            {isRevoked ? "Revoked" : isLocked ? "Locked" : "Live"}
-                          </span>
-                        </div>
-                        <p
-                          suppressHydrationWarning
-                          className="mt-0.5 text-[11px] text-muted-foreground"
-                        >
-                          {isLocked ? (
-                            <>
-                              Locked {formatTimestamp(link.lockedAt!)} ·{" "}
-                              {link.participantCount}{" "}
-                              {link.participantCount === 1
-                                ? "reviewer"
-                                : "reviewers"}{" "}
-                              · {link.openCount} open
-                              {link.resolvedCount > 0
-                                ? `, ${link.resolvedCount} resolved`
-                                : ""}
-                            </>
-                          ) : isRevoked ? (
-                            <>
-                              Created {formatTimestamp(link.createdAt)} · Revoked
-                              before feedback
-                            </>
-                          ) : (
-                            <>
-                              Created {formatTimestamp(link.createdAt)} · Waiting
-                              for first comment
-                            </>
-                          )}
-                        </p>
-                      </div>
+                    Created {formatTimestamp(activeLink.createdAt)}
+                  </span>
+                </div>
+                <span className="text-[11px] text-muted-foreground tabular-nums">
+                  {activeLink.reviewerCount > 0 ? (
+                    <>
+                      {activeLink.reviewerCount}{" "}
+                      {activeLink.reviewerCount === 1
+                        ? "reviewer"
+                        : "reviewers"}{" "}
+                      · {activeLink.openCount} open
+                      {activeLink.resolvedCount > 0
+                        ? `, ${activeLink.resolvedCount} resolved`
+                        : ""}
+                    </>
+                  ) : (
+                    "Waiting for reviewers"
+                  )}
+                </span>
+              </div>
 
-                      <div className="flex shrink-0 items-center gap-1">
-                        {confirmDeleteId === link.id ? (
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              data-testid={`delete-share-link-confirm-${link.id}`}
-                              disabled={deletingId === link.id}
-                              onClick={() => void handleDelete(link.id)}
-                              className="cursor-pointer rounded-md bg-[#D44466] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#B83252] disabled:opacity-50"
-                            >
-                              {deletingId === link.id
-                                ? "Deleting…"
-                                : "Confirm delete"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(null)}
-                              className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <>
-                            {!isRevoked && (
-                              <>
-                                <button
-                                  type="button"
-                                  data-testid={`copy-share-link-${link.id}`}
-                                  onClick={() => void copyLink(link)}
-                                  className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-foreground hover:bg-accent"
-                                >
-                                  {isCopied ? (
-                                    <>
-                                      <Check className="size-3 text-[#129472]" />
-                                      Copied
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Copy className="size-3" />
-                                      Copy link
-                                    </>
-                                  )}
-                                </button>
-                                {confirmRevokeId === link.id ? (
-                                  <div className="flex items-center gap-1">
-                                    <button
-                                      type="button"
-                                      data-testid={`revoke-share-link-confirm-${link.id}`}
-                                      disabled={revokingId === link.id}
-                                      onClick={() => void handleRevoke(link.id)}
-                                      className="cursor-pointer rounded-md bg-[#D44466] px-2 py-1 text-[11px] font-medium text-white hover:bg-[#B83252] disabled:opacity-50"
-                                    >
-                                      {revokingId === link.id
-                                        ? "Revoking…"
-                                        : "Confirm revoke"}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setConfirmRevokeId(null)}
-                                      className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
-                                    >
-                                      Cancel
-                                    </button>
-                                  </div>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    data-testid={`revoke-share-link-${link.id}`}
-                                    disabled={revokingId === link.id}
-                                    onClick={() => {
-                                      setConfirmDeleteId(null);
-                                      setConfirmRevokeId(link.id);
-                                    }}
-                                    title="Revoke public access (preserves collected comments)"
-                                    className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466] disabled:opacity-50"
-                                  >
-                                    <Ban className="size-3" />
-                                    Revoke
-                                  </button>
-                                )}
-                              </>
-                            )}
-                            {confirmRevokeId !== link.id && (
-                              <button
-                                type="button"
-                                data-testid={`delete-share-link-${link.id}`}
-                                disabled={deletingId === link.id}
-                                onClick={() => {
-                                  setConfirmRevokeId(null);
-                                  setConfirmDeleteId(link.id);
-                                }}
-                                title="Delete review snapshot and its comments"
-                                aria-label="Delete review"
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466] disabled:opacity-50"
-                              >
-                                <Trash2 className="size-3" />
-                                {isRevoked && <span>Delete</span>}
-                              </button>
-                            )}
-                          </>
-                        )}
-                      </div>
+              <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
+                <code
+                  data-testid="share-link-url"
+                  className="min-w-0 flex-1 truncate font-mono text-xs text-foreground"
+                >
+                  {activeLink.shareUrl}
+                </code>
+                <button
+                  type="button"
+                  data-testid="copy-share-link"
+                  onClick={() => void copyUrl(activeLink.shareUrl)}
+                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-md bg-[#129472] px-2.5 py-1 text-xs font-medium text-white transition-opacity hover:opacity-90"
+                >
+                  {copied ? (
+                    <>
+                      <Check className="size-3.5" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="size-3.5" />
+                      Copy link
+                    </>
+                  )}
+                </button>
+                <a
+                  href={activeLink.shareUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title="Open reviewer view in new tab"
+                  className="flex size-7 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <ExternalLink className="size-3.5" />
+                </a>
+              </div>
+
+              {disabledReason && (
+                <p className="text-xs text-[#D44466]">{disabledReason}</p>
+              )}
+
+              {/* Revoke / Regenerate controls */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                {confirmAction === "replace" ? (
+                  <div className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-muted/35 px-3 py-2 text-xs">
+                    <span className="text-muted-foreground">
+                      Replace URL? Current reviewers lose access to the old link
+                      and replies on existing threads will close (all feedback
+                      stays saved).
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="regenerate-share-link-confirm"
+                        disabled={mutating || Boolean(disabledReason)}
+                        onClick={() => void handleCreateOrReplace(true)}
+                        className="cursor-pointer rounded-md bg-[#129472] px-2.5 py-1 text-[11px] font-medium text-white hover:opacity-90 disabled:opacity-50"
+                      >
+                        {mutating ? "Replacing…" : "Replace link"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAction(null)}
+                        className="cursor-pointer rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
+                      >
+                        Cancel
+                      </button>
                     </div>
-
-                    {!isRevoked && (
-                      <div className="mt-2 flex items-center gap-1.5 rounded bg-muted/50 px-2 py-1">
-                        <code
-                          data-testid={`share-link-url-${link.id}`}
-                          className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground"
-                        >
-                          {link.shareUrl}
-                        </code>
-                        <a
-                          href={link.shareUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          title="Open reviewer view in new tab"
-                          className="shrink-0 text-muted-foreground hover:text-foreground"
-                        >
-                          <ExternalLink className="size-3" />
-                        </a>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
+                  </div>
+                ) : confirmAction === "revoke" ? (
+                  <div className="flex w-full items-center justify-between gap-2 rounded-lg border border-[#F5C6D2] bg-[#FDEBF0]/60 px-3 py-2 text-xs">
+                    <span className="text-[#A83353]">
+                      Revoke public access? Existing feedback will be preserved.
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="revoke-share-link-confirm"
+                        disabled={mutating}
+                        onClick={() => void handleRevoke(activeLink.id)}
+                        className="cursor-pointer rounded-md bg-[#D44466] px-2.5 py-1 text-[11px] font-medium text-white hover:bg-[#B83252] disabled:opacity-50"
+                      >
+                        {mutating ? "Revoking…" : "Confirm revoke"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmAction(null)}
+                        className="cursor-pointer rounded-md border border-border bg-background px-2 py-1 text-[11px] text-muted-foreground hover:bg-accent"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      data-testid="regenerate-share-link"
+                      disabled={Boolean(disabledReason)}
+                      onClick={() => setConfirmAction("replace")}
+                      title="Generate a fresh URL and invalidate the current one (keeps collected feedback)"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      <RefreshCw className="size-3" />
+                      New link URL
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="revoke-share-link"
+                      onClick={() => setConfirmAction("revoke")}
+                      title="Revoke public access (preserves collected comments)"
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:border-[#F5C6D2] hover:bg-[#FDEBF0] hover:text-[#D44466]"
+                    >
+                      <Ban className="size-3" />
+                      Revoke link
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div
+              data-testid="no-active-share-link"
+              className="flex flex-col items-center py-4 text-center"
+            >
+              {disabledReason ? (
+                <p className="text-xs text-[#D44466]">{disabledReason}</p>
+              ) : (
+                <>
+                  <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+                    {state?.hasRevokedLink
+                      ? "Your previous review link was revoked. Existing feedback is preserved, and you can generate a fresh link whenever you’re ready."
+                      : "No review link yet. Create one to share this article with one person or a group."}
+                  </p>
+                  <button
+                    type="button"
+                    data-testid="create-share-link-button"
+                    disabled={creating}
+                    onClick={() => void handleCreateOrReplace(false)}
+                    className="mt-4 inline-flex cursor-pointer items-center gap-1.5 rounded-md bg-[#129472] px-3.5 py-2 text-xs font-medium text-white transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    <Link2 className="size-3.5" />
+                    {creating
+                      ? "Creating…"
+                      : state?.hasRevokedLink
+                        ? "Create new review link"
+                        : "Create review link"}
+                  </button>
+                </>
+              )}
+            </div>
           )}
         </div>
 
@@ -465,7 +412,9 @@ export function ShareLinksModal({
             <span className="text-xs text-muted-foreground">
               {totalOpen > 0
                 ? `${totalOpen} open reviewer ${totalOpen === 1 ? "comment" : "comments"}`
-                : "Review all participants on one page"}
+                : state && state.totalReviewers > 0
+                  ? `${state.totalReviewers} ${state.totalReviewers === 1 ? "reviewer" : "reviewers"} · all resolved`
+                  : "Review all participants on one page"}
             </span>
             <button
               type="button"

@@ -6,6 +6,7 @@ import {
   generateShareLinkSalt,
   getAppUrl,
   parseShareToken,
+  REVIEWER_COPY_ID_RE,
   SHARE_LINK_ID_RE,
   verifyShareToken,
 } from "@/lib/auth/session";
@@ -20,21 +21,22 @@ import {
 } from "./snapshot";
 import {
   type DocumentFeedbackPayload,
+  type DocumentShareState,
   type FeedbackAnchor,
   type FeedbackAnchorSegmentInput,
   type FeedbackComment,
   type FeedbackMessage,
-  type FeedbackParticipant,
   type FeedbackStatus,
   formatAnchorQuote,
   MAX_COMMENTS_PER_LINK,
   MAX_COMMENTS_PER_REVIEWER,
-  MAX_LINK_LABEL_LENGTH,
   MAX_MESSAGE_LENGTH,
   MAX_MESSAGES_PER_THREAD,
   MAX_REVIEWER_NAME_LENGTH,
+  MAX_REVIEWERS_PER_LINK,
   type PublicFeedbackComment,
-  type ShareLinkSnapshot,
+  type ReviewerCopySnapshot,
+  type ReviewerCopySummary,
   type ShareLinkSummary,
 } from "./types";
 
@@ -42,24 +44,42 @@ type ShareLinkRow = {
   id: string;
   document_id: string;
   token_salt: string;
-  label: string;
-  snapshot_title: string | null;
-  snapshot_doc: unknown;
-  source_rev: string | null;
-  locked_at: Date | string | null;
   revoked_at: Date | string | null;
   created_at: Date | string;
 };
 
-type ShareLinkSummaryRow = Omit<ShareLinkRow, "snapshot_doc"> & {
+type ShareLinkSummaryRow = ShareLinkRow & {
   open_count: string | number;
   resolved_count: string | number;
-  participant_count: string | number;
+  reviewer_count: string | number;
+};
+
+type ReviewerCopyRow = {
+  id: string;
+  document_id: string;
+  share_link_id: string;
+  reviewer_id: string;
+  reviewer_name: string;
+  snapshot_title: string | null;
+  snapshot_doc: unknown;
+  source_rev: string | null;
+  locked_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+  link_revoked_at?: Date | string | null;
+};
+
+type ReviewerCopySummaryRow = Omit<ReviewerCopyRow, "snapshot_doc"> & {
+  link_revoked_at: Date | string | null;
+  open_count: string | number;
+  resolved_count: string | number;
+  latest_comment_at: Date | string | null;
 };
 
 type FeedbackRow = {
   id: string;
   share_link_id: string;
+  reviewer_copy_id: string;
   document_id: string;
   status: FeedbackStatus;
   author_id: string;
@@ -80,6 +100,10 @@ export function generateFeedbackMessageId(): string {
   return `fm_${randomBytes(8).toString("base64url")}`;
 }
 
+export function generateReviewerCopyId(): string {
+  return `cp_${randomBytes(9).toString("base64url")}`;
+}
+
 export function isValidShareLinkId(id: string): boolean {
   return SHARE_LINK_ID_RE.test(id);
 }
@@ -88,31 +112,51 @@ export function isValidFeedbackCommentId(id: string): boolean {
   return FEEDBACK_COMMENT_ID_RE.test(id);
 }
 
-/** Strips ASCII control characters and normalizes whitespace in display names. */
-export function sanitizeReviewerName(raw: string): string {
-  return raw
-    .replace(/[\u0000-\u001F\u007F]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_REVIEWER_NAME_LENGTH);
+export function isValidReviewerCopyId(id: string): boolean {
+  return REVIEWER_COPY_ID_RE.test(id);
 }
 
-export function sanitizeLinkLabel(raw?: string): string {
-  if (!raw) return "";
-  return raw
+/** Strips ASCII control characters, normalizes whitespace, and truncates on Unicode code points. */
+export function sanitizeReviewerName(raw: string): string {
+  const cleaned = raw
     .replace(/[\u0000-\u001F\u007F]/g, "")
     .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, MAX_LINK_LABEL_LENGTH);
+    .trim();
+  return truncateCodePoints(cleaned, MAX_REVIEWER_NAME_LENGTH);
+}
+
+/** Truncates a string to at most `maxCodeUnits` UTF-16 code units without splitting surrogate pairs. */
+function truncateCodePoints(str: string, maxCodeUnits: number): string {
+  if (str.length <= maxCodeUnits) return str;
+  let out = "";
+  for (const ch of str) {
+    if (out.length + ch.length > maxCodeUnits) break;
+    out += ch;
+  }
+  return out;
 }
 
 function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
-function toIsoNullable(value: Date | string | null): string | null {
+function toIsoNullable(value: Date | string | null | undefined): string | null {
   if (!value) return null;
   return toIso(value);
+}
+
+function isPgUniqueViolation(
+  error: unknown,
+  constraintName?: string,
+): boolean {
+  if (!error || typeof error !== "object") return false;
+  const pgErr = error as { code?: string; constraint_name?: string; constraint?: string };
+  if (pgErr.code !== "23505") return false;
+  if (!constraintName) return true;
+  return (
+    pgErr.constraint_name === constraintName ||
+    pgErr.constraint === constraintName
+  );
 }
 
 function buildShareUrl(linkId: string, salt: string): string {
@@ -124,20 +168,38 @@ function toShareLinkSummary(row: ShareLinkSummaryRow): ShareLinkSummary {
   return {
     id: row.id,
     documentId: row.document_id,
-    label: row.label,
     shareUrl: buildShareUrl(row.id, row.token_salt),
-    snapshotTitle: row.snapshot_title,
-    sourceRev: row.source_rev,
-    lockedAt: toIsoNullable(row.locked_at),
     revokedAt: toIsoNullable(row.revoked_at),
     createdAt: toIso(row.created_at),
     openCount: Number(row.open_count ?? 0),
     resolvedCount: Number(row.resolved_count ?? 0),
-    participantCount: Number(row.participant_count ?? 0),
+    reviewerCount: Number(row.reviewer_count ?? 0),
   };
 }
 
-function toShareLinkSnapshot(row: ShareLinkRow): ShareLinkSnapshot | null {
+function toReviewerCopySummary(
+  row: ReviewerCopySummaryRow,
+): ReviewerCopySummary {
+  return {
+    id: row.id,
+    documentId: row.document_id,
+    shareLinkId: row.share_link_id,
+    reviewerId: row.reviewer_id,
+    reviewerName: row.reviewer_name,
+    snapshotTitle: row.snapshot_title,
+    sourceRev: row.source_rev,
+    lockedAt: toIsoNullable(row.locked_at),
+    linkRevokedAt: toIsoNullable(row.link_revoked_at),
+    openCount: Number(row.open_count ?? 0),
+    resolvedCount: Number(row.resolved_count ?? 0),
+    latestAt: toIso(row.latest_comment_at ?? row.updated_at),
+    createdAt: toIso(row.created_at),
+  };
+}
+
+function toReviewerCopySnapshot(
+  row: ReviewerCopyRow,
+): ReviewerCopySnapshot | null {
   if (
     row.locked_at === null ||
     row.snapshot_title === null ||
@@ -149,12 +211,14 @@ function toShareLinkSnapshot(row: ShareLinkRow): ShareLinkSnapshot | null {
   return {
     id: row.id,
     documentId: row.document_id,
-    label: row.label,
+    shareLinkId: row.share_link_id,
+    reviewerId: row.reviewer_id,
+    reviewerName: row.reviewer_name,
     snapshotTitle: row.snapshot_title,
     snapshotDoc: normalizeDocument(row.snapshot_doc),
     sourceRev: row.source_rev,
     lockedAt: toIso(row.locked_at),
-    revokedAt: toIsoNullable(row.revoked_at),
+    linkRevokedAt: toIsoNullable(row.link_revoked_at),
     createdAt: toIso(row.created_at),
   };
 }
@@ -165,16 +229,23 @@ function toFeedbackComment(row: FeedbackRow): FeedbackComment {
     prefix: "",
     suffix: "",
   };
+  const rawMessages = Array.isArray(row.messages) ? row.messages : [];
+  const messages: FeedbackMessage[] = rawMessages.map((m) =>
+    m.authorType === "reviewer"
+      ? { ...m, authorName: row.author_name }
+      : { ...m, authorName: OWNER_DISPLAY_NAME },
+  );
   return {
     id: row.id,
     shareLinkId: row.share_link_id,
+    reviewerCopyId: row.reviewer_copy_id,
     documentId: row.document_id,
     status: row.status,
     authorId: row.author_id,
     authorName: row.author_name,
     anchor,
     quotedText: formatAnchorQuote(anchor),
-    messages: Array.isArray(row.messages) ? row.messages : [],
+    messages,
     createdAt: toIso(row.created_at),
     updatedAt: toIso(row.updated_at),
   };
@@ -194,7 +265,7 @@ function toPublicFeedbackComment(
       id: m.id,
       authorType: m.authorType,
       authorName:
-        m.authorType === "owner" ? OWNER_DISPLAY_NAME : m.authorName,
+        m.authorType === "owner" ? OWNER_DISPLAY_NAME : comment.authorName,
       content: m.content,
       createdAt: m.createdAt,
       ...(m.editedAt ? { editedAt: m.editedAt } : {}),
@@ -207,118 +278,226 @@ function toPublicFeedbackComment(
   };
 }
 
+/**
+ * Picks a unique case-insensitive reviewer name on a share link, appending
+ * ` 2`, ` 3`, ... (respecting `MAX_REVIEWER_NAME_LENGTH` and UTF-16 surrogate
+ * boundaries) when taken.
+ */
+function pickAvailableReviewerName(
+  baseName: string,
+  takenLowerNames: Set<string>,
+  rejectedExactNames: Set<string> = new Set(),
+): string {
+  const isFree = (candidate: string) =>
+    !takenLowerNames.has(candidate.toLowerCase()) &&
+    !rejectedExactNames.has(candidate);
+
+  if (isFree(baseName)) {
+    return baseName;
+  }
+  for (let n = 2; n <= 999; n += 1) {
+    const suffix = ` ${n}`;
+    const trimmedBase = truncateCodePoints(
+      baseName,
+      Math.max(1, MAX_REVIEWER_NAME_LENGTH - suffix.length),
+    ).trimEnd();
+    const candidate = `${trimmedBase}${suffix}`;
+    if (isFree(candidate)) {
+      return candidate;
+    }
+  }
+  const randomSuffix = ` ${randomBytes(3).toString("hex")}`;
+  const trimmedBase = truncateCodePoints(
+    baseName,
+    Math.max(1, MAX_REVIEWER_NAME_LENGTH - randomSuffix.length),
+  ).trimEnd();
+  return `${trimmedBase}${randomSuffix}`;
+}
+
 // =============================================================================
 // Owner Operations (authenticated)
 // =============================================================================
 
-/**
- * Creates a live review link for a document without locking a snapshot yet.
- * Reviewers see the latest saved document until the first comment locks the
- * sanitized snapshot atomically in place.
- */
-export async function createShareLink({
-  docId,
-  label,
-}: {
-  docId: string;
-  label?: string;
-}): Promise<ShareLinkSummary> {
-  const sql = getSql();
-  const id = generateShareLinkId();
-  const salt = generateShareLinkSalt();
-  const cleanLabel = sanitizeLinkLabel(label);
-
-  const [row] = await sql<Omit<ShareLinkRow, "snapshot_doc">[]>`
-    insert into share_links (
-      id,
-      document_id,
-      token_salt,
-      label
-    )
+async function queryShareLinkSummaryById(
+  sql: ReturnType<typeof getSql>,
+  linkId: string,
+): Promise<ShareLinkSummary | null> {
+  const [row] = await sql<ShareLinkSummaryRow[]>`
     select
-      ${id},
-      d.id,
-      ${salt},
-      ${cleanLabel}
-    from documents d
-    where d.id = ${docId}
+      sl.id,
+      sl.document_id,
+      sl.token_salt,
+      sl.revoked_at,
+      sl.created_at,
+      count(fc.id) filter (where fc.status = 'open') as open_count,
+      count(fc.id) filter (where fc.status = 'resolved') as resolved_count,
+      count(distinct fc.reviewer_copy_id) filter (where fc.status <> 'deleted') as reviewer_count
+    from share_links sl
+    join documents d on d.id = sl.document_id
+    left join feedback_comments fc on fc.share_link_id = sl.id
+    where sl.id = ${linkId}
       and d.deleted_at is null
-    returning id, document_id, token_salt, label, snapshot_title, source_rev, locked_at, revoked_at, created_at
+    group by sl.id
   `;
-
-  if (!row) {
-    throw new DocumentNotFoundError(docId);
-  }
-
-  return toShareLinkSummary({
-    ...row,
-    open_count: 0,
-    resolved_count: 0,
-    participant_count: 0,
-  });
+  return row ? toShareLinkSummary(row) : null;
 }
 
-/** Lists all share links for a document (newest first) with comment/reviewer counts. */
-export async function listShareLinks(docId: string): Promise<ShareLinkSummary[]> {
+/**
+ * Returns the single active review link for a document (creating one if none
+ * exists). When `replace` is true, atomically revokes the existing active link
+ * and mints a fresh capability URL while preserving all collected feedback.
+ */
+export async function getOrCreateShareLink({
+  docId,
+  replace = false,
+}: {
+  docId: string;
+  replace?: boolean;
+}): Promise<{ link: ShareLinkSummary; created: boolean }> {
+  const sql = getSql();
+
+  const result = await sql.begin(async (tx) => {
+    const [docRow] = await tx<{ id: string }[]>`
+      select id from documents
+      where id = ${docId}
+        and deleted_at is null
+      limit 1
+    `;
+    if (!docRow) {
+      throw new DocumentNotFoundError(docId);
+    }
+
+    if (replace) {
+      await tx`
+        update share_links
+        set revoked_at = now()
+        where document_id = ${docId}
+          and revoked_at is null
+      `;
+    } else {
+      const [existing] = await tx<ShareLinkRow[]>`
+        select id, document_id, token_salt, revoked_at, created_at
+        from share_links
+        where document_id = ${docId}
+          and revoked_at is null
+        limit 1
+      `;
+      if (existing) {
+        return { linkId: existing.id, created: false };
+      }
+    }
+
+    const id = generateShareLinkId();
+    const salt = generateShareLinkSalt();
+
+    try {
+      const [inserted] = await tx.savepoint(async (sp) => {
+        return sp<ShareLinkRow[]>`
+          insert into share_links (id, document_id, token_salt)
+          values (${id}, ${docId}, ${salt})
+          returning id, document_id, token_salt, revoked_at, created_at
+        `;
+      });
+      return { linkId: inserted.id, created: true };
+    } catch (error: unknown) {
+      if (isPgUniqueViolation(error, "share_links_one_active_per_doc_idx")) {
+        const [winner] = await tx<ShareLinkRow[]>`
+          select id, document_id, token_salt, revoked_at, created_at
+          from share_links
+          where document_id = ${docId}
+            and revoked_at is null
+          limit 1
+        `;
+        if (winner) {
+          return { linkId: winner.id, created: false };
+        }
+      }
+      throw error;
+    }
+  });
+
+  const summary = await queryShareLinkSummaryById(sql, result.linkId);
+  if (!summary) {
+    throw new DocumentNotFoundError(docId);
+  }
+  return { link: summary, created: result.created };
+}
+
+/** Reads the document's single-link sharing state and aggregate feedback counts. */
+export async function getDocumentShareState(
+  docId: string,
+): Promise<DocumentShareState> {
   if (!(await documentExists(docId))) {
     throw new DocumentNotFoundError(docId);
   }
 
   const sql = getSql();
-  const rows = await sql<ShareLinkSummaryRow[]>`
-    select
-      sl.id,
-      sl.document_id,
-      sl.token_salt,
-      sl.label,
-      sl.snapshot_title,
-      sl.source_rev,
-      sl.locked_at,
-      sl.revoked_at,
-      sl.created_at,
-      count(fc.id) filter (where fc.status = 'open') as open_count,
-      count(fc.id) filter (where fc.status = 'resolved') as resolved_count,
-      count(distinct fc.author_id) filter (where fc.status <> 'deleted') as participant_count
-    from share_links sl
-    left join feedback_comments fc on fc.share_link_id = sl.id
-    where sl.document_id = ${docId}
-    group by sl.id
-    order by sl.created_at desc, sl.id desc
-  `;
+  const [linkRows, totalsRows] = await Promise.all([
+    sql<ShareLinkSummaryRow[]>`
+      select
+        sl.id,
+        sl.document_id,
+        sl.token_salt,
+        sl.revoked_at,
+        sl.created_at,
+        count(fc.id) filter (where fc.status = 'open') as open_count,
+        count(fc.id) filter (where fc.status = 'resolved') as resolved_count,
+        count(distinct fc.reviewer_copy_id) filter (where fc.status <> 'deleted') as reviewer_count
+      from share_links sl
+      left join feedback_comments fc on fc.share_link_id = sl.id
+      where sl.document_id = ${docId}
+      group by sl.id
+      order by sl.created_at desc, sl.id desc
+    `,
+    sql<{
+      open_count: string | number;
+      resolved_count: string | number;
+      reviewer_count: string | number;
+    }[]>`
+      select
+        count(fc.id) filter (where fc.status = 'open') as open_count,
+        count(fc.id) filter (where fc.status = 'resolved') as resolved_count,
+        count(distinct fc.reviewer_copy_id) filter (where fc.status <> 'deleted') as reviewer_count
+      from feedback_comments fc
+      where fc.document_id = ${docId}
+    `,
+  ]);
 
-  return rows.map(toShareLinkSummary);
+  const activeRow = linkRows.find((r) => r.revoked_at === null) ?? null;
+  const hasRevokedLink = linkRows.some((r) => r.revoked_at !== null);
+  const totals = totalsRows[0];
+
+  return {
+    activeLink: activeRow ? toShareLinkSummary(activeRow) : null,
+    hasRevokedLink,
+    totalOpen: Number(totals?.open_count ?? 0),
+    totalResolved: Number(totals?.resolved_count ?? 0),
+    totalReviewers: Number(totals?.reviewer_count ?? 0),
+  };
 }
 
-/** Renames a share link's private label and/or permanently revokes it. */
-export async function updateShareLink(
+/** Permanently revokes a share link while preserving all collected feedback. */
+export async function revokeShareLink(
   linkId: string,
-  updates: { label?: string; revoke?: boolean },
 ): Promise<ShareLinkSummary | null> {
   const sql = getSql();
 
-  const cleanLabel =
-    updates.label !== undefined ? sanitizeLinkLabel(updates.label) : null;
-  const shouldRevoke = updates.revoke === true;
-
-  const [updated] = await sql<{ id: string; document_id: string }[]>`
+  const [updated] = await sql<{ id: string }[]>`
     update share_links sl
-    set
-      label = case when ${cleanLabel !== null} then ${cleanLabel ?? ""} else sl.label end,
-      revoked_at = case when ${shouldRevoke} then coalesce(sl.revoked_at, now()) else sl.revoked_at end
+    set revoked_at = coalesce(sl.revoked_at, now())
     from documents d
     where sl.id = ${linkId}
       and d.id = sl.document_id
       and d.deleted_at is null
-    returning sl.id, sl.document_id
+    returning sl.id
   `;
   if (!updated) return null;
 
-  const links = await listShareLinks(updated.document_id);
-  return links.find((l) => l.id === linkId) ?? null;
+  return queryShareLinkSummaryById(sql, updated.id);
 }
 
 /**
- * Permanently deletes a share link and cascades deletion of its frozen snapshot
+ * Permanently deletes a share link and cascades deletion of its reviewer copies
  * and associated feedback comments.
  */
 export async function deleteShareLink(linkId: string): Promise<boolean> {
@@ -336,8 +515,29 @@ export async function deleteShareLink(linkId: string): Promise<boolean> {
   return rows.length > 0;
 }
 
+/**
+ * Permanently deletes an individual reviewer's copy (and its comments) without
+ * affecting the shared link or other reviewers.
+ */
+export async function deleteReviewerCopy(copyId: string): Promise<boolean> {
+  const sql = getSql();
+
+  const rows = await sql`
+    delete from reviewer_copies rc
+    using documents d
+    where rc.id = ${copyId}
+      and d.id = rc.document_id
+      and d.deleted_at is null
+    returning rc.id
+  `;
+
+  return rows.length > 0;
+}
+
 /** Fast count of open external feedback threads on a document (for top-bar badge). */
-export async function countOpenFeedbackForDocument(docId: string): Promise<number> {
+export async function countOpenFeedbackForDocument(
+  docId: string,
+): Promise<number> {
   const sql = getSql();
   const [row] = await sql<{ count: string | number }[]>`
     select count(*) as count
@@ -352,12 +552,13 @@ export async function countOpenFeedbackForDocument(docId: string): Promise<numbe
 
 /**
  * Loads the complete owner feedback review payload for `/d/[docId]/feedback`:
- * all share links, all participating reviewers, non-deleted feedback threads,
- * and the selected frozen snapshot document.
+ * active share link status, all reviewers with feedback (each backed by their
+ * own isolated copy/snapshot), non-deleted feedback threads, and the selected
+ * frozen snapshot document.
  */
 export async function readDocumentFeedbackPayload(
   docId: string,
-  options: { selectedLinkId?: string | null } = {},
+  options: { selectedCopyId?: string | null } = {},
 ): Promise<DocumentFeedbackPayload | null> {
   const sql = getSql();
 
@@ -368,84 +569,109 @@ export async function readDocumentFeedbackPayload(
   `;
   if (!docRow) return null;
 
-  const [links, commentRows] = await Promise.all([
-    listShareLinks(docId),
+  const [shareState, copyRows, commentRows] = await Promise.all([
+    getDocumentShareState(docId),
+    sql<ReviewerCopySummaryRow[]>`
+      select
+        rc.id,
+        rc.document_id,
+        rc.share_link_id,
+        rc.reviewer_id,
+        rc.reviewer_name,
+        rc.snapshot_title,
+        rc.source_rev,
+        rc.locked_at,
+        rc.created_at,
+        rc.updated_at,
+        sl.revoked_at as link_revoked_at,
+        count(fc.id) filter (where fc.status = 'open') as open_count,
+        count(fc.id) filter (where fc.status = 'resolved') as resolved_count,
+        max(fc.updated_at) filter (where fc.status <> 'deleted') as latest_comment_at
+      from reviewer_copies rc
+      join share_links sl on sl.id = rc.share_link_id
+      left join feedback_comments fc on fc.reviewer_copy_id = rc.id
+      where rc.document_id = ${docId}
+      group by rc.id, sl.revoked_at
+      having count(fc.id) filter (where fc.status <> 'deleted') > 0
+      order by coalesce(max(fc.updated_at) filter (where fc.status <> 'deleted'), rc.updated_at) desc, rc.id desc
+    `,
     sql<FeedbackRow[]>`
-      select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      select id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
       from feedback_comments
       where document_id = ${docId} and status <> 'deleted'
       order by created_at asc, id asc
     `,
   ]);
 
+  const reviewers = copyRows.map(toReviewerCopySummary);
   const comments = commentRows.map(toFeedbackComment);
 
-  // Aggregate unique participants by authorId, keeping their most recent name.
-  const participantMap = new Map<string, FeedbackParticipant>();
-  for (const comment of comments) {
-    const existing = participantMap.get(comment.authorId);
-    const isOpen = comment.status === "open";
-    if (!existing) {
-      participantMap.set(comment.authorId, {
-        authorId: comment.authorId,
-        authorName: comment.authorName,
-        openCount: isOpen ? 1 : 0,
-        resolvedCount: isOpen ? 0 : 1,
-        latestAt: comment.updatedAt,
-      });
-    } else {
-      if (isOpen) existing.openCount += 1;
-      else existing.resolvedCount += 1;
-      if (comment.updatedAt >= existing.latestAt) {
-        existing.latestAt = comment.updatedAt;
-        existing.authorName = comment.authorName;
-      }
-    }
-  }
-
-  const participants = Array.from(participantMap.values()).sort((a, b) =>
-    b.latestAt.localeCompare(a.latestAt),
+  const distinctRevs = new Set(
+    reviewers
+      .map((r) => r.sourceRev)
+      .filter((rev): rev is string => typeof rev === "string" && rev.length > 0),
   );
+  const sharedRevision = reviewers.length > 0 && distinctRevs.size === 1;
 
-  // Pick the requested link, or default to the newest link with open feedback,
-  // then the newest locked link, falling back to the newest link overall.
-  let targetLinkId: string | null = null;
-  if (options.selectedLinkId === null) {
-    targetLinkId = null;
+  // Resolve which locked snapshot to load:
+  // - Specific reviewer selected -> that reviewer's copy snapshot.
+  // - "all" (null) -> if all reviewers locked on the exact same sourceRev,
+  //   load that shared snapshot so we can overlay everyone's highlights together;
+  //   otherwise return null so the client renders the cross-copy inbox feed.
+  // - Unspecified (initial load) -> if sharedRevision, load the shared snapshot;
+  //   otherwise default to the newest reviewer with open feedback (or first reviewer).
+  let snapshotCopyId: string | null = null;
+  if (options.selectedCopyId === null) {
+    snapshotCopyId = sharedRevision ? (reviewers[0]?.id ?? null) : null;
   } else if (
-    options.selectedLinkId &&
-    links.some((l) => l.id === options.selectedLinkId)
+    options.selectedCopyId &&
+    reviewers.some((r) => r.id === options.selectedCopyId)
   ) {
-    targetLinkId = options.selectedLinkId;
-  } else if (links.length > 0) {
-    targetLinkId =
-      links.find((l) => l.openCount > 0)?.id ??
-      links.find((l) => l.lockedAt !== null)?.id ??
-      links[0].id;
+    snapshotCopyId = options.selectedCopyId;
+  } else if (reviewers.length > 0) {
+    snapshotCopyId =
+      reviewers.find((r) => r.openCount > 0 && r.lockedAt !== null)?.id ??
+      reviewers.find((r) => r.lockedAt !== null)?.id ??
+      null;
   }
 
-  let selectedSnapshot: ShareLinkSnapshot | null = null;
-  if (targetLinkId) {
-    const [snapRow] = await sql<ShareLinkRow[]>`
-      select id, document_id, token_salt, label, snapshot_title, snapshot_doc, source_rev, locked_at, revoked_at, created_at
-      from share_links
-      where id = ${targetLinkId}
-        and document_id = ${docId}
-        and locked_at is not null
+  let selectedSnapshot: ReviewerCopySnapshot | null = null;
+  if (snapshotCopyId) {
+    const [snapRow] = await sql<ReviewerCopyRow[]>`
+      select
+        rc.id,
+        rc.document_id,
+        rc.share_link_id,
+        rc.reviewer_id,
+        rc.reviewer_name,
+        rc.snapshot_title,
+        rc.snapshot_doc,
+        rc.source_rev,
+        rc.locked_at,
+        rc.created_at,
+        rc.updated_at,
+        sl.revoked_at as link_revoked_at
+      from reviewer_copies rc
+      join share_links sl on sl.id = rc.share_link_id
+      where rc.id = ${snapshotCopyId}
+        and rc.document_id = ${docId}
+        and rc.locked_at is not null
       limit 1
     `;
     if (snapRow) {
-      selectedSnapshot = toShareLinkSnapshot(snapRow);
+      selectedSnapshot = toReviewerCopySnapshot(snapRow);
     }
   }
 
   return {
     documentId: docRow.id,
     documentTitle: docRow.title,
-    links,
-    participants,
+    activeLink: shareState.activeLink,
+    hasRevokedLink: shareState.hasRevokedLink,
+    reviewers,
     comments,
     selectedSnapshot,
+    sharedRevision,
   };
 }
 
@@ -455,18 +681,23 @@ export async function listFeedbackForAssistant(
   {
     includeResolved = false,
     reviewerName,
-    shareLinkId,
+    reviewerCopyId,
   }: {
     includeResolved?: boolean;
     reviewerName?: string;
-    shareLinkId?: string;
+    reviewerCopyId?: string;
   } = {},
 ): Promise<{
-  links: Array<{ id: string; label: string; createdAt: string; revoked: boolean }>;
+  reviewers: Array<{
+    id: string;
+    reviewerName: string;
+    lockedAt: string | null;
+    revoked: boolean;
+  }>;
   truncated: boolean;
   feedback: Array<{
     id: string;
-    shareLinkId: string;
+    reviewerCopyId: string;
     status: FeedbackStatus;
     snapshotQuotedText: string;
     untrusted_reviewer_text: {
@@ -488,21 +719,32 @@ export async function listFeedbackForAssistant(
   const LIMIT = 100;
   const sql = getSql();
   const normalizedName = reviewerName?.trim().toLowerCase() || null;
-  const linkFilter = shareLinkId?.trim() || null;
+  const copyFilter = reviewerCopyId?.trim() || null;
 
-  const [linkRows, commentRows] = await Promise.all([
-    sql<{ id: string; label: string; created_at: Date | string; revoked_at: Date | string | null }[]>`
-      select id, label, created_at, revoked_at
-      from share_links
-      where document_id = ${docId}
-      order by created_at desc
+  const [copyRows, commentRows] = await Promise.all([
+    sql<{
+      id: string;
+      reviewer_name: string;
+      locked_at: Date | string | null;
+      revoked_at: Date | string | null;
+    }[]>`
+      select rc.id, rc.reviewer_name, rc.locked_at, sl.revoked_at
+      from reviewer_copies rc
+      join share_links sl on sl.id = rc.share_link_id
+      where rc.document_id = ${docId}
+        and exists (
+          select 1 from feedback_comments fc
+          where fc.reviewer_copy_id = rc.id
+            and fc.status <> 'deleted'
+        )
+      order by rc.created_at desc
     `,
     sql<FeedbackRow[]>`
-      select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      select id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
       from feedback_comments
       where document_id = ${docId}
         and (${includeResolved} and status <> 'deleted' or not ${includeResolved} and status = 'open')
-        and (${linkFilter === null} or share_link_id = ${linkFilter ?? ""})
+        and (${copyFilter === null} or reviewer_copy_id = ${copyFilter ?? ""})
         and (${normalizedName === null} or lower(author_name) = ${normalizedName ?? ""})
       order by created_at desc, id desc
       limit ${LIMIT + 1}
@@ -513,16 +755,16 @@ export async function listFeedbackForAssistant(
   const bounded = truncated ? commentRows.slice(0, LIMIT) : commentRows;
 
   return {
-    links: linkRows.map((l) => ({
-      id: l.id,
-      label: l.label,
-      createdAt: toIso(l.created_at),
-      revoked: l.revoked_at !== null,
+    reviewers: copyRows.map((r) => ({
+      id: r.id,
+      reviewerName: r.reviewer_name,
+      lockedAt: toIsoNullable(r.locked_at),
+      revoked: r.revoked_at !== null,
     })),
     truncated,
     feedback: bounded.map(toFeedbackComment).map((c) => ({
       id: c.id,
-      shareLinkId: c.shareLinkId,
+      reviewerCopyId: c.reviewerCopyId,
       status: c.status,
       snapshotQuotedText: c.quotedText,
       untrusted_reviewer_text: {
@@ -558,14 +800,17 @@ export async function replyToFeedbackAsOwner(
   }
 
   return getSql().begin(async (tx) => {
-    const [existing] = await tx<(FeedbackRow & { revoked_at: Date | string | null })[]>`
-      select fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at, sl.revoked_at
+    const [existing] = await tx<
+      (FeedbackRow & { revoked_at: Date | string | null })[]
+    >`
+      select fc.id, fc.share_link_id, fc.reviewer_copy_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at, sl.revoked_at
       from feedback_comments fc
       join share_links sl on sl.id = fc.share_link_id
       join documents d on d.id = fc.document_id
       where fc.id = ${commentId}
         and fc.status <> 'deleted'
         and d.deleted_at is null
+      for share of sl
       for update of fc
     `;
     if (!existing) {
@@ -605,7 +850,7 @@ export async function replyToFeedbackAsOwner(
       update feedback_comments
       set messages = ${tx.json(nextMessages as never)}, updated_at = now()
       where id = ${commentId}
-      returning id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      returning id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
     `;
 
     return { ok: true, comment: toFeedbackComment(updated) };
@@ -623,7 +868,7 @@ export async function editOwnerFeedbackReply(
 
   return getSql().begin(async (tx) => {
     const [existing] = await tx<FeedbackRow[]>`
-      select fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
+      select fc.id, fc.share_link_id, fc.reviewer_copy_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
       from feedback_comments fc
       join documents d on d.id = fc.document_id
       where fc.id = ${commentId}
@@ -651,7 +896,7 @@ export async function editOwnerFeedbackReply(
       update feedback_comments
       set messages = ${tx.json(nextMessages as never)}, updated_at = now()
       where id = ${commentId}
-      returning id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      returning id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
     `;
 
     return updated ? toFeedbackComment(updated) : null;
@@ -673,14 +918,16 @@ export async function updateFeedbackStatus(
       and fc.status <> 'deleted'
       and d.id = fc.document_id
       and d.deleted_at is null
-    returning fc.id, fc.share_link_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
+    returning fc.id, fc.share_link_id, fc.reviewer_copy_id, fc.document_id, fc.status, fc.author_id, fc.author_name, fc.anchor, fc.messages, fc.created_at, fc.updated_at
   `;
 
   return updated ? toFeedbackComment(updated) : null;
 }
 
 /** Permanently deletes a feedback thread as the owner. */
-export async function deleteFeedbackCommentAsOwner(commentId: string): Promise<boolean> {
+export async function deleteFeedbackCommentAsOwner(
+  commentId: string,
+): Promise<boolean> {
   const sql = getSql();
 
   const rows = await sql`
@@ -696,21 +943,20 @@ export async function deleteFeedbackCommentAsOwner(commentId: string): Promise<b
 }
 
 // =============================================================================
-// Public Reviewer Operations (strictly token-verified + author_id-isolated)
+// Public Reviewer Operations (strictly token-verified + per-reviewer copy)
 // =============================================================================
 
 export type ResolvedActiveShareLinkMeta = {
   id: string;
   documentId: string;
-  snapshotTitle: string | null;
-  sourceRev: string | null;
-  lockedAt: string | null;
   createdAt: string;
 };
 
-export type ResolvedActiveShareLink = {
-  id: string;
+export type ResolvedReviewerShareView = {
+  linkId: string;
   documentId: string;
+  copyId: string | null;
+  reviewerName: string | null;
   title: string;
   doc: PlateValue;
   revision: string;
@@ -720,7 +966,7 @@ export type ResolvedActiveShareLink = {
 
 /**
  * Lightweight token verification that does NOT load or normalize document JSONB
- * — used by 15s polling and thread mutations to avoid repeated heavy reads.
+ * — used by polling, identity, and comment mutations.
  */
 export async function resolveActiveShareLinkMetaByToken(
   token: string,
@@ -729,26 +975,8 @@ export async function resolveActiveShareLinkMetaByToken(
   if (!parsed) return null;
 
   const sql = getSql();
-  const [row] = await sql<
-    Pick<
-      ShareLinkRow,
-      | "id"
-      | "document_id"
-      | "token_salt"
-      | "snapshot_title"
-      | "source_rev"
-      | "locked_at"
-      | "created_at"
-    >[]
-  >`
-    select
-      sl.id,
-      sl.document_id,
-      sl.token_salt,
-      sl.snapshot_title,
-      sl.source_rev,
-      sl.locked_at,
-      sl.created_at
+  const [row] = await sql<ShareLinkRow[]>`
+    select sl.id, sl.document_id, sl.token_salt, sl.revoked_at, sl.created_at
     from share_links sl
     join documents d on d.id = sl.document_id
     where sl.id = ${parsed.linkId}
@@ -763,26 +991,61 @@ export async function resolveActiveShareLinkMetaByToken(
   return {
     id: row.id,
     documentId: row.document_id,
-    snapshotTitle: row.snapshot_title,
-    sourceRev: row.source_rev,
-    lockedAt: toIsoNullable(row.locked_at),
     createdAt: toIso(row.created_at),
   };
 }
 
 /**
- * Returns the reviewer-visible effective revision & lock timestamp for polling.
- * Locked links are metadata-only (zero extra queries); unlocked links sanitize
- * the live document so private owner comment marks never trigger false drift.
+ * Returns the calling reviewer's effective revision, lock timestamp, and copy
+ * metadata for lightweight 15s polling. Locked copies are metadata-only (zero
+ * `documents` reads); unlocked visitors sanitize the live document so private
+ * owner comment marks never trigger false drift.
  */
-export async function getEffectiveShareLinkState(
+export async function getEffectiveReviewerCopyState(
   link: ResolvedActiveShareLinkMeta,
-): Promise<{ revision: string; lockedAt: string | null } | null> {
-  if (link.lockedAt !== null && link.sourceRev !== null) {
-    return { revision: link.sourceRev, lockedAt: link.lockedAt };
+  reviewerId?: string | null,
+): Promise<{
+  copyId: string | null;
+  reviewerName: string | null;
+  revision: string;
+  lockedAt: string | null;
+} | null> {
+  const sql = getSql();
+
+  let copy: {
+    id: string;
+    reviewer_name: string;
+    source_rev: string | null;
+    locked_at: Date | string | null;
+  } | null = null;
+
+  if (reviewerId) {
+    const [copyRow] = await sql<
+      {
+        id: string;
+        reviewer_name: string;
+        source_rev: string | null;
+        locked_at: Date | string | null;
+      }[]
+    >`
+      select id, reviewer_name, source_rev, locked_at
+      from reviewer_copies
+      where share_link_id = ${link.id}
+        and reviewer_id = ${reviewerId}
+      limit 1
+    `;
+    copy = copyRow ?? null;
   }
 
-  const sql = getSql();
+  if (copy && copy.locked_at !== null && copy.source_rev !== null) {
+    return {
+      copyId: copy.id,
+      reviewerName: copy.reviewer_name,
+      revision: copy.source_rev,
+      lockedAt: toIso(copy.locked_at),
+    };
+  }
+
   const [liveDoc] = await sql<{ title: string; doc: unknown }[]>`
     select title, doc
     from documents
@@ -794,42 +1057,57 @@ export async function getEffectiveShareLinkState(
 
   const sanitizedDoc = buildSanitizedSnapshotDoc(liveDoc.doc);
   return {
+    copyId: copy?.id ?? null,
+    reviewerName: copy?.reviewer_name ?? null,
     revision: getShareSnapshotRevision(liveDoc.title, sanitizedDoc),
     lockedAt: null,
   };
 }
 
 /**
- * Resolves a public share capability token to its effective reviewer view:
- * the locked snapshot if `locked_at` is set, or a fresh sanitized copy of the
- * live document if unlocked. Returns `null` if malformed, MAC invalid, revoked,
- * or parent document deleted.
+ * Resolves a public share capability token to the calling reviewer's effective
+ * document view: their locked `reviewer_copies` snapshot if locked, or a fresh
+ * sanitized copy of the live document if unlocked / not yet identified.
  */
-export async function resolveActiveShareLinkByToken(
+export async function resolveReviewerShareView(
   token: string,
-): Promise<ResolvedActiveShareLink | null> {
+  reviewerId?: string | null,
+): Promise<ResolvedReviewerShareView | null> {
   const parsed = parseShareToken(token);
   if (!parsed) return null;
 
   const sql = getSql();
   const [row] = await sql<
-    (ShareLinkRow & { live_title: string; live_doc: unknown })[]
+    (ShareLinkRow & {
+      copy_id: string | null;
+      copy_reviewer_name: string | null;
+      copy_snapshot_title: string | null;
+      copy_snapshot_doc: unknown;
+      copy_source_rev: string | null;
+      copy_locked_at: Date | string | null;
+      live_title: string;
+      live_doc: unknown;
+    })[]
   >`
     select
       sl.id,
       sl.document_id,
       sl.token_salt,
-      sl.label,
-      sl.snapshot_title,
-      sl.snapshot_doc,
-      sl.source_rev,
-      sl.locked_at,
       sl.revoked_at,
       sl.created_at,
+      rc.id as copy_id,
+      rc.reviewer_name as copy_reviewer_name,
+      rc.snapshot_title as copy_snapshot_title,
+      rc.snapshot_doc as copy_snapshot_doc,
+      rc.source_rev as copy_source_rev,
+      rc.locked_at as copy_locked_at,
       d.title as live_title,
-      case when sl.locked_at is null then d.doc else null end as live_doc
+      case when rc.locked_at is null then d.doc else null end as live_doc
     from share_links sl
     join documents d on d.id = sl.document_id
+    left join reviewer_copies rc
+      on rc.share_link_id = sl.id
+     and rc.reviewer_id = ${reviewerId ?? ""}
     where sl.id = ${parsed.linkId}
       and sl.revoked_at is null
       and d.deleted_at is null
@@ -840,26 +1118,31 @@ export async function resolveActiveShareLinkByToken(
   if (!verifyShareToken(token, row.token_salt)) return null;
 
   if (
-    row.locked_at !== null &&
-    row.snapshot_title !== null &&
-    row.snapshot_doc !== null &&
-    row.source_rev !== null
+    row.copy_id !== null &&
+    row.copy_locked_at !== null &&
+    row.copy_snapshot_title !== null &&
+    row.copy_snapshot_doc !== null &&
+    row.copy_source_rev !== null
   ) {
     return {
-      id: row.id,
+      linkId: row.id,
       documentId: row.document_id,
-      title: row.snapshot_title,
-      doc: normalizeDocument(row.snapshot_doc),
-      revision: row.source_rev,
-      lockedAt: toIso(row.locked_at),
+      copyId: row.copy_id,
+      reviewerName: row.copy_reviewer_name,
+      title: row.copy_snapshot_title,
+      doc: normalizeDocument(row.copy_snapshot_doc),
+      revision: row.copy_source_rev,
+      lockedAt: toIso(row.copy_locked_at),
       createdAt: toIso(row.created_at),
     };
   }
 
   const sanitizedDoc = buildSanitizedSnapshotDoc(row.live_doc);
   return {
-    id: row.id,
+    linkId: row.id,
     documentId: row.document_id,
+    copyId: row.copy_id,
+    reviewerName: row.copy_reviewer_name,
     title: row.live_title,
     doc: sanitizedDoc,
     revision: getShareSnapshotRevision(row.live_title, sanitizedDoc),
@@ -868,41 +1151,233 @@ export async function resolveActiveShareLinkByToken(
   };
 }
 
-/** Updates a reviewer's display name on their existing threads for this link. */
-export async function updateReviewerDisplayNameOnLink(
-  shareLinkId: string,
-  reviewerId: string,
-  newName: string,
-): Promise<void> {
-  const cleanName = sanitizeReviewerName(newName);
-  if (!cleanName) return;
-  const sql = getSql();
-  await sql`
-    update feedback_comments
-    set author_name = ${cleanName}
-    where share_link_id = ${shareLinkId}
-      and author_id = ${reviewerId}
-      and status <> 'deleted'
-  `;
+export type ClaimReviewerCopyResult =
+  | {
+      ok: true;
+      copyId: string;
+      assignedName: string;
+      requestedName: string;
+      disambiguated: boolean;
+    }
+  | {
+      ok: false;
+      status: 400 | 404 | 429;
+      code: "validation_error" | "link_unavailable" | "rate_limited";
+      error: string;
+    };
+
+const MAX_UNLOCKED_COPIES_PER_LINK = 200;
+
+/**
+ * Claims or renames the calling reviewer's isolated `reviewer_copies` row on an
+ * active share link. Automatically appends a numeric suffix (`"Phil 2"`, etc.)
+ * when another reviewer on this share link already holds the requested name.
+ * Prunes stale unlocked (zero-comment) copies so abandoned visitors cannot
+ * exhaust reviewer slots or hold names forever.
+ */
+export async function claimReviewerCopy({
+  shareLinkId,
+  reviewerId,
+  requestedName,
+}: {
+  shareLinkId: string;
+  reviewerId: string;
+  requestedName: string;
+}): Promise<ClaimReviewerCopyResult> {
+  const cleanName = sanitizeReviewerName(requestedName);
+  if (!cleanName) {
+    return {
+      ok: false,
+      status: 400,
+      code: "validation_error",
+      error: "Please enter a display name.",
+    };
+  }
+  if (cleanName.toLowerCase() === OWNER_DISPLAY_NAME.toLowerCase()) {
+    return {
+      ok: false,
+      status: 400,
+      code: "validation_error",
+      error: `Please use your own name instead of "${OWNER_DISPLAY_NAME}".`,
+    };
+  }
+
+  return getSql().begin(async (tx) => {
+    // Lock `share_links` exclusively to serialize link-wide copy pruning and
+    // unique name allocation cleanly in parent -> child lock order.
+    const [activeLink] = await tx<{ id: string; document_id: string }[]>`
+      select sl.id, sl.document_id
+      from share_links sl
+      join documents d on d.id = sl.document_id
+      where sl.id = ${shareLinkId}
+        and sl.revoked_at is null
+        and d.deleted_at is null
+      for update of sl
+    `;
+    if (!activeLink) {
+      return {
+        ok: false,
+        status: 404,
+        code: "link_unavailable",
+        error: "This share link is no longer available.",
+      };
+    }
+
+    const [existing] = await tx<{ id: string; reviewer_name: string }[]>`
+      select id, reviewer_name
+      from reviewer_copies
+      where share_link_id = ${activeLink.id}
+        and reviewer_id = ${reviewerId}
+      for update
+    `;
+
+    // Reclaim abandoned unlocked (0-comment) copies older than 7 days, and cap
+    // active unlocked copies by evicting the oldest abandoned rows if needed.
+    await tx`
+      delete from reviewer_copies
+      where share_link_id = ${activeLink.id}
+        and locked_at is null
+        and updated_at < now() - interval '7 days'
+        and reviewer_id <> ${reviewerId}
+    `;
+
+    if (!existing) {
+      await tx`
+        delete from reviewer_copies
+        where id in (
+          select id
+          from reviewer_copies
+          where share_link_id = ${activeLink.id}
+            and locked_at is null
+          order by updated_at desc, id desc
+          offset ${MAX_UNLOCKED_COPIES_PER_LINK - 1}
+        )
+      `;
+    }
+
+    const rejectedExactNames = new Set<string>();
+    const MAX_ATTEMPTS = 8;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+      const takenRows = existing
+        ? await tx<{ lower_name: string }[]>`
+            select lower(reviewer_name) as lower_name
+            from reviewer_copies
+            where share_link_id = ${activeLink.id}
+              and id <> ${existing.id}
+          `
+        : await tx<{ lower_name: string }[]>`
+            select lower(reviewer_name) as lower_name
+            from reviewer_copies
+            where share_link_id = ${activeLink.id}
+          `;
+      const taken = new Set(takenRows.map((r) => r.lower_name));
+      const candidate = pickAvailableReviewerName(
+        cleanName,
+        taken,
+        rejectedExactNames,
+      );
+
+      try {
+        if (existing) {
+          await tx.savepoint(async (sp) => {
+            await sp`
+              update reviewer_copies
+              set reviewer_name = ${candidate}, updated_at = now()
+              where id = ${existing.id}
+            `;
+            await sp`
+              update feedback_comments
+              set author_name = ${candidate}
+              where reviewer_copy_id = ${existing.id}
+                and status <> 'deleted'
+            `;
+          });
+          return {
+            ok: true,
+            copyId: existing.id,
+            assignedName: candidate,
+            requestedName: cleanName,
+            disambiguated: candidate.toLowerCase() !== cleanName.toLowerCase(),
+          };
+        }
+
+        const copyId = generateReviewerCopyId();
+        await tx.savepoint(async (sp) => {
+          await sp`
+            insert into reviewer_copies (
+              id,
+              document_id,
+              share_link_id,
+              reviewer_id,
+              reviewer_name
+            )
+            values (
+              ${copyId},
+              ${activeLink.document_id},
+              ${activeLink.id},
+              ${reviewerId},
+              ${candidate}
+            )
+          `;
+        });
+        return {
+          ok: true,
+          copyId,
+          assignedName: candidate,
+          requestedName: cleanName,
+          disambiguated: candidate.toLowerCase() !== cleanName.toLowerCase(),
+        };
+      } catch (error: unknown) {
+        if (
+          isPgUniqueViolation(error, "reviewer_copies_link_name_unique_idx") &&
+          attempt < MAX_ATTEMPTS - 1
+        ) {
+          rejectedExactNames.add(candidate);
+          continue;
+        }
+        if (
+          !existing &&
+          isPgUniqueViolation(error, "reviewer_copies_share_link_id_reviewer_id_key")
+        ) {
+          const [concurrent] = await tx<{ id: string; reviewer_name: string }[]>`
+            select id, reviewer_name
+            from reviewer_copies
+            where share_link_id = ${activeLink.id}
+              and reviewer_id = ${reviewerId}
+            limit 1
+          `;
+          if (concurrent) {
+            return {
+              ok: true,
+              copyId: concurrent.id,
+              assignedName: concurrent.reviewer_name,
+              requestedName: cleanName,
+              disambiguated:
+                concurrent.reviewer_name.toLowerCase() !== cleanName.toLowerCase(),
+            };
+          }
+        }
+        throw error;
+      }
+    }
+
+    throw new Error("Could not allocate a unique reviewer name.");
+  });
 }
 
 /**
- * Lists ONLY the calling reviewer's own isolated threads on this share link
+ * Lists ONLY the calling reviewer's own isolated threads on their reviewer copy
  * (open + resolved, excluding deleted). Never leaks any other reviewer's rows.
  */
-export async function listReviewerComments(
-  shareLinkId: string,
-  reviewerId: string,
-): Promise<{
+export async function listReviewerComments(copyId: string): Promise<{
   open: PublicFeedbackComment[];
   resolved: PublicFeedbackComment[];
 }> {
   const sql = getSql();
   const rows = await sql<FeedbackRow[]>`
-    select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+    select id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
     from feedback_comments
-    where share_link_id = ${shareLinkId}
-      and author_id = ${reviewerId}
+    where reviewer_copy_id = ${copyId}
       and status <> 'deleted'
     order by created_at asc, id asc
   `;
@@ -926,9 +1401,10 @@ export type CreateReviewerCommentResult =
     }
   | {
       ok: false;
-      status: 400 | 404 | 409 | 429;
+      status: 400 | 401 | 404 | 409 | 429;
       code:
         | "validation_error"
+        | "identity_required"
         | "link_unavailable"
         | "revision_changed"
         | "rate_limited";
@@ -938,23 +1414,20 @@ export type CreateReviewerCommentResult =
     };
 
 /**
- * Creates a new reviewer-isolated feedback thread on an active share link.
- * Inside a single `FOR UPDATE OF sl` transaction, verifies `expectedRevision`
- * against the effective document (both before and after lock), validates anchor
- * bounds and comment caps, and atomically locks an unlocked link on the first
- * valid comment.
+ * Creates a new reviewer-isolated feedback thread on the calling reviewer's
+ * copy. Locks `share_links` (FOR SHARE) -> `reviewer_copies` (FOR UPDATE) so
+ * each reviewer locks their own sanitized snapshot lazily on their first valid
+ * comment without freezing the draft for other reviewers on the same link.
  */
 export async function createReviewerComment({
   shareLinkId,
   reviewerId,
-  reviewerName,
   segments,
   message,
   expectedRevision,
 }: {
   shareLinkId: string;
   reviewerId: string;
-  reviewerName: string;
   segments: FeedbackAnchorSegmentInput[];
   message: string;
   expectedRevision: string;
@@ -969,37 +1442,11 @@ export async function createReviewerComment({
     };
   }
 
-  const cleanName = sanitizeReviewerName(reviewerName);
-  if (!cleanName) {
-    return {
-      ok: false,
-      status: 400,
-      code: "validation_error",
-      error: "Display name is required.",
-    };
-  }
-
   return getSql().begin(async (tx) => {
-    // Re-check link is still active & lock link row to serialize locking,
-    // revision checks, cap enforcement, and concurrent revocation.
-    const [activeLink] = await tx<
-      Pick<
-        ShareLinkRow,
-        | "id"
-        | "document_id"
-        | "snapshot_title"
-        | "snapshot_doc"
-        | "source_rev"
-        | "locked_at"
-      >[]
-    >`
-      select
-        sl.id,
-        sl.document_id,
-        sl.snapshot_title,
-        sl.snapshot_doc,
-        sl.source_rev,
-        sl.locked_at
+    // Lock `share_links` exclusively (parent -> child order) to serialize
+    // link-wide comment and locked-reviewer caps cleanly under concurrency.
+    const [activeLink] = await tx<{ id: string; document_id: string }[]>`
+      select sl.id, sl.document_id
       from share_links sl
       join documents d on d.id = sl.document_id
       where sl.id = ${shareLinkId}
@@ -1016,11 +1463,38 @@ export async function createReviewerComment({
       };
     }
 
+    const [copy] = await tx<ReviewerCopyRow[]>`
+      select
+        id,
+        document_id,
+        share_link_id,
+        reviewer_id,
+        reviewer_name,
+        snapshot_title,
+        snapshot_doc,
+        source_rev,
+        locked_at,
+        created_at,
+        updated_at
+      from reviewer_copies
+      where share_link_id = ${activeLink.id}
+        and reviewer_id = ${reviewerId}
+      for update
+    `;
+    if (!copy) {
+      return {
+        ok: false,
+        status: 401,
+        code: "identity_required",
+        error: "Please enter your name before commenting.",
+      };
+    }
+
     const isAlreadyLocked =
-      activeLink.locked_at !== null &&
-      activeLink.snapshot_title !== null &&
-      activeLink.snapshot_doc !== null &&
-      activeLink.source_rev !== null;
+      copy.locked_at !== null &&
+      copy.snapshot_title !== null &&
+      copy.snapshot_doc !== null &&
+      copy.source_rev !== null;
 
     let effectiveTitle: string;
     let effectiveDoc: PlateValue;
@@ -1028,10 +1502,10 @@ export async function createReviewerComment({
     let effectiveLockedAt: string | null;
 
     if (isAlreadyLocked) {
-      effectiveTitle = activeLink.snapshot_title!;
-      effectiveDoc = normalizeDocument(activeLink.snapshot_doc);
-      effectiveRevision = activeLink.source_rev!;
-      effectiveLockedAt = toIso(activeLink.locked_at!);
+      effectiveTitle = copy.snapshot_title!;
+      effectiveDoc = normalizeDocument(copy.snapshot_doc);
+      effectiveRevision = copy.source_rev!;
+      effectiveLockedAt = toIso(copy.locked_at!);
     } else {
       // Plain SELECT (never FOR UPDATE on documents) to avoid deadlocks with editor saves.
       const [liveDoc] = await tx<{ title: string; doc: unknown }[]>`
@@ -1058,8 +1532,8 @@ export async function createReviewerComment({
       effectiveLockedAt = null;
     }
 
-    // Check revision BOTH before and after lock so a stale second reviewer can
-    // never silently anchor to edited prose.
+    // Verify expectedRevision against the effective document so a stale tab
+    // can never silently anchor to edited prose (including same-length edits).
     if (expectedRevision !== effectiveRevision) {
       return {
         ok: false,
@@ -1084,13 +1558,30 @@ export async function createReviewerComment({
       };
     }
 
+    if (!isAlreadyLocked) {
+      const [lockedCountRow] = await tx<{ count: string | number }[]>`
+        select count(*) as count
+        from reviewer_copies
+        where share_link_id = ${activeLink.id}
+          and locked_at is not null
+      `;
+      if (Number(lockedCountRow?.count ?? 0) >= MAX_REVIEWERS_PER_LINK) {
+        return {
+          ok: false,
+          status: 429,
+          code: "rate_limited",
+          error: "This review link has reached its maximum number of reviewers.",
+        };
+      }
+    }
+
     const [counts] = await tx<{
       total_count: string | number;
       reviewer_count: string | number;
     }[]>`
       select
         count(*) filter (where status <> 'deleted') as total_count,
-        count(*) filter (where status <> 'deleted' and author_id = ${reviewerId}) as reviewer_count
+        count(*) filter (where status <> 'deleted' and reviewer_copy_id = ${copy.id}) as reviewer_count
       from feedback_comments
       where share_link_id = ${activeLink.id}
     `;
@@ -1100,7 +1591,7 @@ export async function createReviewerComment({
         ok: false,
         status: 429,
         code: "rate_limited",
-        error: `You have reached the limit of ${MAX_COMMENTS_PER_REVIEWER} comments on this snapshot.`,
+        error: `You have reached the limit of ${MAX_COMMENTS_PER_REVIEWER} comments on this review.`,
       };
     }
     if (Number(counts?.total_count ?? 0) >= MAX_COMMENTS_PER_LINK) {
@@ -1114,13 +1605,14 @@ export async function createReviewerComment({
 
     if (!isAlreadyLocked) {
       const [lockedRow] = await tx<{ locked_at: Date | string }[]>`
-        update share_links
+        update reviewer_copies
         set
           snapshot_title = ${effectiveTitle},
           snapshot_doc = ${tx.json(effectiveDoc as never)},
           source_rev = ${effectiveRevision},
-          locked_at = now()
-        where id = ${activeLink.id}
+          locked_at = now(),
+          updated_at = now()
+        where id = ${copy.id}
         returning locked_at
       `;
       effectiveLockedAt = toIso(lockedRow.locked_at);
@@ -1132,7 +1624,7 @@ export async function createReviewerComment({
       {
         id: generateFeedbackMessageId(),
         authorType: "reviewer",
-        authorName: cleanName,
+        authorName: copy.reviewer_name,
         content: trimmed,
         createdAt: now,
       },
@@ -1142,6 +1634,7 @@ export async function createReviewerComment({
       insert into feedback_comments (
         id,
         share_link_id,
+        reviewer_copy_id,
         document_id,
         status,
         author_id,
@@ -1152,14 +1645,15 @@ export async function createReviewerComment({
       values (
         ${commentId},
         ${activeLink.id},
+        ${copy.id},
         ${activeLink.document_id},
         'open',
         ${reviewerId},
-        ${cleanName},
+        ${copy.reviewer_name},
         ${tx.json(validated.anchor as never)},
         ${tx.json(messages as never)}
       )
-      returning id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      returning id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
     `;
 
     return {
@@ -1179,20 +1673,18 @@ export type ReviewerMutationErrorCode =
 
 /**
  * Appends a reviewer reply to their own isolated thread under consistent
- * `share_links` (FOR SHARE) -> `feedback_comments` (FOR UPDATE) locks.
+ * `share_links` (FOR SHARE) -> `reviewer_copies` (FOR SHARE) -> `feedback_comments` (FOR UPDATE) locks.
  * Automatically reopens a resolved thread so the owner sees the follow-up.
  */
 export async function replyToReviewerComment({
   shareLinkId,
   commentId,
   reviewerId,
-  reviewerName,
   content,
 }: {
   shareLinkId: string;
   commentId: string;
   reviewerId: string;
-  reviewerName: string;
   content: string;
 }): Promise<
   | { ok: true; comment: PublicFeedbackComment }
@@ -1205,15 +1697,6 @@ export async function replyToReviewerComment({
       status: 400,
       code: "validation_error",
       error: `Reply must be 1–${MAX_MESSAGE_LENGTH} characters.`,
-    };
-  }
-  const cleanName = sanitizeReviewerName(reviewerName);
-  if (!cleanName) {
-    return {
-      ok: false,
-      status: 400,
-      code: "validation_error",
-      error: "Display name is required.",
     };
   }
 
@@ -1236,11 +1719,27 @@ export async function replyToReviewerComment({
       };
     }
 
+    const [copy] = await tx<{ id: string; reviewer_name: string }[]>`
+      select id, reviewer_name
+      from reviewer_copies
+      where share_link_id = ${shareLinkId}
+        and reviewer_id = ${reviewerId}
+      for share
+    `;
+    if (!copy) {
+      return {
+        ok: false,
+        status: 404,
+        code: "comment_not_found",
+        error: "Comment not found.",
+      };
+    }
+
     const [existing] = await tx<FeedbackRow[]>`
-      select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      select id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
       from feedback_comments
       where id = ${commentId}
-        and share_link_id = ${shareLinkId}
+        and reviewer_copy_id = ${copy.id}
         and author_id = ${reviewerId}
         and status <> 'deleted'
       for update
@@ -1271,7 +1770,7 @@ export async function replyToReviewerComment({
       {
         id: generateFeedbackMessageId(),
         authorType: "reviewer",
-        authorName: cleanName,
+        authorName: copy.reviewer_name,
         content: trimmed,
         createdAt: new Date().toISOString(),
       },
@@ -1279,9 +1778,9 @@ export async function replyToReviewerComment({
 
     const [updated] = await tx<FeedbackRow[]>`
       update feedback_comments
-      set status = 'open', messages = ${tx.json(nextMessages as never)}, author_name = ${cleanName}, updated_at = now()
+      set status = 'open', messages = ${tx.json(nextMessages as never)}, author_name = ${copy.reviewer_name}, updated_at = now()
       where id = ${commentId}
-      returning id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      returning id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
     `;
 
     return {
@@ -1337,11 +1836,27 @@ export async function editReviewerMessage({
       };
     }
 
+    const [copy] = await tx<{ id: string }[]>`
+      select id
+      from reviewer_copies
+      where share_link_id = ${shareLinkId}
+        and reviewer_id = ${reviewerId}
+      for share
+    `;
+    if (!copy) {
+      return {
+        ok: false,
+        status: 404,
+        code: "comment_not_found",
+        error: "Comment not found.",
+      };
+    }
+
     const [existing] = await tx<FeedbackRow[]>`
-      select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      select id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
       from feedback_comments
       where id = ${commentId}
-        and share_link_id = ${shareLinkId}
+        and reviewer_copy_id = ${copy.id}
         and author_id = ${reviewerId}
         and status <> 'deleted'
       for update
@@ -1381,7 +1896,7 @@ export async function editReviewerMessage({
       update feedback_comments
       set messages = ${tx.json(nextMessages as never)}, updated_at = now()
       where id = ${commentId}
-      returning id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      returning id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
     `;
 
     return {
@@ -1393,7 +1908,8 @@ export async function editReviewerMessage({
 
 /**
  * Deletes the reviewer's own thread ONLY when no owner reply exists, verified
- * atomically under `share_links` (FOR SHARE) -> `feedback_comments` (FOR UPDATE).
+ * atomically under `share_links` (FOR SHARE) -> `reviewer_copies` (FOR SHARE) ->
+ * `feedback_comments` (FOR UPDATE). The reviewer's copy stays locked.
  */
 export async function deleteReviewerComment({
   shareLinkId,
@@ -1426,11 +1942,27 @@ export async function deleteReviewerComment({
       };
     }
 
+    const [copy] = await tx<{ id: string }[]>`
+      select id
+      from reviewer_copies
+      where share_link_id = ${shareLinkId}
+        and reviewer_id = ${reviewerId}
+      for share
+    `;
+    if (!copy) {
+      return {
+        ok: false,
+        status: 404,
+        code: "comment_not_found",
+        error: "Comment not found.",
+      };
+    }
+
     const [existing] = await tx<FeedbackRow[]>`
-      select id, share_link_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
+      select id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
       from feedback_comments
       where id = ${commentId}
-        and share_link_id = ${shareLinkId}
+        and reviewer_copy_id = ${copy.id}
         and author_id = ${reviewerId}
         and status <> 'deleted'
       for update

@@ -702,7 +702,6 @@ test.describe("README Demo Screenshots", () => {
       headers: { origin: appOrigin },
       data: {
         docId: mainDoc.id,
-        label: "Draft 2 — Early Readers",
       },
     });
     expect(createLinkRes.status()).toBe(201);

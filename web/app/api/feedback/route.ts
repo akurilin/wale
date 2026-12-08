@@ -3,7 +3,7 @@ import { withAuth } from "@/lib/auth/server";
 import { isValidDocumentId } from "@/lib/document/storage";
 import {
   countOpenFeedbackForDocument,
-  isValidShareLinkId,
+  isValidReviewerCopyId,
   readDocumentFeedbackPayload,
 } from "@/lib/share/storage";
 
@@ -15,7 +15,7 @@ export const GET = withAuth(async (req: Request) => {
   const { searchParams } = new URL(req.url);
   const docId = searchParams.get("docId");
   const countOnly = searchParams.get("countOnly") === "true";
-  const linkIdParam = searchParams.get("linkId");
+  const reviewerParam = searchParams.get("reviewer");
 
   if (!docId || !isValidDocumentId(docId)) {
     return NextResponse.json({ error: "Invalid document id." }, { status: 400 });
@@ -36,22 +36,22 @@ export const GET = withAuth(async (req: Request) => {
     }
   }
 
-  let selectedLinkId: string | null | undefined;
-  if (linkIdParam === "all") {
-    selectedLinkId = null;
-  } else if (linkIdParam) {
-    if (!isValidShareLinkId(linkIdParam)) {
+  let selectedCopyId: string | null | undefined;
+  if (reviewerParam === "all") {
+    selectedCopyId = null;
+  } else if (reviewerParam) {
+    if (!isValidReviewerCopyId(reviewerParam)) {
       return NextResponse.json(
-        { error: "Invalid share link id." },
+        { error: "Invalid reviewer copy id." },
         { status: 400 },
       );
     }
-    selectedLinkId = linkIdParam;
+    selectedCopyId = reviewerParam;
   }
 
   try {
     const payload = await readDocumentFeedbackPayload(docId, {
-      selectedLinkId,
+      selectedCopyId,
     });
     if (!payload) {
       return NextResponse.json({ error: "Document not found." }, { status: 404 });

@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
-import { isAllowedMutationOrigin } from "@/lib/auth/session";
+import {
+  getReviewerSessionFromRequest,
+  isAllowedMutationOrigin,
+} from "@/lib/auth/session";
 import { extractAssetIdsFromDoc, getAssetBinary } from "@/lib/assets/storage";
 import { isValidAssetId } from "@/lib/assets/types";
 import { SHARE_PRIVACY_HEADERS, shareJson } from "@/lib/share/server";
-import { resolveActiveShareLinkByToken } from "@/lib/share/storage";
+import { resolveReviewerShareView } from "@/lib/share/storage";
 
 export const runtime = "nodejs";
 
@@ -15,8 +18,8 @@ type ShareAssetRouteContext = {
  * Serves an image asset to an unauthenticated reviewer ONLY when:
  * 1. The share capability token is valid, active (not revoked), and its parent
  *    document is not soft-deleted; and
- * 2. The requested `assetId` appears in that share link's effective sanitized
- *    snapshot document.
+ * 2. The requested `assetId` appears in the calling reviewer's effective
+ *    sanitized document (their own locked copy, or the live draft if unlocked).
  *
  * Strictly serves `Cache-Control: private, no-store` so revoking a share link
  * immediately cuts off access without stale browser caches.
@@ -37,8 +40,9 @@ export async function GET(
     return shareJson({ error: "Asset not found." }, { status: 404 });
   }
 
-  const link = await resolveActiveShareLinkByToken(token);
-  if (!link) {
+  const reviewer = getReviewerSessionFromRequest(req);
+  const view = await resolveReviewerShareView(token, reviewer?.reviewerId);
+  if (!view) {
     return shareJson(
       {
         error: "This share link is no longer available.",
@@ -48,7 +52,7 @@ export async function GET(
     );
   }
 
-  const allowedIds = extractAssetIdsFromDoc(link.doc);
+  const allowedIds = extractAssetIdsFromDoc(view.doc);
   if (!allowedIds.has(id)) {
     return shareJson({ error: "Asset not found." }, { status: 404 });
   }

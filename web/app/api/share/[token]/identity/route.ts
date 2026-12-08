@@ -5,11 +5,7 @@ import {
   getReviewerCookieOptions,
 } from "@/lib/auth/session";
 import { shareJson, withShareToken } from "@/lib/share/server";
-import {
-  OWNER_DISPLAY_NAME,
-  sanitizeReviewerName,
-  updateReviewerDisplayNameOnLink,
-} from "@/lib/share/storage";
+import { claimReviewerCopy } from "@/lib/share/storage";
 import { MAX_REVIEWER_NAME_LENGTH } from "@/lib/share/types";
 
 const identitySchema = z.object({
@@ -17,9 +13,10 @@ const identitySchema = z.object({
 });
 
 /**
- * Establishes or updates the caller's signed reviewer identity cookie.
- * Preserves the existing `reviewerId` when renaming so the reviewer keeps
- * access to all their previously posted comments on this browser.
+ * Establishes or updates the caller's signed reviewer identity cookie and
+ * claims/renames their isolated `reviewer_copies` row on this share link.
+ * Automatically allocates a unique modified display name (e.g. `"Phil 2"`) when
+ * another reviewer on the same document already holds the requested name.
  */
 export const POST = withShareToken(async ({ req, link, reviewer }) => {
   let rawBody: unknown;
@@ -37,37 +34,50 @@ export const POST = withShareToken(async ({ req, link, reviewer }) => {
     );
   }
 
-  const cleanName = sanitizeReviewerName(parsed.data.name);
-  if (!cleanName) {
-    return shareJson(
-      { error: "Please enter a display name." },
-      { status: 400 },
-    );
-  }
-
-  if (cleanName.toLowerCase() === OWNER_DISPLAY_NAME.toLowerCase()) {
-    return shareJson(
-      { error: `Please use your own name instead of "${OWNER_DISPLAY_NAME}".` },
-      { status: 400 },
-    );
-  }
-
   const reviewerId = reviewer?.reviewerId ?? generateReviewerId();
-  if (reviewer && reviewer.name !== cleanName) {
-    await updateReviewerDisplayNameOnLink(link.id, reviewerId, cleanName).catch(
-      () => {},
+
+  try {
+    const claimed = await claimReviewerCopy({
+      shareLinkId: link.id,
+      reviewerId,
+      requestedName: parsed.data.name,
+    });
+
+    if (!claimed.ok) {
+      return shareJson(
+        { error: claimed.error, code: claimed.code },
+        { status: claimed.status },
+      );
+    }
+
+    // Store the reviewer's preferred (requested) name in their site-wide cookie
+    // as a convenient default for future articles; this article always reads its
+    // authoritative disambiguated name from `reviewer_copies`.
+    const token = createReviewerSessionToken({
+      reviewerId,
+      name: claimed.requestedName,
+    });
+    const cookieOpts = getReviewerCookieOptions();
+
+    const response = shareJson({
+      reviewer: {
+        name: claimed.assignedName,
+        requestedName: claimed.requestedName,
+        disambiguated: claimed.disambiguated,
+      },
+    });
+    response.cookies.set(cookieOpts.name, token, {
+      httpOnly: cookieOpts.httpOnly,
+      sameSite: cookieOpts.sameSite,
+      secure: cookieOpts.secure,
+      path: cookieOpts.path,
+      maxAge: cookieOpts.maxAge,
+    });
+    return response;
+  } catch {
+    return shareJson(
+      { error: "Could not save your name. Please try again." },
+      { status: 500 },
     );
   }
-  const token = createReviewerSessionToken({ reviewerId, name: cleanName });
-  const cookieOpts = getReviewerCookieOptions();
-
-  const response = shareJson({ reviewer: { name: cleanName } });
-  response.cookies.set(cookieOpts.name, token, {
-    httpOnly: cookieOpts.httpOnly,
-    sameSite: cookieOpts.sameSite,
-    secure: cookieOpts.secure,
-    path: cookieOpts.path,
-    maxAge: cookieOpts.maxAge,
-  });
-  return response;
 });

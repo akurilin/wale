@@ -1,5 +1,5 @@
 export interface FeedbackRouteOptions {
-  link?: string;
+  reviewer?: string;
 }
 
 export interface SettingsRouteOptions {
@@ -24,7 +24,7 @@ export function feedbackPath(
   options?: FeedbackRouteOptions,
 ): string {
   const params = new URLSearchParams();
-  if (options?.link) params.set("link", options.link);
+  if (options?.reviewer) params.set("reviewer", options.reviewer);
   return appendQuery(`/d/${docId}/feedback`, params);
 }
 

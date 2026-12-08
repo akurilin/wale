@@ -612,6 +612,41 @@ function formatCompactUrl(rawUrl: string): string {
 
 const WEB_TOOL_NAMES = new Set(["web_search", "read_webpage", "map_website"]);
 
+function formatFirecrawlCachedCopy(
+  result: unknown,
+): { shortLabel: string; tooltip: string } | null {
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    return null;
+  }
+  const record = result as Record<string, unknown>;
+  if (
+    record.ok !== true ||
+    record.cacheState !== "hit" ||
+    typeof record.cachedAt !== "string"
+  ) {
+    return null;
+  }
+
+  const timestamp = Date.parse(record.cachedAt);
+  if (Number.isNaN(timestamp)) return null;
+
+  const date = new Date(timestamp);
+  const now = new Date();
+  const sameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+
+  const shortTime = sameDay
+    ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
+    : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+  return {
+    shortLabel: `cached ${shortTime}`,
+    tooltip: `Firecrawl served a cached copy from ${date.toLocaleString()}`,
+  };
+}
+
 /**
  * Compact inline status pill for live tool calls (document edits, comments,
  * web research, and any fallback tool) so the user always sees what Wale is
@@ -620,11 +655,16 @@ const WEB_TOOL_NAMES = new Set(["web_search", "read_webpage", "map_website"]);
 const ToolStatusPill: ToolCallMessagePartComponent = ({
   toolName,
   args,
+  result,
   status,
 }) => {
   const isRunning = status?.type === "running";
   const record =
     args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+  const cachedCopy =
+    !isRunning && toolName === "read_webpage"
+      ? formatFirecrawlCachedCopy(result)
+      : null;
 
   let label = isRunning ? `Running ${toolName}…` : `Used ${toolName}`;
   let Icon = CheckIcon;
@@ -695,6 +735,8 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
           : `tool-status-${toolName}`
       }
       data-status={isRunning ? "running" : "complete"}
+      data-cache-state={cachedCopy ? "hit" : undefined}
+      title={cachedCopy?.tooltip}
       className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
     >
       {isRunning ? (
@@ -703,6 +745,14 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
         <Icon className="size-3 shrink-0" />
       )}
       <span className="min-w-0 truncate">{label}</span>
+      {cachedCopy && (
+        <span
+          data-testid="web-tool-cache-hint"
+          className="shrink-0 text-[11px] text-muted-foreground/75"
+        >
+          · {cachedCopy.shortLabel}
+        </span>
+      )}
     </div>
   );
 };

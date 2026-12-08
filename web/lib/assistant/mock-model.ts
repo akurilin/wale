@@ -13,14 +13,14 @@ import { HIGHLIGHTED_TEXT_HEADING, REQUEST_CONTEXT_HEADER } from "./prompt";
 function createUsage() {
   return {
     inputTokens: {
-      total: 1,
-      noCache: 1,
-      cacheRead: undefined,
-      cacheWrite: undefined,
+      total: 100,
+      noCache: 30,
+      cacheRead: 70,
+      cacheWrite: 10,
     },
     outputTokens: {
-      total: 1,
-      text: 1,
+      total: 10,
+      text: 10,
       reasoning: undefined,
     },
   };
@@ -580,6 +580,21 @@ export function createMockAssistantModel() {
       if (/^report prompt diagnostics\b/i.test(userText)) {
         const systemText = getSystemText(prompt);
         const lastUserRaw = getLastUserRawText(prompt);
+        const userMessages = prompt.filter(
+          (
+            message,
+          ): message is Extract<(typeof prompt)[number], { role: "user" }> =>
+            message.role === "user",
+        );
+        const allUsersHaveRequestContext =
+          userMessages.length > 0 &&
+          userMessages.every((message) =>
+            message.content.some(
+              (part) =>
+                part.type === "text" &&
+                part.text.includes(REQUEST_CONTEXT_HEADER),
+            ),
+          );
         const readDocStats = countPrunedToolResults(prompt, "read_document");
         const editDocStats = countPrunedToolResults(prompt, "edit_document");
         const hasClockInSystem = systemText.includes("Current time:");
@@ -587,7 +602,7 @@ export function createMockAssistantModel() {
           REQUEST_CONTEXT_HEADER,
         );
         return createTextStep(
-          `DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} readDocTotal=${readDocStats.total} readDocPruned=${readDocStats.pruned} editDocTotal=${editDocStats.total} editDocPruned=${editDocStats.pruned}`,
+          `DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} allUsersHaveRequestContext=${allUsersHaveRequestContext} readDocTotal=${readDocStats.total} readDocPruned=${readDocStats.pruned} editDocTotal=${editDocStats.total} editDocPruned=${editDocStats.pruned}`,
         );
       }
 

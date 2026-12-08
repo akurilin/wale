@@ -7,7 +7,10 @@ import {
   resolveDocumentModelTier,
 } from "@/lib/settings/types";
 import {
+  applyAnthropicCacheBreakpoints,
+  createAnthropicCachedSystemMessage,
   createPrepareStepPruner,
+  isAnthropicModelId,
   pruneModelMessagesForContext,
 } from "./context-window";
 import { buildDocumentCapabilities } from "./document-tools";
@@ -19,7 +22,7 @@ import {
   getReasoningEffortForTier,
 } from "./model-ids";
 import {
-  appendRequestContextToLastUserMessage,
+  applyRequestContextsToUserMessages,
   buildChatSystemPrompt,
   buildRequestContextSuffix,
 } from "./prompt";
@@ -98,33 +101,44 @@ export async function runAssistant(request: AssistantRequest) {
     requestedModel: modelId,
     reasoningEffort,
   });
-  const instructions = buildChatSystemPrompt({
+  const instructionsText = buildChatSystemPrompt({
     modelId,
     capabilityInstructions,
   });
 
-  // Append per-request dynamic metadata (timestamp, selection, excerpt) to the
-  // latest user message rather than the system prompt so prompt caching stays warm.
-  const messagesWithRequestContext = appendRequestContextToLastUserMessage(
-    rawMessages,
-    buildRequestContextSuffix({
+  // Replay each user turn's frozen request-context block (and attach a fresh
+  // one only when missing on the latest turn) so multi-turn prefixes stay
+  // byte-identical for provider prompt caching across turns.
+  const messagesWithRequestContext = applyRequestContextsToUserMessages({
+    messages: rawMessages,
+    uiMessages: request.messages,
+    requestContexts: request.requestContexts,
+    fallbackLatestContext: buildRequestContextSuffix({
       documentContext: request.documentContext,
       reviewMode: request.reviewMode,
     }),
-  );
+  });
 
   // Deterministically prune superseded/aged tool outputs in the model-facing
   // projection while leaving persisted chat history untouched.
   const pruned = pruneModelMessagesForContext({
     messages: messagesWithRequestContext,
-    instructions,
+    instructions: instructionsText,
     tools,
     limits,
   });
 
+  const enableAnthropicCache = isAnthropicModelId(modelId);
+  const instructions = enableAnthropicCache
+    ? createAnthropicCachedSystemMessage(instructionsText)
+    : instructionsText;
+  const preparedMessages = enableAnthropicCache
+    ? applyAnthropicCacheBreakpoints(pruned.messages)
+    : pruned.messages;
+
   return streamText({
     model,
-    messages: pruned.messages,
+    messages: preparedMessages,
     instructions,
     tools,
     stopWhen: tools ? isStepCount(MAX_ASSISTANT_TOOL_STEPS) : undefined,
@@ -132,7 +146,8 @@ export async function runAssistant(request: AssistantRequest) {
       ? createPrepareStepPruner({
           limits,
           tools,
-          initialInstructions: instructions,
+          initialInstructions: instructionsText,
+          enableAnthropicCacheBreakpoints: enableAnthropicCache,
         })
       : undefined,
     onEnd: createUsageRecorder({

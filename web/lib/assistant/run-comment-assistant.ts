@@ -16,9 +16,12 @@ import {
 } from "@/lib/settings/types";
 import { getActiveSessionMessages } from "./chat-session";
 import {
+  applyAnthropicCacheBreakpoints,
+  createAnthropicCachedSystemMessage,
   createPrepareStepPruner,
   estimatePromptTokens,
   fitEssayMarkdownToBudget,
+  isAnthropicModelId,
 } from "./context-window";
 import { buildDocumentTools } from "./document-tools";
 import { resolveAssistantModel, resolveAssistantModelId } from "./model";
@@ -27,6 +30,7 @@ import { getReasoningEffortForTier } from "./model-ids";
 import {
   appendRequestContextToLastUserMessage,
   buildCommentSystemPrompt,
+  buildCommentSystemPromptParts,
   buildRequestContextSuffix,
   formatSidebarChatContext,
 } from "./prompt";
@@ -213,25 +217,38 @@ export async function runCommentAssistant({
     maxTokens: essayBudgetTokens,
   });
 
-  const instructions = buildCommentSystemPrompt({
-    modelId,
-    capabilityInstructions: sharedCapabilities.instructions,
-    highlightedText,
-    essayMarkdown: fittedEssay.markdown,
-    essayTruncated: fittedEssay.truncated,
-    sidebarContext,
-  });
+  const { staticInstructions, dynamicInstructions } =
+    buildCommentSystemPromptParts({
+      modelId,
+      capabilityInstructions: sharedCapabilities.instructions,
+      highlightedText,
+      essayMarkdown: fittedEssay.markdown,
+      essayTruncated: fittedEssay.truncated,
+      sidebarContext,
+    });
+  const combinedInstructionsText = `${staticInstructions}\n\n${dynamicInstructions}`;
+  const enableAnthropicCache = isAnthropicModelId(modelId);
+  const instructions = enableAnthropicCache
+    ? [
+        createAnthropicCachedSystemMessage(staticInstructions),
+        { role: "system" as const, content: dynamicInstructions },
+      ]
+    : combinedInstructionsText;
+  const preparedMessages = enableAnthropicCache
+    ? applyAnthropicCacheBreakpoints(promptMessages)
+    : promptMessages;
 
   const result = await generateText({
     model,
     instructions,
-    messages: promptMessages,
+    messages: preparedMessages,
     tools: commentTools,
     stopWhen: isStepCount(MAX_ASSISTANT_TOOL_STEPS),
     prepareStep: createPrepareStepPruner({
       limits,
       tools: commentTools,
-      initialInstructions: instructions,
+      initialInstructions: combinedInstructionsText,
+      enableAnthropicCacheBreakpoints: enableAnthropicCache,
     }),
     onEnd: createUsageRecorder({
       document: { id: comment.documentId },

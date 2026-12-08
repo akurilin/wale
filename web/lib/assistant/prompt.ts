@@ -1,5 +1,10 @@
 import type { ModelMessage, UIMessage } from "ai";
-import type { AssistantDocumentContext } from "./types";
+import {
+  buildRequestContextSuffix,
+  REQUEST_CONTEXT_HEADER,
+} from "./request-context";
+
+export { buildRequestContextSuffix, REQUEST_CONTEXT_HEADER };
 
 const MAX_SIDEBAR_MESSAGES = 20;
 const MAX_SIDEBAR_CONTEXT_CHARS = 6_000;
@@ -9,13 +14,6 @@ const MAX_SIDEBAR_CONTEXT_CHARS = 6_000;
  * so the deterministic mock model stays in sync with the real prompt format.
  */
 export const HIGHLIGHTED_TEXT_HEADING = "Currently highlighted text:";
-
-/**
- * Delimiter for per-request dynamic context (current time, editor selection,
- * excerpt) appended to the latest user message so the system prompt and prior
- * conversation history stay byte-identical for provider prompt caching.
- */
-export const REQUEST_CONTEXT_HEADER = "[Request context]";
 
 /**
  * Stable base identity and universal guardrails shared by every Wale surface
@@ -34,42 +32,26 @@ function buildBasePrompt(modelId: string): string {
   ].join(" ");
 }
 
-function buildCurrentTimeNote(now: Date = new Date()): string {
-  // Rounded to the minute so rapid multi-step turns share the exact same value.
-  const rounded = new Date(now.getTime());
-  rounded.setSeconds(0, 0);
-  return `Current time: ${rounded.toISOString()}`;
-}
+function appendTextSuffixToUserMessage(
+  message: ModelMessage,
+  suffix: string,
+): ModelMessage {
+  if (message.role !== "user" || !suffix) return message;
 
-/**
- * Builds the request-only metadata block (timestamp + optional selection and
- * excerpt) appended to the latest user message instead of the system prompt.
- */
-export function buildRequestContextSuffix({
-  documentContext,
-  reviewMode,
-  now,
-}: {
-  documentContext?: AssistantDocumentContext;
-  reviewMode?: boolean;
-  now?: Date;
-} = {}): string {
-  const sections = [REQUEST_CONTEXT_HEADER, buildCurrentTimeNote(now)];
+  const suffixPart = {
+    type: "text" as const,
+    text: `\n\n${suffix}`,
+  };
 
-  if (reviewMode) {
-    sections.push(
-      'Review mode: The user submitted this message with "Review" (⌘↵) to inspect your edits as an interactive diff. Read the document and apply your suggested edits using `edit_document` with `review: true` so the user can accept or reject each change individually in the diff review UI—rather than only listing suggestions in chat.',
-    );
-  }
-
-  if (documentContext?.selectionText) {
-    sections.push(`Current selection:\n${documentContext.selectionText}`);
-  }
-  if (documentContext?.excerpt) {
-    sections.push(`Document excerpt:\n${documentContext.excerpt}`);
-  }
-
-  return sections.join("\n\n");
+  return typeof message.content === "string"
+    ? {
+        ...message,
+        content: [{ type: "text", text: message.content }, suffixPart],
+      }
+    : {
+        ...message,
+        content: [...message.content, suffixPart],
+      };
 }
 
 /**
@@ -92,28 +74,58 @@ export function appendRequestContextToLastUserMessage(
   }
   if (lastUserIndex === -1) return [...messages];
 
-  const target = messages[lastUserIndex];
-  if (target.role !== "user") return [...messages];
-
-  const suffixPart = {
-    type: "text" as const,
-    text: `\n\n${requestContext}`,
-  };
-
-  const updatedUserMessage: ModelMessage =
-    typeof target.content === "string"
-      ? {
-          ...target,
-          content: [{ type: "text", text: target.content }, suffixPart],
-        }
-      : {
-          ...target,
-          content: [...target.content, suffixPart],
-        };
-
   return messages.map((message, index) =>
-    index === lastUserIndex ? updatedUserMessage : message,
+    index === lastUserIndex
+      ? appendTextSuffixToUserMessage(message, requestContext)
+      : message,
   );
+}
+
+/**
+ * Replays each user turn's frozen `[Request context]` onto its matching
+ * `ModelMessage` so earlier turns stay byte-identical across multi-turn chats
+ * for provider prompt caching. Falls back to `fallbackLatestContext` on the
+ * final user message when no frozen entry was provided for it.
+ */
+export function applyRequestContextsToUserMessages({
+  messages,
+  uiMessages,
+  requestContexts,
+  fallbackLatestContext,
+}: {
+  messages: ReadonlyArray<ModelMessage>;
+  uiMessages: ReadonlyArray<UIMessage>;
+  requestContexts?: Readonly<Record<string, string>>;
+  fallbackLatestContext: string;
+}): ModelMessage[] {
+  const userUiIds = uiMessages
+    .filter((message) => message.role === "user")
+    .map((message) => message.id);
+
+  let lastUserMessageIndex = -1;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === "user") {
+      lastUserMessageIndex = i;
+      break;
+    }
+  }
+  if (lastUserMessageIndex === -1) return [...messages];
+
+  let userTurnIndex = 0;
+  return messages.map((message, index) => {
+    if (message.role !== "user") return message;
+    const uiId = userUiIds[userTurnIndex];
+    userTurnIndex += 1;
+
+    const frozen = uiId ? requestContexts?.[uiId]?.trim() : undefined;
+    const contextToAttach =
+      frozen ||
+      (index === lastUserMessageIndex ? fallbackLatestContext : undefined);
+
+    return contextToAttach
+      ? appendTextSuffixToUserMessage(message, contextToAttach)
+      : message;
+  });
 }
 
 function extractUIMessageText(message: UIMessage): string {
@@ -174,13 +186,11 @@ export function buildChatSystemPrompt({
 }
 
 /**
- * Builds the system prompt for an inline margin comment ("Ask Wale") thread.
- * Shares Wale's base identity, URL safety rule, and cross-surface capability
- * instructions with the sidebar chat, while adding comment-scoped editing
- * guidance, the highlighted span, recent sidebar context, and the budgeted
- * essay context.
+ * Builds the inline margin comment system prompt split into a cacheable static
+ * instruction block (base rules + comment policy + capability instructions)
+ * and a per-comment dynamic block (highlighted span + sidebar context + essay).
  */
-export function buildCommentSystemPrompt({
+export function buildCommentSystemPromptParts({
   modelId,
   capabilityInstructions,
   highlightedText,
@@ -194,8 +204,11 @@ export function buildCommentSystemPrompt({
   essayMarkdown: string;
   essayTruncated?: boolean;
   sidebarContext: string | null;
-}): string {
-  const sections = [
+}): {
+  staticInstructions: string;
+  dynamicInstructions: string;
+} {
+  const staticInstructions = [
     buildBasePrompt(modelId),
     [
       "You are responding inside an inline margin comment (like Google Docs). Keep replies brief and thoughtful.",
@@ -207,11 +220,14 @@ export function buildCommentSystemPrompt({
       "Never edit the document speculatively when the writer is asking a question, discussing an idea, seeking feedback, or when their intent is ambiguous—answer conversationally without calling any edit tool, and suggest wording in your reply if helpful.",
     ].join(" "),
     ...capabilityInstructions,
+  ].join("\n\n");
+
+  const dynamicSections = [
     `${HIGHLIGHTED_TEXT_HEADING}\n"""\n${highlightedText}\n"""`,
   ];
 
   if (sidebarContext) {
-    sections.push(
+    dynamicSections.push(
       `Recent sidebar chat conversation for this document (the writer may reference details, links, or profiles discussed here):\n"""\n${sidebarContext}\n"""`,
     );
   }
@@ -219,7 +235,22 @@ export function buildCommentSystemPrompt({
   const essayHeading = essayTruncated
     ? "Essay context (excerpted around the highlighted passage to fit the model context window):"
     : "Full essay for context:";
-  sections.push(`${essayHeading}\n"""\n${essayMarkdown}\n"""`);
+  dynamicSections.push(`${essayHeading}\n"""\n${essayMarkdown}\n"""`);
 
-  return sections.join("\n\n");
+  return {
+    staticInstructions,
+    dynamicInstructions: dynamicSections.join("\n\n"),
+  };
+}
+
+/**
+ * Builds the combined system prompt string for an inline margin comment
+ * ("Ask Wale") thread.
+ */
+export function buildCommentSystemPrompt(
+  params: Parameters<typeof buildCommentSystemPromptParts>[0],
+): string {
+  const { staticInstructions, dynamicInstructions } =
+    buildCommentSystemPromptParts(params);
+  return `${staticInstructions}\n\n${dynamicInstructions}`;
 }

@@ -210,6 +210,7 @@ export function EditorPageClient({
   initialFeedbackCount = 0,
   initialChecklist,
   initialUsage,
+  initialLastReplyUsage,
   initialChatSessions,
   initialSettings,
   initialModelTier,
@@ -222,6 +223,7 @@ export function EditorPageClient({
   initialFeedbackCount?: number;
   initialChecklist?: Checklist;
   initialUsage: DocumentMeta["usage"];
+  initialLastReplyUsage?: DocumentMeta["lastReplyUsage"];
   initialChatSessions: PersistedChatSessions;
   initialSettings: AppSettings;
   initialModelTier: AssistantModelTier;
@@ -1465,6 +1467,7 @@ export function EditorPageClient({
         <TokenUsage
           docId={docId}
           initialUsage={initialUsage}
+          initialLastReplyUsage={initialLastReplyUsage}
           usageVersion={usageVersion}
         />
 

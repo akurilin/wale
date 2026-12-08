@@ -18,6 +18,12 @@ export type ChatSessionItem = {
 export type PersistedChatSession = {
   headId: string | null;
   messages: ChatSessionItem[];
+  /**
+   * Frozen per-user-message `[Request context]` blocks keyed by `UIMessage.id`.
+   * Replaying the exact context each earlier user turn originally carried keeps
+   * multi-turn prefixes byte-identical for provider prompt caching.
+   */
+  requestContexts?: Record<string, string>;
 };
 
 export const EMPTY_CHAT_SESSION: PersistedChatSession = {
@@ -122,7 +128,26 @@ export function parsePersistedChatSession(
       ? raw.headId
       : messages[messages.length - 1].message.id;
 
-  return { headId, messages };
+  let requestContexts: Record<string, string> | undefined;
+  if (isRecord(raw.requestContexts)) {
+    const filtered: Record<string, string> = {};
+    for (const [messageId, context] of Object.entries(raw.requestContexts)) {
+      if (
+        knownIds.has(messageId) &&
+        typeof context === "string" &&
+        context.length > 0
+      ) {
+        filtered[messageId] = context;
+      }
+    }
+    if (Object.keys(filtered).length > 0) {
+      requestContexts = filtered;
+    }
+  }
+
+  return requestContexts
+    ? { headId, messages, requestContexts }
+    : { headId, messages };
 }
 
 /**

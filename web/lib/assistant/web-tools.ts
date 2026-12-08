@@ -237,6 +237,8 @@ type FirecrawlScrapeData = {
     description?: string;
     sourceURL?: string;
     statusCode?: number;
+    cacheState?: string;
+    cachedAt?: string;
   };
 };
 
@@ -337,12 +339,27 @@ export function buildWebTools() {
         );
         const links = includeLinks ? normalizeExtractedLinks(data.links) : [];
 
+        const rawCacheState = data.metadata?.cacheState;
+        const cacheState =
+          rawCacheState === "hit" || rawCacheState === "miss"
+            ? rawCacheState
+            : undefined;
+        const rawCachedAt = data.metadata?.cachedAt;
+        const cachedAt =
+          typeof rawCachedAt === "string" &&
+          rawCachedAt.trim().length > 0 &&
+          !Number.isNaN(Date.parse(rawCachedAt))
+            ? rawCachedAt.trim()
+            : undefined;
+
         return {
           ok: true as const,
           url: data.metadata?.sourceURL ?? validated.url,
           title: data.metadata?.title ?? "",
           description: data.metadata?.description ?? "",
           statusCode: data.metadata?.statusCode ?? 200,
+          ...(cacheState ? { cacheState } : {}),
+          ...(cachedAt ? { cachedAt } : {}),
           markdown,
           truncated,
           links,

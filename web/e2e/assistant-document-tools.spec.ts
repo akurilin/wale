@@ -335,23 +335,54 @@ test.describe("Assistant Document Tools", () => {
 
     await expect(
       page.getByText(
-        "DIAGNOSTICS: systemClock=false userRequestContext=true readDocTotal=2 readDocPruned=1",
+        "DIAGNOSTICS: systemClock=false userRequestContext=true allUsersHaveRequestContext=true readDocTotal=2 readDocPruned=1",
       ),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Persisted Postgres session keeps the full unpruned transcript and records step usage.
+    // Persisted Postgres session keeps the full unpruned transcript and records step + cache usage.
     await expect(async () => {
       const session = await readStoredChatSession(doc.id);
       const serialized = JSON.stringify(session);
       expect(serialized).toContain("First draft sentence for pruning check.");
       expect(serialized).not.toContain('"reason":"superseded"');
+      expect(Object.keys(session.requestContexts ?? {}).length).toBeGreaterThanOrEqual(3);
 
       const meta = await readStoredDocumentMeta(doc.id);
       const mockUsage = meta.usage["mock-document-edit"];
       expect(mockUsage).toBeDefined();
       expect(mockUsage.lastInputTokens).toBeGreaterThan(0);
       expect(mockUsage.peakInputTokens).toBeGreaterThan(0);
+      expect(mockUsage.cacheTrackedInputTokens).toBeGreaterThan(0);
+      expect(mockUsage.cacheReadTokens).toBeGreaterThan(0);
+      expect(mockUsage.cacheWriteTokens).toBeGreaterThan(0);
+      expect(meta.lastReplyUsage?.cacheReadTokens).toBe(70);
+      expect(meta.lastReplyUsage?.cacheWriteTokens).toBe(10);
+      expect(meta.lastReplyUsage?.cacheTrackedInputTokens).toBe(100);
     }).toPass({ timeout: 5_000 });
+
+    // TokenUsage pill starts calm (compact), expands on click with non-overlapping
+    // cache breakdown, persists expanded preference across reload, and collapses cleanly.
+    const pill = page.getByTestId("token-usage-pill");
+    await expect(pill).toBeVisible({ timeout: 10_000 });
+    await expect(pill).toHaveAttribute("data-expanded", "false");
+    await pill.click();
+    await expect(pill).toHaveAttribute("data-expanded", "true");
+    await expect(page.getByTestId("last-reply-cache-pct")).toHaveText("70% cached");
+    await expect(page.getByTestId("token-usage-last-reply")).toContainText("Cached");
+    await expect(page.getByTestId("token-usage-last-reply")).toContainText("Written");
+    await expect(page.getByTestId("token-usage-last-reply")).toContainText("Fresh");
+
+    await page.reload();
+    await page.waitForFunction(() => !!window.waleEditor);
+    await expect(page.getByTestId("token-usage-pill")).toHaveAttribute(
+      "data-expanded",
+      "true",
+    );
+    await page.getByLabel("Collapse token usage details").click();
+    await expect(page.getByTestId("token-usage-pill")).toHaveAttribute(
+      "data-expanded",
+      "false",
+    );
 
     // Long manuscript (~500k chars, larger than the 128k-token default window)
     // should be excerpted around the highlighted passage inside margin comments.

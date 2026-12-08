@@ -27,6 +27,7 @@ const documentContextSchema = z
 const assistantRequestSchema = z.object({
   mode: z.literal("chat").default("chat"),
   messages: z.unknown(),
+  requestContexts: z.record(z.string(), z.string()).optional(),
   model: z.string().trim().min(1).optional(),
   modelTier: z.enum(["fast", "deep"]).optional(),
   reviewMode: z.boolean().optional(),

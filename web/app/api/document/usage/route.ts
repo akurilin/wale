@@ -27,6 +27,7 @@ export const GET = withAuth(async (req: NextRequest) => {
     const meta = await readDocumentMeta(id);
     return NextResponse.json({
       usage: meta.usage,
+      lastReplyUsage: meta.lastReplyUsage,
       selectedModel: meta.selectedModel,
       selectedModelTier: meta.selectedModelTier,
     });

@@ -62,6 +62,7 @@ export default async function DocumentEditorPage({
       initialComments={initialComments}
       initialFeedbackCount={initialFeedbackCount}
       initialUsage={record.meta.usage}
+      initialLastReplyUsage={record.meta.lastReplyUsage}
       initialChecklist={record.meta.checklist}
       initialChatSessions={record.chatSessions}
       initialSettings={initialSettings}

@@ -1,5 +1,191 @@
-import type { JSONValue, ModelMessage, ToolResultPart, ToolSet } from "ai";
+import type {
+  JSONValue,
+  ModelMessage,
+  SystemModelMessage,
+  ToolResultPart,
+  ToolSet,
+} from "ai";
 import type { ModelContextLimits } from "./model-catalog";
+
+type MessageProviderOptions = NonNullable<ModelMessage["providerOptions"]>;
+
+const ANTHROPIC_EPHEMERAL_CACHE_CONTROL = { type: "ephemeral" as const };
+
+/**
+ * Returns true when `modelId` routes to an Anthropic Claude model via
+ * OpenRouter, which requires explicit `cacheControl` breakpoints for prompt
+ * caching (unlike OpenAI/DeepSeek/Gemini automatic prefix caching).
+ */
+export function isAnthropicModelId(modelId: string): boolean {
+  return modelId.trim().toLowerCase().startsWith("anthropic/");
+}
+
+function stripCacheControlFromProviderOptions(
+  providerOptions: MessageProviderOptions | undefined,
+): MessageProviderOptions | undefined {
+  if (!providerOptions?.openrouter) return providerOptions;
+  const openrouter = providerOptions.openrouter;
+  if (!("cacheControl" in openrouter) && !("cache_control" in openrouter)) {
+    return providerOptions;
+  }
+
+  const {
+    cacheControl: _cc,
+    cache_control: _ccSnake,
+    ...restOpenrouter
+  } = openrouter;
+  const { openrouter: _or, ...restProviders } = providerOptions;
+
+  const hasRestOpenrouter = Object.keys(restOpenrouter).length > 0;
+  const hasRestProviders = Object.keys(restProviders).length > 0;
+  if (!hasRestOpenrouter && !hasRestProviders) {
+    return undefined;
+  }
+
+  return {
+    ...restProviders,
+    ...(hasRestOpenrouter ? { openrouter: restOpenrouter } : {}),
+  };
+}
+
+function addEphemeralCacheControl(
+  providerOptions: MessageProviderOptions | undefined,
+): MessageProviderOptions {
+  return {
+    ...(providerOptions ?? {}),
+    openrouter: {
+      ...(providerOptions?.openrouter ?? {}),
+      cacheControl: ANTHROPIC_EPHEMERAL_CACHE_CONTROL,
+    },
+  };
+}
+
+function stripMessageCacheControl(message: ModelMessage): ModelMessage {
+  const nextProviderOptions = stripCacheControlFromProviderOptions(
+    message.providerOptions,
+  );
+
+  if (message.role === "tool") {
+    let partsChanged = false;
+    const nextContent = message.content.map((part) => {
+      if (part.type !== "tool-result") return part;
+      const cleanedPartOptions = stripCacheControlFromProviderOptions(
+        part.providerOptions,
+      );
+      if (cleanedPartOptions === part.providerOptions) return part;
+      partsChanged = true;
+      return cleanedPartOptions
+        ? { ...part, providerOptions: cleanedPartOptions }
+        : (() => {
+            const { providerOptions: _removed, ...rest } = part;
+            return rest;
+          })();
+    });
+
+    if (!partsChanged && nextProviderOptions === message.providerOptions) {
+      return message;
+    }
+
+    const { providerOptions: _old, ...rest } = message;
+    return {
+      ...rest,
+      content: partsChanged ? nextContent : message.content,
+      ...(nextProviderOptions ? { providerOptions: nextProviderOptions } : {}),
+    };
+  }
+
+  if (nextProviderOptions === message.providerOptions) {
+    return message;
+  }
+
+  const { providerOptions: _old, ...rest } = message;
+  return nextProviderOptions
+    ? ({ ...rest, providerOptions: nextProviderOptions } as ModelMessage)
+    : (rest as ModelMessage);
+}
+
+function markMessageWithCacheControl(message: ModelMessage): ModelMessage {
+  // For multi-tool messages, attach cacheControl only to the last tool-result
+  // part so parallel tool results consume 1 Anthropic breakpoint instead of N.
+  if (message.role === "tool") {
+    let lastToolResultIndex = -1;
+    for (let i = message.content.length - 1; i >= 0; i--) {
+      if (message.content[i].type === "tool-result") {
+        lastToolResultIndex = i;
+        break;
+      }
+    }
+    if (lastToolResultIndex === -1) return message;
+
+    return {
+      ...message,
+      content: message.content.map((part, idx) =>
+        idx === lastToolResultIndex && part.type === "tool-result"
+          ? {
+              ...part,
+              providerOptions: addEphemeralCacheControl(part.providerOptions),
+            }
+          : part,
+      ),
+    };
+  }
+
+  return {
+    ...message,
+    providerOptions: addEphemeralCacheControl(message.providerOptions),
+  };
+}
+
+/**
+ * Wraps a static system prompt string in an AI SDK `SystemModelMessage` with
+ * an OpenRouter/Anthropic ephemeral cache breakpoint (uses 1 of 4 slots).
+ */
+export function createAnthropicCachedSystemMessage(
+  content: string,
+): SystemModelMessage {
+  return {
+    role: "system",
+    content,
+    providerOptions: addEphemeralCacheControl(undefined),
+  };
+}
+
+/**
+ * Places up to 2 ephemeral cache breakpoints on a conversation (leaving room
+ * for the system prompt breakpoint so total slots stay <= 3 of Anthropic's 4):
+ * 1. End of completed prior turns (the message just before the latest user
+ *    turn, when present) so multi-turn prefixes reliably hit cache.
+ * 2. The final message of the current step (latest user message or latest
+ *    tool-result part) so multi-step tool loops and the next turn hit cache.
+ *
+ * Strips any older breakpoints first so repeated `prepareStep` calls never
+ * accumulate past Anthropic's 4-breakpoint limit.
+ */
+export function applyAnthropicCacheBreakpoints(
+  messages: ReadonlyArray<ModelMessage>,
+): ModelMessage[] {
+  if (messages.length === 0) return [];
+
+  const cleaned = messages.map(stripMessageCacheControl);
+  const indicesToMark = new Set<number>();
+
+  let lastUserIndex = -1;
+  for (let i = cleaned.length - 1; i >= 0; i--) {
+    if (cleaned[i].role === "user") {
+      lastUserIndex = i;
+      break;
+    }
+  }
+
+  if (lastUserIndex > 0) {
+    indicesToMark.add(lastUserIndex - 1);
+  }
+  indicesToMark.add(cleaned.length - 1);
+
+  return cleaned.map((message, index) =>
+    indicesToMark.has(index) ? markMessageWithCacheControl(message) : message,
+  );
+}
 
 /** Conservative chars-per-token divisor for Markdown + JSON tool payloads. */
 const CHARS_PER_TOKEN = 3.5;
@@ -257,6 +443,10 @@ function stubReadWebpage(
     url: typeof value.url === "string" ? value.url : "",
     title: typeof value.title === "string" ? value.title : "",
     description: typeof value.description === "string" ? value.description : "",
+    ...(value.cacheState === "hit" || value.cacheState === "miss"
+      ? { cacheState: value.cacheState }
+      : {}),
+    ...(typeof value.cachedAt === "string" ? { cachedAt: value.cachedAt } : {}),
     markdownPreview: preview,
     omittedChars: Math.max(0, markdown.length - preview.length),
     links,
@@ -580,10 +770,12 @@ export function createPrepareStepPruner<TOOLS extends ToolSet>({
   limits,
   tools,
   initialInstructions,
+  enableAnthropicCacheBreakpoints = false,
 }: {
   limits: ModelContextLimits;
   tools: TOOLS | undefined;
   initialInstructions: string;
+  enableAnthropicCacheBreakpoints?: boolean;
 }) {
   let previousEstimatedTokens = 0;
 
@@ -647,19 +839,25 @@ export function createPrepareStepPruner<TOOLS extends ToolSet>({
 
     previousEstimatedTokens = result.estimatedPromptTokens;
 
+    const finalMessages = enableAnthropicCacheBreakpoints
+      ? applyAnthropicCacheBreakpoints(result.messages)
+      : result.messages;
+    const shouldReturnMessages =
+      result.changed || enableAnthropicCacheBreakpoints;
+
     const hitHardCeiling =
       calibratedTokens >= limits.usableInputTokens * MID_TURN_HARD_CEILING_RATIO;
 
     if (hitHardCeiling) {
       return {
-        ...(result.changed ? { messages: result.messages } : {}),
+        ...(shouldReturnMessages ? { messages: finalMessages } : {}),
         activeTools: [] as Array<keyof TOOLS & string>,
       };
     }
 
-    if (result.changed) {
+    if (shouldReturnMessages) {
       return {
-        messages: result.messages,
+        messages: finalMessages,
       };
     }
 

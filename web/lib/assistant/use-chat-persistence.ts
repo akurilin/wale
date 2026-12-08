@@ -85,6 +85,7 @@ function collectCompletedDocumentToolIds(
 export function useChatSessionSync({
   runtime,
   initialSession,
+  requestContextsRef,
   onSessionChange,
   onRunComplete,
   onRunningChange,
@@ -92,6 +93,7 @@ export function useChatSessionSync({
 }: {
   runtime: AssistantRuntime;
   initialSession: PersistedChatSession;
+  requestContextsRef?: { current: Record<string, string> };
   onSessionChange: (session: PersistedChatSession) => void;
   onRunComplete?: () => void;
   onRunningChange?: (running: boolean) => void;
@@ -194,10 +196,31 @@ export function useChatSessionSync({
         return;
       }
 
-      const session = normalizePersistedChatSession(rawExternalState);
-      if (session.messages.length === 0) {
+      const baseSession = normalizePersistedChatSession(rawExternalState);
+      if (baseSession.messages.length === 0) {
         return;
       }
+
+      let requestContexts: Record<string, string> | undefined;
+      const liveContexts = requestContextsRef?.current;
+      if (liveContexts) {
+        const knownIds = new Set(
+          baseSession.messages.map((item) => item.message.id),
+        );
+        const filtered: Record<string, string> = {};
+        for (const [messageId, value] of Object.entries(liveContexts)) {
+          if (knownIds.has(messageId) && value.length > 0) {
+            filtered[messageId] = value;
+          }
+        }
+        if (Object.keys(filtered).length > 0) {
+          requestContexts = filtered;
+        }
+      }
+
+      const session: PersistedChatSession = requestContexts
+        ? { ...baseSession, requestContexts }
+        : baseSession;
 
       const serialized = JSON.stringify(session);
       if (serialized === lastReportedJsonRef.current) {

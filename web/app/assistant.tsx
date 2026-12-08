@@ -22,6 +22,7 @@ import {
   type PersistedChatSessions,
 } from "@/lib/assistant/chat-session";
 import type { AssistantModelTier } from "@/lib/assistant/model-ids";
+import { buildRequestContextSuffix } from "@/lib/assistant/request-context";
 import {
   useChatSessionSync,
   useMultiSessionPersistence,
@@ -113,6 +114,9 @@ const AssistantSession = ({
   const onBeforeAssistantRunRef = useRef(onBeforeAssistantRun);
   onBeforeAssistantRunRef.current = onBeforeAssistantRun;
   const nextRunReviewRef = useRef(false);
+  const requestContextsRef = useRef<Record<string, string>>({
+    ...(initialSession.requestContexts ?? {}),
+  });
   const handlePrepareSendReview = useCallback((review: boolean) => {
     nextRunReviewRef.current = review;
   }, []);
@@ -127,10 +131,41 @@ const AssistantSession = ({
         await onFlushDocument();
         onBeforeAssistantRunRef.current?.(reviewThisRun);
 
+        // Freeze each user turn's request context on first send so later turns
+        // replay the exact same prefix for provider prompt caching.
+        let lastUserId: string | undefined;
+        for (let i = messages.length - 1; i >= 0; i--) {
+          if (messages[i].role === "user") {
+            lastUserId = messages[i].id;
+            break;
+          }
+        }
+        if (lastUserId && !requestContextsRef.current[lastUserId]) {
+          requestContextsRef.current[lastUserId] = buildRequestContextSuffix({
+            documentContext: currentSelection
+              ? { selectionText: currentSelection }
+              : undefined,
+            reviewMode: reviewThisRun,
+          });
+        }
+
+        const activeRequestContexts: Record<string, string> = {};
+        for (const msg of messages) {
+          if (msg.role === "user") {
+            const frozen = requestContextsRef.current[msg.id];
+            if (frozen) {
+              activeRequestContexts[msg.id] = frozen;
+            }
+          }
+        }
+
         return {
           body: {
             mode: "chat",
             messages,
+            ...(Object.keys(activeRequestContexts).length > 0
+              ? { requestContexts: activeRequestContexts }
+              : {}),
             model: modelIdRef.current,
             modelTier: modelTierRef.current,
             ...(reviewThisRun ? { reviewMode: true } : {}),
@@ -172,6 +207,7 @@ const AssistantSession = ({
   useChatSessionSync({
     runtime,
     initialSession,
+    requestContextsRef,
     onSessionChange: handleSessionChange,
     onRunComplete: onAssistantRunEnd,
     onRunningChange: handleRunningChange,

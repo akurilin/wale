@@ -243,6 +243,8 @@ export async function runCommentAssistant({
     instructions,
     messages: preparedMessages,
     tools: commentTools,
+    // Same in-flight spend cap as the sidebar assistant (see runAssistant).
+    maxOutputTokens: limits.outputReserveTokens,
     stopWhen: isStepCount(MAX_ASSISTANT_TOOL_STEPS),
     prepareStep: createPrepareStepPruner({
       limits,

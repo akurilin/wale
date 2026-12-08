@@ -141,6 +141,11 @@ export async function runAssistant(request: AssistantRequest) {
     messages: preparedMessages,
     instructions,
     tools,
+    // Cap each step's reply at the output budget the pruner already reserves.
+    // Without it OpenRouter assumes a huge worst-case reply when sizing its
+    // in-flight spend hold, and refuses requests with a 402 even when the
+    // account has credits left.
+    maxOutputTokens: limits.outputReserveTokens,
     stopWhen: tools ? isStepCount(MAX_ASSISTANT_TOOL_STEPS) : undefined,
     prepareStep: tools
       ? createPrepareStepPruner({

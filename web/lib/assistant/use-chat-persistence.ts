@@ -456,9 +456,19 @@ export function useMultiSessionPersistence({
   const closeSession = useCallback(
     (sessionId: string) => {
       commitState((prev) => {
-        if (prev.sessions.length <= 1) return prev;
         const index = prev.sessions.findIndex((t) => t.id === sessionId);
         if (index === -1) return prev;
+
+        // Closing the only tab starts over in a brand-new empty session (new id,
+        // so the runtime remounts clean) rather than leaving the pane tabless.
+        if (prev.sessions.length === 1) {
+          const freshThread = createEmptyChatThread();
+          return {
+            ...prev,
+            activeSessionId: freshThread.id,
+            sessions: [freshThread],
+          };
+        }
 
         const nextList = prev.sessions.filter((t) => t.id !== sessionId);
         let nextActiveId = prev.activeSessionId;

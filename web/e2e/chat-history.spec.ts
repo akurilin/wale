@@ -284,5 +284,22 @@ test.describe("Chat Sessions", () => {
     await expect(page.locator('[data-role="user"]')).toContainText([
       "Note that tab one is for polish",
     ]);
+
+    // Closing the last remaining tab starts a brand-new empty session
+    const lastTabId = await tabs.first().getAttribute("data-session-id");
+    await tabs.first().getByTestId("close-session-tab").click();
+    await expect(tabs).toHaveCount(1);
+    await expect(tabs.first()).not.toHaveAttribute(
+      "data-session-id",
+      lastTabId ?? "",
+    );
+    await expect(tabs.first()).toContainText("New chat");
+    await expect(page.locator('[data-role="user"]')).toHaveCount(0);
+
+    await expect(async () => {
+      const stored = await readStoredChatSessions(doc.id);
+      expect(stored.sessions).toHaveLength(1);
+      expect(stored.sessions[0].session.messages).toHaveLength(0);
+    }).toPass({ timeout: 5_000 });
   });
 });

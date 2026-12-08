@@ -283,8 +283,6 @@ export const SessionTabBar: FC<{
     onRenameSession(id, next);
   };
 
-  const canClose = sessions.length > 1;
-
   return (
     <div
       data-testid="chat-session-tabs"
@@ -351,7 +349,7 @@ export const SessionTabBar: FC<{
             ) : (
               <span className="truncate">{thread.title}</span>
             )}
-            {canClose && !isEditing && (
+            {!isEditing && (
               <button
                 type="button"
                 data-testid="close-session-tab"

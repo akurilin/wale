@@ -782,6 +782,8 @@ const groupActivityParts = groupPartByType({
   reasoning: [ACTIVITY_GROUP],
   "tool-call": [ACTIVITY_GROUP],
 });
+const ACTIVITY_PART_TYPES: ReadonlySet<string> = new Set(["reasoning", "tool-call"]);
+const PENDING_LABEL = "Thinking…";
 
 /** Summary nouns per step kind, e.g. "3 thoughts · 1 read · 2 edits". */
 type ActivityKind = "thought" | "read" | "search" | "edit" | "comment" | "tool";
@@ -843,6 +845,31 @@ function toActivitySteps(
   return steps;
 }
 
+/** Steps of the activity run at the end of the message (empty if it ends in text). */
+function trailingActivitySteps(
+  parts: readonly { type: string; [key: string]: unknown }[],
+): ActivityStep[] {
+  let start = parts.length;
+  while (start > 0 && ACTIVITY_PART_TYPES.has(parts[start - 1]!.type)) start--;
+  return toActivitySteps(parts.slice(start));
+}
+
+/**
+ * Whether the trailing activity run already shows a live status, so a separate
+ * pending row would duplicate it. True when it collapses into a group header
+ * (2+ steps, which shows "Thinking…" between steps) or its lone step is running
+ * (that pill has its own spinner):
+ *
+ *   ⟳ Searching "…"  3 steps ›      ← group header owns the live state
+ *   ● Thinking…                     ← suppressed
+ */
+function activityShowsLiveStatus(
+  parts: readonly { type: string; [key: string]: unknown }[],
+): boolean {
+  const steps = trailingActivitySteps(parts);
+  return steps.length > 1 || steps.at(-1)?.isRunning === true;
+}
+
 function summarizeActivity(steps: readonly ActivityStep[]): string {
   const counts = new Map<ActivityKind, number>();
   for (const step of steps) counts.set(step.kind, (counts.get(step.kind) ?? 0) + 1);
@@ -867,23 +894,29 @@ const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
 }) => {
   const [expanded, setExpanded] = useState(false);
   const parts = useAuiState((s) => s.message.parts);
+  const messageRunning = useAuiState((s) => s.message.status?.type === "running");
   const steps = toActivitySteps(indices.map((i) => parts[i]!));
 
   // A lone step gains nothing from a summary row: show it as-is.
   if (steps.length <= 1) return <div className="my-1.5">{children}</div>;
 
   const running = steps.findLast((step) => step.isRunning);
-  const runningLabel = !running
+  // The tail group stays live between steps (a tool finished, the model hasn't
+  // streamed its next part yet) instead of a separate pending row below it.
+  const isLive =
+    running !== undefined ||
+    (messageRunning && indices.includes(parts.length - 1));
+  const runningLabel = !isLive
     ? null
-    : running.kind === "thought"
-      ? "Thinking…"
+    : !running || running.kind === "thought"
+      ? PENDING_LABEL
       : describeToolCall(running.toolName, running.args, true).label;
   const stepCount = `${steps.length} steps`;
 
   return (
     <div
       data-testid="assistant-activity-group"
-      data-status={running ? "running" : "complete"}
+      data-status={isLive ? "running" : "complete"}
       data-expanded={expanded}
       className="my-1.5"
     >
@@ -893,7 +926,7 @@ const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
         onClick={() => setExpanded((prev) => !prev)}
         className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
       >
-        {running ? (
+        {isLive ? (
           <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
         ) : (
           <ListChecksIcon className="size-3 shrink-0 text-primary/80" />
@@ -923,7 +956,7 @@ const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
  * streamed token (before the first part arrives, between tool/reasoning steps).
  */
 const AssistantPendingRow: FC<{ label?: string }> = ({
-  label = "Thinking…",
+  label = PENDING_LABEL,
 }) => (
   <div
     data-testid="assistant-pending-indicator"
@@ -1004,11 +1037,25 @@ const AssistantTrailingPending: FC = () => {
     const parts = s.message.parts;
     if (parts.length === 0) return false;
     const last = parts[parts.length - 1];
-    return last?.type === "reasoning" && last.status?.type !== "running";
+    return (
+      last?.type === "reasoning" &&
+      last.status?.type !== "running" &&
+      !activityShowsLiveStatus(parts)
+    );
   });
 
   if (!showPending) return null;
   return <AssistantPendingRow label="Responding…" />;
+};
+
+/**
+ * assistant-ui's trailing "indicator" render (message running, last part is a
+ * tool call or nothing yet). Defers to the activity group when it already
+ * shows the live state, so a turn never has two "Thinking…" rows.
+ */
+const AssistantIndicator: FC = () => {
+  const covered = useAuiState((s) => activityShowsLiveStatus(s.message.parts));
+  return covered ? null : <AssistantPendingRow />;
 };
 
 /**
@@ -1038,7 +1085,7 @@ const AssistantMessage: FC = () => {
               case "tool-call":
                 return part.toolUI ?? <ToolStatusPill {...part} />;
               case "indicator":
-                return <AssistantPendingRow />;
+                return <AssistantIndicator />;
               default:
                 // Images, files, sources etc. use assistant-ui's defaults.
                 return null;

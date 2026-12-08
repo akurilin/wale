@@ -258,7 +258,11 @@ export function EditorPageClient({
   }, [commentsOpen, compact, leftOpen, pageWidth, persistLayout, rightOpen]);
 
   // "Send to assistant" on a checklist task: show the chat and send the task.
+  // Cleared once the assistant has sent it.
   const [assistantPrompt, setAssistantPrompt] = useState<AssistantPrompt | null>(null);
+  const handleAssistantPromptSent = useCallback((promptId: string) => {
+    setAssistantPrompt((current) => (current?.id === promptId ? null : current));
+  }, []);
   const sendTaskToAssistant = useCallback(
     (task: ArticleTask) => {
       openAssistant();
@@ -520,8 +524,12 @@ export function EditorPageClient({
     [editor],
   );
 
+  // The ref serves synchronous checks in callbacks; the state re-renders UI
+  // that depends on it (the checklist's send buttons).
+  const [assistantRunning, setAssistantRunning] = useState(false);
   const handleAssistantRunningChange = useCallback((running: boolean) => {
     isAssistantRunningRef.current = running;
+    setAssistantRunning(running);
   }, []);
 
   const handleAssistantDocumentToolComplete = useCallback(
@@ -1338,6 +1346,7 @@ export function EditorPageClient({
         onClose={checklist.autosave}
         onOpen={() => setPanel(null)}
         onSendToAssistant={sendTaskToAssistant}
+        assistantBusy={assistantRunning}
       />
 
       <div className="relative flex min-h-0 flex-1">
@@ -1500,6 +1509,7 @@ export function EditorPageClient({
               onAssistantRunningChange={handleAssistantRunningChange}
               onDocumentToolComplete={handleAssistantDocumentToolComplete}
               prompt={assistantPrompt}
+              onPromptSent={handleAssistantPromptSent}
               onOpenSettings={() => void handleOpenSettings()}
               usageIndicator={
                 <TokenUsage

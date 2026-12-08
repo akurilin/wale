@@ -96,9 +96,9 @@ const AssistantSession = ({
   docId: string;
   initialSession: PersistedChatSession;
   initialComposerText?: string;
-  /** Sent as a user message once, as soon as this tab's runtime is idle. */
+  /** Sent once as a user message; dropped if this tab is mid-reply. */
   queuedPrompt?: AssistantPrompt;
-  onPromptSent: (sessionId: string, promptId: string) => void;
+  onPromptSent: (promptId: string) => void;
   selectionText?: string;
   modelId: string;
   modelTier: AssistantModelTier;
@@ -255,15 +255,16 @@ const AssistantSession = ({
   const sentPromptIdRef = useRef<string | null>(null);
   useEffect(() => {
     if (!queuedPrompt || sentPromptIdRef.current === queuedPrompt.id) return;
-    if (runtime.thread.getState().isRunning) return;
     sentPromptIdRef.current = queuedPrompt.id;
-    nextRunChecklistTaskIdRef.current = queuedPrompt.checklistTaskId;
-    runtime.thread.append({
-      role: "user",
-      content: [{ type: "text", text: queuedPrompt.text }],
-    });
-    onPromptSent(sessionId, queuedPrompt.id);
-  }, [onPromptSent, queuedPrompt, runtime, sessionId]);
+    if (!runtime.thread.getState().isRunning) {
+      nextRunChecklistTaskIdRef.current = queuedPrompt.checklistTaskId;
+      runtime.thread.append({
+        role: "user",
+        content: [{ type: "text", text: queuedPrompt.text }],
+      });
+    }
+    onPromptSent(queuedPrompt.id);
+  }, [onPromptSent, queuedPrompt, runtime]);
 
   return (
     <div
@@ -309,6 +310,7 @@ export const Assistant = ({
   onOpenSettings,
   usageIndicator,
   prompt,
+  onPromptSent,
 }: {
   editor: PlateEditor;
   docId: string;
@@ -328,8 +330,13 @@ export const Assistant = ({
   onOpenSettings?: () => void;
   /** Spend indicator shown beside the model toggle of the visible tab. */
   usageIndicator?: ReactNode;
-  /** Latest message to send on the user's behalf (see AssistantPrompt). */
+  /**
+   * Message to send on the user's behalf in the active tab (see
+   * AssistantPrompt). Callers send only while the assistant is idle; the
+   * owner clears it in `onPromptSent` so a remounted tab never resends it.
+   */
   prompt?: AssistantPrompt | null;
+  onPromptSent: (promptId: string) => void;
 }) => {
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [modelTier, setModelTier] =
@@ -428,20 +435,25 @@ export const Assistant = ({
     }
   }, []);
 
+  // Tracks running tabs and tells the page when the assistant as a whole goes
+  // busy or idle. Computed from a ref, not inside a setState updater, so the
+  // page can safely set its own state in response.
+  const runningSessionIdsRef = useRef<Set<string>>(new Set());
   const handleRunningChange = useCallback(
     (sessionId: string, running: boolean) => {
-      setRunningSessionIds((prev) => {
-        const had = prev.has(sessionId);
-        if (had === running) return prev;
-        const next = new Set(prev);
-        if (running) {
-          next.add(sessionId);
-        } else {
-          next.delete(sessionId);
-        }
+      const prev = runningSessionIdsRef.current;
+      if (prev.has(sessionId) === running) return;
+      const next = new Set(prev);
+      if (running) {
+        next.add(sessionId);
+      } else {
+        next.delete(sessionId);
+      }
+      runningSessionIdsRef.current = next;
+      setRunningSessionIds(next);
+      if (prev.size > 0 !== next.size > 0) {
         onAssistantRunningChangeRef.current?.(next.size > 0);
-        return next;
-      });
+      }
     },
     [],
   );
@@ -496,35 +508,6 @@ export const Assistant = ({
     await clearSession(targetId);
   }, [activeThread.id, captureDraft, clearSession, handleRunningChange]);
 
-  // Route each new prompt to a tab: the active one when it's idle, otherwise a
-  // fresh tab so it doesn't wait behind (or interrupt) a running reply.
-  const [queuedPrompts, setQueuedPrompts] = useState<
-    Record<string, AssistantPrompt>
-  >({});
-  const routedPromptIdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!prompt || routedPromptIdRef.current === prompt.id) return;
-    routedPromptIdRef.current = prompt.id;
-    let targetId = activeThread.id;
-    if (runningSessionIds.has(targetId)) {
-      captureDraft(targetId);
-      targetId = addSession();
-    }
-    setQueuedPrompts((prev) => ({ ...prev, [targetId]: prompt }));
-  }, [activeThread.id, addSession, captureDraft, prompt, runningSessionIds]);
-
-  // Drop a prompt once sent so a remounted tab never sends it again.
-  const handlePromptSent = useCallback(
-    (sessionId: string, promptId: string) => {
-      setQueuedPrompts((prev) => {
-        if (prev[sessionId]?.id !== promptId) return prev;
-        const { [sessionId]: _sent, ...rest } = prev;
-        return rest;
-      });
-    },
-    [],
-  );
-
   const canResetActive =
     activeThread.session.messages.length > 0 ||
     runningSessionIds.has(activeThread.id);
@@ -564,8 +547,8 @@ export const Assistant = ({
             docId={docId}
             initialSession={thread.session}
             initialComposerText={draftsBySessionIdRef.current.get(thread.id)}
-            queuedPrompt={queuedPrompts[thread.id]}
-            onPromptSent={handlePromptSent}
+            queuedPrompt={isActive ? (prompt ?? undefined) : undefined}
+            onPromptSent={onPromptSent}
             selectionText={selectionText}
             modelId={activeModelId}
             modelTier={modelTier}

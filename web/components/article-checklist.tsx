@@ -16,6 +16,7 @@ export function ArticleChecklist({
   onOpen,
   onClose,
   onSendToAssistant,
+  assistantBusy,
 }: {
   compact: boolean;
   value: Checklist;
@@ -24,6 +25,8 @@ export function ArticleChecklist({
   onClose: () => void;
   /** Hands an open task to the assistant as a chat message. */
   onSendToAssistant: (task: ArticleTask) => void;
+  /** While the assistant is replying, sending a task is disabled. */
+  assistantBusy: boolean;
 }) {
   const sheet = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -66,13 +69,19 @@ export function ArticleChecklist({
           <button
             type="button"
             aria-label={`Send ${task.text} to assistant`}
-            title="Send to assistant"
-            popoverTarget="article-checklist"
-            popoverTargetAction="hide"
-            className={`${rowAction} hover:text-primary`}
-            onClick={() => onSendToAssistant(task)}
+            title={assistantBusy ? "Assistant is busy, try again when it's done" : "Send to assistant"}
+            disabled={assistantBusy}
+            className={`${rowAction} hover:text-primary disabled:cursor-default disabled:hover:text-muted-foreground`}
+            onClick={() => {
+              // Hide here rather than via popoverTarget: sending starts a run
+              // that disables this button mid-click, and the browser skips a
+              // disabled button's popover action.
+              sheet.current?.hidePopover();
+              onSendToAssistant(task);
+            }}
           >
-            <SendHorizontal className="size-4" />
+            {/* Dim the icon, not the button: the button's hover-reveal opacity would win. */}
+            <SendHorizontal className={assistantBusy ? "size-4 opacity-40" : "size-4"} />
           </button>
         )}
         <button

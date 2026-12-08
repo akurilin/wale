@@ -27,6 +27,12 @@ import {
 } from "@/components/editor/agent-edit-flash";
 import { setBlurredSelectionSuppressed } from "@/components/editor/blurred-selection";
 import {
+  navigateToPassage,
+  type PassageNavigation,
+  PassageNavigationProvider,
+} from "@/components/editor/passage-navigation";
+import { resolvePassage } from "@/lib/document/passage-match";
+import {
   CommentInteractionProvider,
   getCommentOrigin,
 } from "@/components/editor/comment-context";
@@ -102,6 +108,9 @@ const useIsomorphicLayoutEffect =
 
 // Match Tailwind's max-lg breakpoint without persisting phone choices.
 const COMPACT_QUERY = "(width < 64rem)";
+// How long edits must settle before assistant passage links re-check that
+// their quoted text is still in the document.
+const PASSAGE_LINK_RECHECK_MS = 400;
 type MobilePanel = "documents" | "assistant" | "comments";
 
 function subscribeToWidth(update: () => void) {
@@ -464,6 +473,20 @@ export function EditorPageClient({
 
   const [usageVersion, setUsageVersion] = useState(0);
 
+  // Debounced document version for passage links in the assistant sidebar
+  // (see `passageNavigation`): re-checks links after edits settle instead of
+  // re-rendering chat history on every keystroke.
+  const [passageDocVersion, setPassageDocVersion] = useState(0);
+  const passageDocTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  useEffect(
+    () => () => {
+      if (passageDocTimerRef.current) clearTimeout(passageDocTimerRef.current);
+    },
+    [],
+  );
+
   const handleEditorChange = useCallback(
     (value: Value) => {
       // Share one snapshot between autosave and the editor decorations.
@@ -473,6 +496,11 @@ export function EditorPageClient({
       lastEditorDocRef.current = canonical;
       clearAgentEditFlashIfDocChanged(editor, canonical);
       setWordStats(getDocumentWordStats(value));
+      if (passageDocTimerRef.current) clearTimeout(passageDocTimerRef.current);
+      passageDocTimerRef.current = setTimeout(
+        () => setPassageDocVersion((v) => v + 1),
+        PASSAGE_LINK_RECHECK_MS,
+      );
 
       const nextAnchorIds = getActiveCommentIds(value);
       setActiveAnchorIds((prev) => {
@@ -1164,6 +1192,33 @@ export function EditorPageClient({
   const showCommentsToggle = compact ? showCommentsSheet : commentsOpen;
   const widthConfig = PAGE_WIDTH_CONFIG[pageWidth];
 
+  // Lets passage links in assistant replies jump the editor to the quoted
+  // text. Disabled during diff review, where a separate review editor owns
+  // the canvas and cited blocks may not be on screen. On compact layouts the
+  // assistant covers the editor, so close it first and resolve + jump on the
+  // next frame once the canvas is visible again.
+  const passageNavigation = useMemo<PassageNavigation>(
+    () => ({
+      docVersion: passageDocVersion,
+      resolve: (quote, options) =>
+        isReviewing ? null : resolvePassage(editor.children, quote, options),
+      navigate: (quote, options) => {
+        const canvas = canvasRef.current;
+        if (isReviewing || !canvas) return false;
+        const jump = () => {
+          const target = resolvePassage(editor.children, quote, options);
+          return target ? navigateToPassage(editor, canvas, target) : false;
+        };
+        if (!compact) return jump();
+        if (!resolvePassage(editor.children, quote, options)) return false;
+        setPanel(null);
+        requestAnimationFrame(jump);
+        return true;
+      },
+    }),
+    [compact, editor, isReviewing, passageDocVersion],
+  );
+
   // Keep the highlighted/visible paragraph pinned at the exact same viewport
   // position when opening or closing the margin rail narrows or widens the page.
   useLayoutEffect(() => {
@@ -1383,21 +1438,23 @@ export function EditorPageClient({
             !showAssistant && "hidden",
           )}
         >
-          <Assistant
-            editor={editor}
-            docId={docId}
-            initialChatSessions={initialChatSessions}
-            initialSettings={initialSettings}
-            initialModelTier={initialModelTier}
-            selectionText={selectionText}
-            isReviewing={isReviewing}
-            onFlushDocument={save}
-            onBeforeAssistantRun={handleBeforeAssistantRun}
-            onAssistantRunEnd={handleAssistantRunEnd}
-            onAssistantRunningChange={handleAssistantRunningChange}
-            onDocumentToolComplete={handleAssistantDocumentToolComplete}
-            onOpenSettings={() => void handleOpenSettings()}
-          />
+          <PassageNavigationProvider value={passageNavigation}>
+            <Assistant
+              editor={editor}
+              docId={docId}
+              initialChatSessions={initialChatSessions}
+              initialSettings={initialSettings}
+              initialModelTier={initialModelTier}
+              selectionText={selectionText}
+              isReviewing={isReviewing}
+              onFlushDocument={save}
+              onBeforeAssistantRun={handleBeforeAssistantRun}
+              onAssistantRunEnd={handleAssistantRunEnd}
+              onAssistantRunningChange={handleAssistantRunningChange}
+              onDocumentToolComplete={handleAssistantDocumentToolComplete}
+              onOpenSettings={() => void handleOpenSettings()}
+            />
+          </PassageNavigationProvider>
         </div>
       </div>
 

@@ -657,6 +657,29 @@ export function createMockAssistantModel() {
         return createTextStep("Noted.");
       }
 
+      // Passage links: cites the LAST block containing phrase A (so tests can
+      // check a repeated phrase jumps to the cited copy), plain-quotes B for
+      // the auto-link fallback, and quotes a rewrite that isn't in the doc.
+      const citeMatch = userText.match(/^cite "([^"]+)" and quote "([^"]+)"/i);
+      if (citeMatch) {
+        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
+          prompt,
+          "read_document",
+        );
+        if (!readResult) {
+          return createToolStep("tool-read-document", "read_document", {});
+        }
+        const [, cited, quoted] = citeMatch;
+        const block = readResult.blocks.findLast((b) => b.text.includes(cited));
+        return createTextStep(
+          [
+            `The key line is “[${cited}](#passage:${block?.id ?? "missing"})”.`,
+            `I also like “${quoted}”.`,
+            "You could try “A suggested rewrite that is not in the document” instead.",
+          ].join(" "),
+        );
+      }
+
       if (/^list grammar feedback\b/i.test(userText)) {
         const lastUserRaw = getLastUserRawText(prompt);
         if (!lastUserRaw.includes("Review mode:")) {

@@ -343,12 +343,24 @@ export function buildDocumentTools(
 }
 
 /**
+ * Sidebar-only: asks the model to cite document text as in-page links that
+ * the chat UI renders as "jump to passage" buttons (see `passage-match.ts`).
+ * Lives with the document tools because it depends on read_document's block
+ * ids; margin comments render replies differently and don't get it.
+ */
+const PASSAGE_LINK_INSTRUCTIONS = [
+  "Passage links: whenever you quote or point at specific text that exists in the document (a heading, sentence, phrase, or passage), write the verbatim quote as a markdown link to `#passage:<blockId>`, using the block's id from read_document, with quotation marks outside the link. Example: “[Nobody gets hired for keeping things boring](#passage:abc123)”.",
+  "The chat UI turns these into buttons that scroll the editor to that text, so copy the link text exactly from a single block (you may shorten a long quote with … in the middle, but never paraphrase), and include enough words to be unique within the block.",
+  "Only link text that is actually in the document—never your suggested rewrites, examples, or paraphrases. If you don't know the block id, call read_document first.",
+].join(" ");
+
+/**
  * Returns the per-document tool bundle paired with its co-located prompt
  * instructions so sidebar tool availability and prompt guidance cannot drift.
  */
 export function buildDocumentCapabilities(document: AssistantDocumentHandle) {
   return {
     tools: buildDocumentTools(document, { allowReview: true }),
-    instructions: [DOCUMENT_TOOLS_INSTRUCTIONS],
+    instructions: [DOCUMENT_TOOLS_INSTRUCTIONS, PASSAGE_LINK_INSTRUCTIONS],
   };
 }

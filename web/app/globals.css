@@ -245,6 +245,92 @@ body {
   }
 }
 
+/*
+ * Passage jump pulse: when a passage link in the assistant sidebar is
+ * clicked, the quoted span glows twice in warm amber and then fades, so the
+ * user can spot where the editor scrolled to. Two identical keyframe names
+ * let a repeat click on the same passage restart the animation.
+ */
+.wale-passage-pulse {
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.wale-passage-pulse-a {
+  animation: wale-passage-pulse-a 2300ms ease-out forwards;
+}
+
+.wale-passage-pulse-b {
+  animation: wale-passage-pulse-b 2300ms ease-out forwards;
+}
+
+.wale-passage-pulse-block {
+  border-radius: 6px;
+  animation: wale-passage-pulse-a 2300ms ease-out forwards;
+}
+
+@keyframes wale-passage-pulse-a {
+  0%,
+  100% {
+    background-color: rgba(245, 180, 40, 0);
+    box-shadow: 0 0 0 0 rgba(245, 180, 40, 0);
+  }
+  12%,
+  40% {
+    background-color: rgba(245, 180, 40, 0.42);
+    box-shadow: 0 0 0 3px rgba(245, 180, 40, 0.22);
+  }
+  26% {
+    background-color: rgba(245, 180, 40, 0.18);
+    box-shadow: 0 0 0 1px rgba(245, 180, 40, 0.08);
+  }
+  70% {
+    background-color: rgba(245, 180, 40, 0.3);
+    box-shadow: 0 0 0 2px rgba(245, 180, 40, 0.12);
+  }
+}
+
+@keyframes wale-passage-pulse-b {
+  0%,
+  100% {
+    background-color: rgba(245, 180, 40, 0);
+    box-shadow: 0 0 0 0 rgba(245, 180, 40, 0);
+  }
+  12%,
+  40% {
+    background-color: rgba(245, 180, 40, 0.42);
+    box-shadow: 0 0 0 3px rgba(245, 180, 40, 0.22);
+  }
+  26% {
+    background-color: rgba(245, 180, 40, 0.18);
+    box-shadow: 0 0 0 1px rgba(245, 180, 40, 0.08);
+  }
+  70% {
+    background-color: rgba(245, 180, 40, 0.3);
+    box-shadow: 0 0 0 2px rgba(245, 180, 40, 0.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  /* No blinking: a steady highlight that simply fades out. */
+  .wale-passage-pulse-a,
+  .wale-passage-pulse-b,
+  .wale-passage-pulse-block {
+    animation: wale-passage-fade 2300ms ease-out forwards;
+  }
+
+  @keyframes wale-passage-fade {
+    0%,
+    60% {
+      background-color: rgba(245, 180, 40, 0.35);
+    }
+    100% {
+      background-color: rgba(245, 180, 40, 0);
+    }
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .wale-agent-added-flash-a,
   .wale-agent-added-flash-b {

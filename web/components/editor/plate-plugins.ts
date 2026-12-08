@@ -66,6 +66,7 @@ import {
 import { splitElementOnBlankLines } from "@/lib/document/split-blocks";
 import { AgentEditFlashPlugin } from "./agent-edit-flash";
 import { BlurredSelectionPlugin } from "./blurred-selection";
+import { PassagePulsePlugin } from "./passage-navigation";
 import { ImageElement } from "./image-element";
 import { dispatchEditorImageFiles } from "./image-upload-context";
 import {
@@ -850,9 +851,10 @@ export const waleEditorPlugins = [
     inputRules: [HighlightRules.markdown()],
   }),
 
-  // Google Docs-style inline comments, transient agent edit cues, blurred selection, hyperlinks, smart paste, and Notion block shortcuts
+  // Google Docs-style inline comments, transient agent edit cues, chat passage-jump pulse, blurred selection, hyperlinks, smart paste, and Notion block shortcuts
   WaleCommentPlugin,
   AgentEditFlashPlugin,
+  PassagePulsePlugin,
   BlurredSelectionPlugin,
   WaleLinkPlugin,
   WalePastePlugin,
@@ -884,9 +886,12 @@ export const waleEditorPlugins = [
 /**
  * Editable Plate plugin kit for diff review mode: shares Wale's full prose,
  * formatting, hyperlink, list, comment-mark, paste, and shortcut plugins while
- * omitting transient agent-edit flash and blurred-selection decorations.
+ * omitting transient agent-edit flash, passage pulse, and blurred-selection
+ * decorations.
  */
 export const waleReviewBasePlugins = waleEditorPlugins.filter(
   (plugin) =>
-    plugin !== AgentEditFlashPlugin && plugin !== BlurredSelectionPlugin,
+    plugin !== AgentEditFlashPlugin &&
+    plugin !== PassagePulsePlugin &&
+    plugin !== BlurredSelectionPlugin,
 );

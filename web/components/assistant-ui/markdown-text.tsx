@@ -9,10 +9,21 @@ import {
   useIsMarkdownCodeBlock,
 } from "@assistant-ui/react-markdown";
 import remarkGfm from "remark-gfm";
-import { type FC, memo, useState } from "react";
+import {
+  type AnchorHTMLAttributes,
+  type FC,
+  type KeyboardEvent,
+  type ReactNode,
+  isValidElement,
+  memo,
+  useState,
+} from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 
 import { TooltipIconButton } from "@/components/assistant-ui/tooltip-icon-button";
+import { usePassageNavigation } from "@/components/editor/passage-navigation";
+import { remarkQuotedPassages } from "@/lib/assistant/remark-quoted-passages";
+import { parsePassageHref } from "@/lib/document/passage-match";
 import { cn } from "@/lib/utils";
 
 /**
@@ -22,7 +33,7 @@ import { cn } from "@/lib/utils";
 const MarkdownTextImpl = () => {
   return (
     <MarkdownTextPrimitive
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={REMARK_PLUGINS}
       className="aui-md"
       components={defaultComponents}
     />
@@ -30,6 +41,76 @@ const MarkdownTextImpl = () => {
 };
 
 export const MarkdownText = memo(MarkdownTextImpl);
+
+// Stable array so the markdown primitive doesn't re-parse on every render.
+const REMARK_PLUGINS = [remarkGfm, remarkQuotedPassages];
+
+/** Flattens rendered link children back to their plain text. */
+function getNodeText(node: ReactNode): string {
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(getNodeText).join("");
+  if (isValidElement<{ children?: ReactNode }>(node)) {
+    return getNodeText(node.props.children);
+  }
+  return "";
+}
+
+/**
+ * Renders a `#passage` link from an assistant reply. If the quoted text exists
+ * in the open document it becomes a jump link that scrolls the editor to it
+ * and pulses it; otherwise (suggested rewrites, deleted text, no editor on
+ * this page) it renders as plain text so there are no dead links.
+ */
+const PassageLink: FC<{
+  blockId?: string;
+  className?: string;
+  children?: ReactNode;
+}> = ({ blockId, className, children }) => {
+  const navigation = usePassageNavigation();
+  const quote = getNodeText(children);
+  // Explicit citations carry a block id; auto-detected quotes don't and are
+  // held to a stricter bar so quoted single words don't turn into links.
+  const options = { blockId, strict: !blockId };
+  const target = navigation?.resolve(quote, options) ?? null;
+  const [missing, setMissing] = useState(false);
+
+  if (!navigation || !target) return <>{children}</>;
+
+  const activate = () => {
+    setMissing(!navigation.navigate(quote, options));
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    activate();
+  };
+
+  // An inline span with button semantics rather than a <button>: browsers
+  // lay buttons out as inline-block, which breaks a long quote out of the
+  // sentence flow. No href, so nothing lands in browser history.
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      data-passage-link={blockId ? "cited" : "quoted"}
+      data-passage-missing={missing ? "true" : undefined}
+      title={
+        missing
+          ? "This passage is no longer in the document"
+          : "Show in document"
+      }
+      onClick={activate}
+      onKeyDown={onKeyDown}
+      className={cn(
+        "aui-md-passage-link cursor-pointer rounded-sm underline decoration-primary/45 decoration-dotted underline-offset-[3px] transition-colors [box-decoration-break:clone] hover:bg-primary/10 hover:decoration-primary hover:decoration-solid focus-visible:outline-2 focus-visible:outline-primary/60",
+        missing && "cursor-default no-underline opacity-70 hover:bg-transparent",
+        className,
+      )}
+    >
+      {children}
+    </span>
+  );
+};
 
 /**
  * Adds a copy affordance above fenced code blocks rendered in assistant output.
@@ -144,15 +225,26 @@ const defaultComponents = memoizeMarkdownComponents({
       {...props}
     />
   ),
-  a: ({ className, ...props }) => (
-    <a
-      className={cn(
-        "aui-md-a text-primary underline underline-offset-2 hover:text-primary/80",
-        className,
-      )}
-      {...props}
-    />
-  ),
+  a: ({ className, href, ...props }: AnchorHTMLAttributes<HTMLAnchorElement>) => {
+    const passage = parsePassageHref(href);
+    if (passage) {
+      return (
+        <PassageLink blockId={passage.blockId} className={className}>
+          {props.children}
+        </PassageLink>
+      );
+    }
+    return (
+      <a
+        className={cn(
+          "aui-md-a text-primary underline underline-offset-2 hover:text-primary/80",
+          className,
+        )}
+        href={href}
+        {...props}
+      />
+    );
+  },
   blockquote: ({ className, ...props }) => (
     <blockquote
       className={cn(

@@ -26,8 +26,7 @@ type IndexedBlock = {
   blockId: string;
   blockIndex: number;
   norm: string;
-  // normToOrig[i] = original offset of normalized char i; one extra trailing
-  // entry maps the end-of-string position.
+  // normToOrig[i] = original offset of normalized char i.
   normToOrig: number[];
 };
 
@@ -97,7 +96,6 @@ function normalizeWithMap(text: string): { norm: string; map: number[] } {
       map.push(i);
     }
   }
-  map.push(text.length);
   return { norm, map };
 }
 
@@ -165,7 +163,9 @@ function findSegmentSpans(norm: string, segments: string[]): NormSpan[] {
       }
     }
     spans.push({ start, end: cursor });
-    from = (secondStart === -1 ? start : cursor) + 1;
+    // Elided matches can't overlap, so resume right at the end; single
+    // segments resume one char in so overlapping repeats are still counted.
+    from = secondStart === -1 ? start + 1 : cursor;
   }
   return spans;
 }

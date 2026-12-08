@@ -265,11 +265,6 @@ body {
   animation: wale-passage-pulse-b 2300ms ease-out forwards;
 }
 
-.wale-passage-pulse-block {
-  border-radius: 6px;
-  animation: wale-passage-pulse-a 2300ms ease-out forwards;
-}
-
 @keyframes wale-passage-pulse-a {
   0%,
   100% {
@@ -313,14 +308,27 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  /* No blinking: a steady highlight that simply fades out. */
-  .wale-passage-pulse-a,
-  .wale-passage-pulse-b,
-  .wale-passage-pulse-block {
-    animation: wale-passage-fade 2300ms ease-out forwards;
+  /* No blinking: a steady highlight that simply fades out. Two names so a
+     repeat click still restarts the fade. */
+  .wale-passage-pulse-a {
+    animation: wale-passage-fade-a 2300ms ease-out forwards;
   }
 
-  @keyframes wale-passage-fade {
+  .wale-passage-pulse-b {
+    animation: wale-passage-fade-b 2300ms ease-out forwards;
+  }
+
+  @keyframes wale-passage-fade-a {
+    0%,
+    60% {
+      background-color: rgba(245, 180, 40, 0.35);
+    }
+    100% {
+      background-color: rgba(245, 180, 40, 0);
+    }
+  }
+
+  @keyframes wale-passage-fade-b {
     0%,
     60% {
       background-color: rgba(245, 180, 40, 0.35);

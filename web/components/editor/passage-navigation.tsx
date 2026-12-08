@@ -34,7 +34,6 @@ const PULSE_DURATION_MS = 2400;
 const SCROLL_TARGET_RATIO = 0.3;
 // Passages already this far inside the viewport aren't scrolled at all.
 const VISIBLE_MARGIN_PX = 48;
-const BLOCK_PULSE_CLASS = "wale-passage-pulse-block";
 
 type ActivePulse = PassageTarget & {
   // Exact text the pulse covers; decoration is skipped if the block changed.
@@ -48,7 +47,6 @@ type PulseStore = {
 };
 
 const pulseStores = new WeakMap<object, PulseStore>();
-const blockPulseTimers = new WeakMap<HTMLElement, ReturnType<typeof setTimeout>>();
 let nextNonce = 1;
 
 function getStore(editor: object): PulseStore {
@@ -96,35 +94,9 @@ function scrollRectIntoCanvas(canvas: HTMLElement, rect: DOMRect): void {
   });
 }
 
-/** Block-level fallback when the live editor DOM isn't available. */
-function pulseBlockElement(canvas: HTMLElement, blockId: string): boolean {
-  const escaped =
-    typeof CSS !== "undefined" && typeof CSS.escape === "function"
-      ? CSS.escape(blockId)
-      : blockId.replace(/"/g, '\\"');
-  const el = canvas.querySelector<HTMLElement>(`[data-block-id="${escaped}"]`);
-  if (!el) return false;
-  scrollRectIntoCanvas(canvas, el.getBoundingClientRect());
-  el.classList.remove(BLOCK_PULSE_CLASS);
-  // Force a reflow so re-clicking the same link restarts the animation.
-  void el.offsetWidth;
-  el.classList.add(BLOCK_PULSE_CLASS);
-  // Restart the timer on re-click so an earlier timeout can't cut it short.
-  const previous = blockPulseTimers.get(el);
-  if (previous !== undefined) clearTimeout(previous);
-  blockPulseTimers.set(
-    el,
-    setTimeout(() => {
-      el.classList.remove(BLOCK_PULSE_CLASS);
-      blockPulseTimers.delete(el);
-    }, PULSE_DURATION_MS),
-  );
-  return true;
-}
-
 /**
- * Scrolls to `target` and pulses it. Falls back to pulsing the whole block
- * when the exact span can't be mapped to the DOM (e.g. during diff review).
+ * Scrolls to `target` and pulses it. Returns false if the span can't be
+ * mapped to the live editor DOM.
  */
 export function navigateToPassage(
   editor: PlateEditor,
@@ -153,7 +125,7 @@ export function navigateToPassage(
     }
   }
   if (!block || !domRange || !canvas.contains(domRange.startContainer)) {
-    return pulseBlockElement(canvas, target.blockId);
+    return false;
   }
 
   scrollRectIntoCanvas(canvas, domRange.getBoundingClientRect());

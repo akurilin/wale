@@ -72,12 +72,19 @@ const PassageLink: FC<{
   // held to a stricter bar so quoted single words don't turn into links.
   const options = { blockId, strict: !blockId };
   const target = navigation?.resolve(quote, options) ?? null;
-  const [missing, setMissing] = useState(false);
+  // Remember which document version a failed jump happened at, so the
+  // "missing" look clears as soon as the document changes (e.g. undo).
+  const [missingAtVersion, setMissingAtVersion] = useState<number | null>(
+    null,
+  );
+  const missing =
+    navigation !== null && missingAtVersion === navigation.docVersion;
 
   if (!navigation || !target) return <>{children}</>;
 
   const activate = () => {
-    setMissing(!navigation.navigate(quote, options));
+    const ok = navigation.navigate(quote, options);
+    setMissingAtVersion(ok ? null : navigation.docVersion);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
     if (event.key !== "Enter" && event.key !== " ") return;

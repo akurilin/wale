@@ -344,6 +344,30 @@ export function EditorPageClient({
     [editor],
   );
 
+  // Debounced document version for passage links in the assistant sidebar
+  // (see `passageNavigation`): re-checks links after edits settle instead of
+  // re-rendering chat history on every keystroke.
+  const [passageDocVersion, setPassageDocVersion] = useState(0);
+  const passageDocTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
+  useEffect(
+    () => () => {
+      if (passageDocTimerRef.current) clearTimeout(passageDocTimerRef.current);
+    },
+    [],
+  );
+  // Called from every path that changes the document: local edits, and
+  // external replacements (agent edits, history restore, cross-tab sync,
+  // finished diff review) that bypass `handleEditorChange`'s change check.
+  const schedulePassageRecheck = useCallback(() => {
+    if (passageDocTimerRef.current) clearTimeout(passageDocTimerRef.current);
+    passageDocTimerRef.current = setTimeout(
+      () => setPassageDocVersion((v) => v + 1),
+      PASSAGE_LINK_RECHECK_MS,
+    );
+  }, []);
+
   const handleExternalDocumentSync = useCallback(
     (doc: Value) => {
       const canonical = canonicalJsonString(editor.children);
@@ -355,6 +379,7 @@ export function EditorPageClient({
       setDraftComment(null);
       setPendingNotes([]);
       setLayoutVersion((v) => v + 1);
+      schedulePassageRecheck();
 
       const pendingFlash = pendingAgentFlashRef.current;
       pendingAgentFlashRef.current = null;
@@ -368,7 +393,7 @@ export function EditorPageClient({
 
       void refreshComments();
     },
-    [editor, refreshComments],
+    [editor, refreshComments, schedulePassageRecheck],
   );
 
   const refreshFeedbackCount = useCallback(async () => {
@@ -473,19 +498,6 @@ export function EditorPageClient({
 
   const [usageVersion, setUsageVersion] = useState(0);
 
-  // Debounced document version for passage links in the assistant sidebar
-  // (see `passageNavigation`): re-checks links after edits settle instead of
-  // re-rendering chat history on every keystroke.
-  const [passageDocVersion, setPassageDocVersion] = useState(0);
-  const passageDocTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
-  useEffect(
-    () => () => {
-      if (passageDocTimerRef.current) clearTimeout(passageDocTimerRef.current);
-    },
-    [],
-  );
 
   const handleEditorChange = useCallback(
     (value: Value) => {
@@ -496,11 +508,7 @@ export function EditorPageClient({
       lastEditorDocRef.current = canonical;
       clearAgentEditFlashIfDocChanged(editor, canonical);
       setWordStats(getDocumentWordStats(value));
-      if (passageDocTimerRef.current) clearTimeout(passageDocTimerRef.current);
-      passageDocTimerRef.current = setTimeout(
-        () => setPassageDocVersion((v) => v + 1),
-        PASSAGE_LINK_RECHECK_MS,
-      );
+      schedulePassageRecheck();
 
       const nextAnchorIds = getActiveCommentIds(value);
       setActiveAnchorIds((prev) => {
@@ -514,7 +522,7 @@ export function EditorPageClient({
       });
       setLayoutVersion((v) => v + 1);
     },
-    [editor, handleChange],
+    [editor, handleChange, schedulePassageRecheck],
   );
 
   const anchoredComments = useMemo(
@@ -608,11 +616,12 @@ export function EditorPageClient({
         setWordStats(getDocumentWordStats(editor.children));
         setActiveAnchorIds(getActiveCommentIds(editor.children));
         setLayoutVersion((v) => v + 1);
+        schedulePassageRecheck();
         return true;
       }
       return false;
     },
-    [editor, handleChange],
+    [editor, handleChange, schedulePassageRecheck],
   );
 
   const handleFinishReview = useCallback(

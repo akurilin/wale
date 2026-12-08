@@ -27,31 +27,55 @@ type Inline = Leaf | { type: "a"; url: string; children: Leaf[] };
  * ids, how leaves are split, blockquote paragraph nesting, and leading or
  * trailing whitespace of a block.
  */
+function pushLeaf(out: Inline[], leaf: Leaf) {
+  if (!leaf.text) return;
+  const prev = out.at(-1);
+  if (prev && !("type" in prev) && MARKS.every((m) => !!prev[m] === !!leaf[m])) {
+    prev.text += leaf.text;
+  } else {
+    out.push(leaf);
+  }
+}
+
 function normalizeInline(nodes: readonly unknown[]): Inline[] {
   const out: Inline[] = [];
   for (const raw of nodes) {
     const node = raw as Record<string, unknown>;
     if (node.type === "a") {
-      out.push({
-        type: "a",
-        url: String(node.url),
-        children: normalizeInline(node.children as unknown[]) as Leaf[],
-      });
+      // A link's edge spaces render outside it: "[a ](u)" == "[a](u) "
+      const children = normalizeInline(node.children as unknown[]) as Leaf[];
+      const leading = children[0]?.text.match(/^\s*/)![0] ?? "";
+      const trailing = children.at(-1)?.text.match(/\s*$/)![0] ?? "";
+      if (children.length > 0) {
+        children[0].text = children[0].text.slice(leading.length);
+        const last = children[children.length - 1];
+        last.text = last.text.slice(0, last.text.length - trailing.length);
+      }
+      const label = children.filter((c) => c.text);
+      pushLeaf(out, { text: leading });
+      if (label.length > 0) out.push({ type: "a", url: String(node.url), children: label });
+      pushLeaf(out, { text: trailing });
       continue;
     }
     if (typeof node.type === "string") {
-      out.push(...normalizeInline((node.children as unknown[]) ?? []));
+      for (const child of normalizeInline((node.children as unknown[]) ?? [])) {
+        if ("type" in child) out.push(child);
+        else pushLeaf(out, child);
+      }
       continue;
     }
     if (!node.text) continue;
-    const leaf: Leaf = { text: String(node.text) };
-    for (const mark of MARKS) if (node[mark]) leaf[mark] = true;
-    const prev = out.at(-1);
-    if (prev && !("type" in prev) && MARKS.every((m) => !!prev[m] === !!leaf[m])) {
-      prev.text += leaf.text;
-    } else {
-      out.push(leaf);
+    // Marks on edge whitespace are invisible, so "**a **" == "**a** "
+    const marked: Leaf = { text: "" };
+    for (const mark of MARKS) if (node[mark]) marked[mark] = true;
+    const [, leading, core, trailing] = String(node.text).match(/^(\s*)([\s\S]*?)(\s*)$/)!;
+    if (!core) {
+      pushLeaf(out, { text: String(node.text) });
+      continue;
     }
+    pushLeaf(out, { text: leading });
+    pushLeaf(out, { ...marked, text: core });
+    pushLeaf(out, { text: trailing });
   }
   return out;
 }
@@ -169,11 +193,11 @@ test.describe("Markdown export round-trip", () => {
     );
   });
 
-  // ── Known gaps found by this experiment (2026-12-08) ──────────────────────
+  // ── Regressions found by this experiment (2026-12-08), now fixed ─────────
 
-  // `2024. What a year` → "2024. What a year" parses as an ordered list;
-  // `- -` becomes a nested list. Block-leading markers aren't escaped.
-  test.fixme("text that starts like Markdown block syntax stays text", () => {
+  // Was: a paragraph "2024. What a year" exported as an ordered list, and
+  // "- -" as a nested list. Leading block markers are now escaped.
+  test("text that starts like Markdown block syntax stays text", () => {
     assertRoundTrips(
       docArbitrary({ wordTail: "a-z", markSets: [NO_MARKS] }).map((doc) =>
         doc.map((b, i) => ({
@@ -184,34 +208,38 @@ test.describe("Markdown export round-trip", () => {
     );
   });
 
-  // `*a #*` → italic "a #". Inline Markdown characters aren't escaped.
-  test.fixme("literal * _ ` ~ = [ ] characters stay literal", () => {
+  // Was: literal "*a #*" re-read as italic "a #". Inline Markdown
+  // characters (and literal `==`) are now escaped.
+  test("literal * _ ` ~ = [ ] characters stay literal", () => {
     assertRoundTrips(docArbitrary({ wordTail: "a-z*_`~=\\[\\]", markSets: [NO_MARKS] }));
   });
 
-  // Bold/italic whose selection includes a trailing space exports as `*a *`,
-  // which is not emphasis, so the asterisks show up literally.
-  test.fixme("marks with leading/trailing spaces stay marks", () => {
+  // Was: bold/italic whose selection included a trailing space exported as
+  // `*a *` (not emphasis). Edge whitespace now goes outside the delimiters.
+  test("marks with leading/trailing spaces stay marks", () => {
     assertRoundTrips(
       docArbitrary({ wordTail: "a-z", markSets: [["bold"], ["italic"]], edgeSpaces: true }),
     );
   });
 
-  // Code text "`a" exports as `\`a` but backslash escapes don't work inside
-  // code spans; it needs a longer fence (``…``).
-  test.fixme("code containing backticks", () => {
+  // Was: code "`a" exported as `\`a`, but escapes don't work in code spans.
+  // The fence is now longer than any backtick run inside (``…``).
+  test("code containing backticks", () => {
     assertRoundTrips(docArbitrary({ wordTail: "a-z`", markSets: [["code"]] }));
   });
 
-  // Strikethrough (or bold/italic) on code is dropped: renderLeaf only emits
-  // the code span.
-  test.fixme("code combined with other marks", () => {
+  // Was: strikethrough/bold/italic on code was dropped.
+  test("code combined with other marks", () => {
     assertRoundTrips(
       docArbitrary({ wordTail: "a-z", markSets: [["code", "strikethrough"], ["code", "bold"]] }),
     );
   });
 
+  // ── Known gaps, not fixed yet ─────────────────────────────────────────────
+
   // The parser reads `==highlight==` but the serializer never writes it.
+  // Hugo's Markdown renderer has no `==` syntax, so exporting it would show
+  // literal equals signs on the published page.
   test.fixme("highlight", () => {
     assertRoundTrips(docArbitrary({ wordTail: "a-z", markSets: [["highlight"]] }));
   });

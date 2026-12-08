@@ -86,24 +86,89 @@ function defaultResolveImage(img: ImageBlockContext): string {
   return parts.length > 0 ? `[Image: ${parts.join(" — ")}]` : "[Image]";
 }
 
+// Literal text must not be re-read as Markdown when the export is rendered
+// (Hugo) or parsed back. Footnote markers (`[^1]`, `[^1]:`) are the one
+// deliberate passthrough: writers type them as text and expect real footnotes.
+const FOOTNOTE_MARKER_RE = /(\[\^[^\]\s]+\])/;
+// Always-special inline characters: escapes, emphasis, code, links, strike.
+const ALWAYS_ESCAPED_RE = /[\\*`[\]~]/g;
+// `_` only opens/closes emphasis at a word boundary (`snake_case` is safe).
+const BOUNDARY_UNDERSCORE_RE = /(?<![\p{L}\p{N}])_|_(?![\p{L}\p{N}])/gu;
+// `==` is Wale's highlight syntax; a lone `=` is plain text.
+const HIGHLIGHT_RUN_RE = /={2,}/g;
+
+/** Backslash-escapes characters that would otherwise become inline Markdown. */
+function escapeInlineText(text: string): string {
+  return text
+    .split(FOOTNOTE_MARKER_RE)
+    .map((part, i) =>
+      // Odd indexes are the captured footnote markers: keep them verbatim
+      i % 2 === 1
+        ? part
+        : part
+            .replace(ALWAYS_ESCAPED_RE, (ch) => `\\${ch}`)
+            .replace(BOUNDARY_UNDERSCORE_RE, "\\_")
+            .replace(HIGHLIGHT_RUN_RE, (run) => "\\=".repeat(run.length)),
+    )
+    .join("");
+}
+
+// Line starts that CommonMark reads as block syntax: bullets (`- `), ATX
+// headings (`# `), blockquotes (`>`), ordered items (`2024. `), and thematic
+// breaks (`***`). E.g. a paragraph "2024. What a year" must not become a list.
+const BLOCK_MARKER_LINE_RE =
+  /^(\s*)(?:([-+*])(?=\s|$)|(#{1,6})(?=\s|$)|(>)|(\d{1,9})([.)])(?=\s|$)|([-_*])(?=(?:\s*[-_*]){2,}\s*$))/;
+
+/** Escapes a leading block marker on every line of a block's inline text. */
+function escapeBlockMarkers(inline: string): string {
+  return inline
+    .split("\n")
+    .map((line) =>
+      line.replace(
+        BLOCK_MARKER_LINE_RE,
+        (_m, indent: string, bullet, hashes, quote, digits, delim, rule) => {
+          if (bullet) return `${indent}\\${bullet}`;
+          if (hashes) return `${indent}\\${hashes}`;
+          if (quote) return `${indent}\\>`;
+          if (digits) return `${indent}${digits}\\${delim}`;
+          return `${indent}\\${rule}`;
+        },
+      ),
+    )
+    .join("\n");
+}
+
+/**
+ * Wraps text in a code span whose fence is longer than any backtick run
+ * inside it (CommonMark has no escapes inside code spans), e.g. a`b → ``a`b``.
+ */
+function renderCodeSpan(text: string): string {
+  const longestRun = Math.max(0, ...(text.match(/`+/g) ?? []).map((r) => r.length));
+  const fence = "`".repeat(longestRun + 1);
+  // A space keeps a leading/trailing backtick from merging into the fence
+  const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
+  return `${fence}${pad}${text}${pad}${fence}`;
+}
+
 function renderLeaf(leaf: PlateLeaf): string {
   if (!leaf.text) return "";
-  let out = leaf.text;
-  if (leaf.code) {
-    out = `\`${out.replace(/`/g, "\\`")}\``;
-  } else {
-    if (leaf.bold && leaf.italic) {
-      out = `***${out}***`;
-    } else if (leaf.bold) {
-      out = `**${out}**`;
-    } else if (leaf.italic) {
-      out = `*${out}*`;
-    }
-    if (leaf.strikethrough) {
-      out = `~~${out}~~`;
-    }
+  // Delimiters must hug non-space text (`**a** `, not `**a **`) or CommonMark
+  // won't treat them as emphasis, so edge whitespace goes outside the marks.
+  const [, leading, core, trailing] = leaf.text.match(/^(\s*)([\s\S]*?)(\s*)$/)!;
+  if (!core) return leaf.text;
+
+  let out = leaf.code ? renderCodeSpan(core) : escapeInlineText(core);
+  if (leaf.bold && leaf.italic) {
+    out = `***${out}***`;
+  } else if (leaf.bold) {
+    out = `**${out}**`;
+  } else if (leaf.italic) {
+    out = `*${out}*`;
   }
-  return out;
+  if (leaf.strikethrough) {
+    out = `~~${out}~~`;
+  }
+  return `${leading}${out}${trailing}`;
 }
 
 function renderInline(nodes: PlateNode[] | undefined): string {
@@ -178,7 +243,7 @@ function renderBlock(
     return `\`\`\`${lang}\n${lines.join("\n")}\n\`\`\``;
   }
 
-  const inline = renderInline(block.children);
+  const inline = escapeBlockMarkers(renderInline(block.children));
 
   if (block.listStyleType) {
     const depth = Math.max(0, (block.indent ?? 1) - 1);

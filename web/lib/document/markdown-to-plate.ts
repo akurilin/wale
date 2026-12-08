@@ -45,6 +45,11 @@ export type MarkdownParseResult = {
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
 
 const HIGHLIGHT_RE = /==(?=\S)(.+?)(?<=\S)==/g;
+// Stands in for a backslash-escaped `=` (`\=`) while highlights are matched,
+// so exported literal text like "a\=\= b" never turns into ==highlight==.
+const ESCAPED_EQUALS_SENTINEL = "\uE000";
+const ESCAPED_EQUALS_SENTINEL_RE = /\uE000/g;
+const ASCII_PUNCTUATION_RE = /[!-/:-@[-`{-~]/;
 const BR_TAG_RE = /^<br\s*\/?>$/i;
 const FENCE_OPEN_RE = /^[ ]{0,3}(`{3,}|~{3,})/;
 
@@ -167,14 +172,52 @@ function hasClosingInlineTag(
   return false;
 }
 
+/**
+ * remark has already turned `\=` into `=` in a text node's value, so rebuild
+ * the value from its raw source and mark escaped `=` with a sentinel. Falls
+ * back to the plain value if the source holds other encodings (entities).
+ */
+function maskEscapedEquals(value: string, raw: string | undefined): string {
+  if (!raw || !raw.includes("\\=")) return value;
+  let masked = "";
+  for (let i = 0; i < raw.length; i++) {
+    const next = raw[i + 1];
+    if (raw[i] === "\\" && next !== undefined && ASCII_PUNCTUATION_RE.test(next)) {
+      masked += next === "=" ? ESCAPED_EQUALS_SENTINEL : next;
+      i++;
+    } else {
+      masked += raw[i];
+    }
+  }
+  return masked.replace(ESCAPED_EQUALS_SENTINEL_RE, "=") === value ? masked : value;
+}
+
+function unmaskEscapedEquals(leaves: MarkdownLeaf[]): MarkdownLeaf[] {
+  for (const leaf of leaves) {
+    leaf.text = leaf.text.replace(ESCAPED_EQUALS_SENTINEL_RE, "=");
+  }
+  return leaves;
+}
+
 function splitTextWithHighlights(
+  value: string,
+  marks: LeafMarks,
+  markFormatted: () => void,
+  raw?: string,
+): MarkdownLeaf[] {
+  if (marks.code || !value.includes("==")) {
+    return [makeLeaf(value, marks)];
+  }
+  return unmaskEscapedEquals(
+    splitUnescapedHighlights(maskEscapedEquals(value, raw), marks, markFormatted),
+  );
+}
+
+function splitUnescapedHighlights(
   text: string,
   marks: LeafMarks,
   markFormatted: () => void,
 ): MarkdownLeaf[] {
-  if (marks.code || !text.includes("==")) {
-    return [makeLeaf(text, marks)];
-  }
 
   const leaves: MarkdownLeaf[] = [];
   let lastIndex = 0;
@@ -286,7 +329,15 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
 
       switch (node.type) {
         case "text": {
-          out.push(...splitTextWithHighlights(node.value, marks, markFormatted));
+          const start = node.position?.start.offset;
+          const end = node.position?.end.offset;
+          const raw =
+            start !== undefined && end !== undefined
+              ? normalized.slice(start, end)
+              : undefined;
+          out.push(
+            ...splitTextWithHighlights(node.value, marks, markFormatted, raw),
+          );
           break;
         }
         case "strong": {

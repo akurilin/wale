@@ -21,7 +21,7 @@ import { cn } from "@/lib/utils";
  * VS Code-inspired pane icon: rounded frame with left or right panel section
  * filled when open and outlined when collapsed.
  */
-function SidebarPaneIcon({
+export function SidebarPaneIcon({
   side,
   active,
 }: {

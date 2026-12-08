@@ -642,6 +642,10 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
     await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
     await expect(page.getByTestId("feedback-editor-canvas")).toBeHidden();
     await expect(page.getByTestId("feedback-filter-sidebar")).toBeVisible();
+    await page.getByTestId("feedback-filters-toggle").click();
+    await expect(page.getByTestId("feedback-filter-sidebar")).toBeHidden();
+    await page.getByTestId("feedback-filters-toggle").click();
+    await expect(page.getByTestId("feedback-filter-sidebar")).toBeVisible();
 
     const ownerWidthToggle = page.getByTestId("page-width-toggle");
     const ownerReviewPaper = page.getByTestId("readonly-feedback-paper");
@@ -697,16 +701,28 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
     });
     expect(initialReviewScrollTop).toBeGreaterThan(100);
 
-    // 2. Toggle to Side by side (page-width toggle is hidden in split mode)
+    // 2. Toggle to Side by side (page-width toggle is hidden in split mode,
+    //    left reviewers sidebar stays open and docked inline by default)
     await page.getByTestId("feedback-view-split").click();
     await expect(page.getByTestId("page-width-toggle")).toHaveCount(0);
     await expect(page.getByTestId("feedback-editor-canvas")).toBeVisible();
     await expect(page.getByTestId("feedback-main-canvas")).toBeVisible();
+    await expect(page.getByTestId("feedback-filter-sidebar")).toBeVisible();
+
+    const dockedSidebarBox = (await page
+      .getByTestId("feedback-filter-sidebar")
+      .boundingBox())!;
+    const editorCanvasBox = (await page
+      .getByTestId("feedback-editor-canvas")
+      .boundingBox())!;
+    expect(dockedSidebarBox.x + dockedSidebarBox.width).toBeLessThanOrEqual(
+      editorCanvasBox.x + 2,
+    );
+
+    await page.getByTestId("feedback-filters-toggle").click();
     await expect(page.getByTestId("feedback-filter-sidebar")).toBeHidden();
     await page.getByTestId("feedback-filters-toggle").click();
     await expect(page.getByTestId("feedback-filter-sidebar")).toBeVisible();
-    await page.getByTestId("feedback-filters-toggle").click();
-    await expect(page.getByTestId("feedback-filter-sidebar")).toBeHidden();
 
     const splitMetrics = await page.evaluate(() => {
       const editorCanvas = document.querySelector<HTMLElement>(

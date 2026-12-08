@@ -52,6 +52,7 @@ export function ReadOnlyFeedbackPaper({
   mode,
   compact,
   splitLayout = false,
+  compactRail = false,
   pageWidth = "narrow",
   topRightControl,
   sheetOpen,
@@ -82,6 +83,7 @@ export function ReadOnlyFeedbackPaper({
   mode: "reviewer" | "owner";
   compact: boolean;
   splitLayout?: boolean;
+  compactRail?: boolean;
   pageWidth?: PageWidthMode;
   topRightControl?: ReactNode;
   sheetOpen: boolean;
@@ -370,6 +372,7 @@ export function ReadOnlyFeedbackPaper({
             mode={mode}
             compact={compact}
             splitLayout={splitLayout}
+            compactRail={compactRail}
             open={sheetOpen}
             onClose={onCloseSheet}
             paperRef={paperRef}

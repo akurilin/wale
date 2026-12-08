@@ -17,7 +17,6 @@ import {
   ArrowUpDown,
   Columns2,
   Eye,
-  Filter,
   Link2,
   Lock,
   MessageSquare,
@@ -28,6 +27,7 @@ import {
   X,
 } from "lucide-react";
 import type { Value } from "platejs";
+import { SidebarPaneIcon } from "@/components/app-top-bar";
 import {
   FeedbackThreadCard,
   type FeedbackRailThread,
@@ -185,7 +185,7 @@ export function FeedbackPageClient({
   const [mobilePane, setMobilePane] = useState<MobilePane>("review");
   const [scrollSyncEnabled, setScrollSyncEnabled] = useState(true);
   const [pageWidth, setPageWidth] = useState<PageWidthMode>("medium");
-  const [splitFiltersOpen, setSplitFiltersOpen] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
   const [loadingSnapshot, setLoadingSnapshot] = useState(false);
@@ -200,6 +200,7 @@ export function FeedbackPageClient({
       desktopView: DesktopViewMode;
       scrollSyncEnabled: boolean;
       pageWidth: PageWidthMode;
+      sidebarOpen: boolean;
     }) => {
       try {
         localStorage.setItem(FEEDBACK_LAYOUT_STORAGE_KEY, JSON.stringify(next));
@@ -218,6 +219,7 @@ export function FeedbackPageClient({
         desktopView?: unknown;
         scrollSyncEnabled?: unknown;
         pageWidth?: unknown;
+        sidebarOpen?: unknown;
       };
       if (parsed.desktopView === "review" || parsed.desktopView === "split") {
         setDesktopView(parsed.desktopView);
@@ -227,6 +229,9 @@ export function FeedbackPageClient({
       }
       if (isPageWidthMode(parsed.pageWidth)) {
         setPageWidth(parsed.pageWidth);
+      }
+      if (typeof parsed.sidebarOpen === "boolean") {
+        setSidebarOpen(parsed.sidebarOpen);
       }
     } catch {
       // Ignore malformed stored layout
@@ -320,12 +325,36 @@ export function FeedbackPageClient({
     ? mobilePane === "editor"
     : desktopView === "split";
   const showReviewPane = compact ? mobilePane === "review" : true;
-  const filtersAsOverlay = compact || isDesktopSplit;
-  const showFilters = compact
-    ? mobileFiltersOpen
-    : isDesktopSplit
-      ? splitFiltersOpen
-      : true;
+  const filtersAsOverlay = compact;
+  const showFilters = compact ? mobileFiltersOpen : sidebarOpen;
+
+  const toggleSidebar = useCallback(() => {
+    if (compact) {
+      setMobileFiltersOpen((v) => !v);
+      return;
+    }
+    setSidebarOpen((prev) => {
+      const next = !prev;
+      persistFeedbackLayout({
+        desktopView,
+        scrollSyncEnabled,
+        pageWidth,
+        sidebarOpen: next,
+      });
+      return next;
+    });
+  }, [compact, desktopView, pageWidth, persistFeedbackLayout, scrollSyncEnabled]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "b") {
+        e.preventDefault();
+        toggleSidebar();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [toggleSidebar]);
 
   const handleSelectDesktopView = useCallback(
     (next: DesktopViewMode) => {
@@ -338,17 +367,21 @@ export function FeedbackPageClient({
           reviewMetrics: captureScrollMetrics(reviewEl),
         };
       }
-      if (next === "split") {
-        setSplitFiltersOpen(false);
-      }
       setDesktopView(next);
       persistFeedbackLayout({
         desktopView: next,
         scrollSyncEnabled,
         pageWidth,
+        sidebarOpen,
       });
     },
-    [desktopView, pageWidth, persistFeedbackLayout, scrollSyncEnabled],
+    [
+      desktopView,
+      pageWidth,
+      persistFeedbackLayout,
+      scrollSyncEnabled,
+      sidebarOpen,
+    ],
   );
 
   const handleSelectMobilePane = useCallback(
@@ -381,10 +414,11 @@ export function FeedbackPageClient({
         desktopView,
         scrollSyncEnabled: next,
         pageWidth,
+        sidebarOpen,
       });
       return next;
     });
-  }, [desktopView, pageWidth, persistFeedbackLayout]);
+  }, [desktopView, pageWidth, persistFeedbackLayout, sidebarOpen]);
 
   const cyclePageWidth = useCallback(() => {
     setPageWidth((prev) => {
@@ -393,10 +427,11 @@ export function FeedbackPageClient({
         desktopView,
         scrollSyncEnabled,
         pageWidth: next,
+        sidebarOpen,
       });
       return next;
     });
-  }, [desktopView, persistFeedbackLayout, scrollSyncEnabled]);
+  }, [desktopView, persistFeedbackLayout, scrollSyncEnabled, sidebarOpen]);
 
   useLayoutEffect(() => {
     const pending = pendingScrollRef.current;
@@ -603,7 +638,6 @@ export function FeedbackPageClient({
 
   const closeOverlayFilters = useCallback(() => {
     setMobileFiltersOpen(false);
-    setSplitFiltersOpen(false);
   }, []);
 
   const handleSelectReviewer = useCallback(
@@ -835,7 +869,10 @@ export function FeedbackPageClient({
   const filterSidebar = (
     <aside
       data-testid="feedback-filter-sidebar"
-      className="flex h-full flex-col gap-5 overflow-y-auto p-4"
+      className={cn(
+        "flex h-full flex-col gap-5 overflow-y-auto",
+        isDesktopSplit ? "p-3 2xl:p-4" : "p-4",
+      )}
     >
       {/* Status filter */}
       <div>
@@ -857,7 +894,7 @@ export function FeedbackPageClient({
               data-testid={`status-filter-${tab.id}`}
               onClick={() => setStatusFilter(tab.id)}
               className={cn(
-                "cursor-pointer rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                "cursor-pointer whitespace-nowrap rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors",
                 statusFilter === tab.id
                   ? "bg-background text-foreground shadow-2xs"
                   : "text-muted-foreground hover:text-foreground",
@@ -1039,64 +1076,61 @@ export function FeedbackPageClient({
           )}
 
           {isDesktopSplit && (
-            <>
-              <button
-                type="button"
-                aria-pressed={scrollSyncEnabled}
-                data-testid="feedback-scroll-sync-toggle"
-                onClick={handleToggleScrollSync}
-                title={
-                  scrollSyncEnabled
-                    ? "Synced scrolling is on — click to scroll independently"
-                    : "Synced scrolling is off — click to link both panes"
-                }
-                aria-label={
-                  scrollSyncEnabled
-                    ? "Disable synced scrolling"
-                    : "Enable synced scrolling"
-                }
-                className={cn(
-                  "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors",
-                  scrollSyncEnabled
-                    ? "border-[#129472]/30 bg-[#EAF9F3] text-[#0E7A5E] hover:bg-[#DCF4EA]"
-                    : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
-              >
-                <ArrowUpDown className="size-3.5" />
-                <span className="max-xl:hidden">Sync scroll</span>
-              </button>
+            <button
+              type="button"
+              aria-pressed={scrollSyncEnabled}
+              data-testid="feedback-scroll-sync-toggle"
+              onClick={handleToggleScrollSync}
+              title={
+                scrollSyncEnabled
+                  ? "Synced scrolling is on — click to scroll independently"
+                  : "Synced scrolling is off — click to link both panes"
+              }
+              aria-label={
+                scrollSyncEnabled
+                  ? "Disable synced scrolling"
+                  : "Enable synced scrolling"
+              }
+              className={cn(
+                "inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 text-xs font-medium transition-colors",
+                scrollSyncEnabled
+                  ? "border-[#129472]/30 bg-[#EAF9F3] text-[#0E7A5E] hover:bg-[#DCF4EA]"
+                  : "border-border bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+              )}
+            >
+              <ArrowUpDown className="size-3.5" />
+              <span className="max-xl:hidden">Sync scroll</span>
+            </button>
+          )}
 
-              <button
-                type="button"
-                aria-pressed={splitFiltersOpen}
-                data-testid="feedback-filters-toggle"
-                onClick={() => setSplitFiltersOpen((v) => !v)}
-                aria-label="Toggle filters"
-                title="Filter by status or reviewer"
-                className={cn(
-                  "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors",
-                  splitFiltersOpen
-                    ? "border-border bg-accent text-foreground"
-                    : "border-border bg-background text-muted-foreground hover:bg-accent/60 hover:text-foreground",
-                )}
-              >
-                <Filter className="size-3.5" />
-                <span>Filters</span>
-                {hasNonDefaultFilters && (
-                  <span
-                    aria-hidden="true"
-                    className="size-1.5 rounded-full bg-[#4F46E5]"
-                  />
-                )}
-              </button>
-            </>
+          {!compact && (
+            <button
+              type="button"
+              aria-pressed={sidebarOpen}
+              data-testid="feedback-filters-toggle"
+              onClick={toggleSidebar}
+              aria-label="Toggle reviewers panel"
+              title={`${sidebarOpen ? "Hide" : "Show"} reviewers panel (⌘⇧B)`}
+              className={cn(
+                "relative flex size-7 cursor-pointer items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-foreground",
+                sidebarOpen ? "text-foreground" : "text-muted-foreground",
+              )}
+            >
+              <SidebarPaneIcon side="left" active={sidebarOpen} />
+              {!sidebarOpen && hasNonDefaultFilters && (
+                <span
+                  aria-hidden="true"
+                  className="absolute top-1 right-1 size-1.5 rounded-full bg-[#4F46E5]"
+                />
+              )}
+            </button>
           )}
 
           {compact && showReviewPane && (
             <button
               type="button"
               onClick={() => setMobileFiltersOpen((v) => !v)}
-              aria-label="Toggle filters"
+              aria-label="Toggle reviewers panel"
               aria-pressed={mobileFiltersOpen}
               data-testid="feedback-mobile-filters-toggle"
               className={cn(
@@ -1104,8 +1138,8 @@ export function FeedbackPageClient({
                 mobileFiltersOpen && "bg-accent text-foreground",
               )}
             >
-              <Filter className="size-[18px]" />
-              {hasNonDefaultFilters && (
+              <SidebarPaneIcon side="left" active={mobileFiltersOpen} />
+              {!mobileFiltersOpen && hasNonDefaultFilters && (
                 <span
                   aria-hidden="true"
                   className="absolute top-2 right-2 size-1.5 rounded-full bg-[#4F46E5]"
@@ -1249,19 +1283,22 @@ export function FeedbackPageClient({
         {showFilters && (
           <div
             className={cn(
-              "w-[250px] shrink-0 border-r border-border bg-sidebar",
+              "shrink-0 border-r border-border bg-sidebar",
               filtersAsOverlay
-                ? "absolute inset-y-0 left-0 z-30 flex flex-col shadow-xl"
-                : "max-lg:hidden",
+                ? "absolute inset-y-0 left-0 z-30 flex w-[250px] flex-col shadow-xl"
+                : cn(
+                    "max-lg:hidden",
+                    isDesktopSplit ? "w-[232px] 2xl:w-[250px]" : "w-[250px]",
+                  ),
             )}
           >
             {filtersAsOverlay && (
               <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
-                <span className="text-xs font-semibold">Filters</span>
+                <span className="text-xs font-semibold">Reviewers</span>
                 <button
                   type="button"
                   onClick={closeOverlayFilters}
-                  aria-label="Close filters"
+                  aria-label="Close reviewers panel"
                   className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
                 >
                   <X className="size-4" />
@@ -1282,8 +1319,13 @@ export function FeedbackPageClient({
             !showEditorPane && "hidden",
             isDesktopSplit
               ? cn(
-                  "border-r border-border/80 px-4 py-6 xl:px-6 xl:py-8",
-                  showingSnapshot ? "basis-[44%] grow-[44]" : "basis-1/2 grow",
+                  "border-r border-border/80 px-4 py-6",
+                  showFilters ? "2xl:px-6 2xl:py-8" : "xl:px-6 xl:py-8",
+                  showingSnapshot
+                    ? showFilters
+                      ? "basis-[42%] grow-[42]"
+                      : "basis-[44%] grow-[44]"
+                    : "basis-1/2 grow",
                 )
               : "flex-1 px-6 py-8 max-lg:p-0",
           )}
@@ -1327,8 +1369,13 @@ export function FeedbackPageClient({
             !showReviewPane && "hidden",
             isDesktopSplit
               ? cn(
-                  "px-4 py-6 xl:px-6 xl:py-8",
-                  showingSnapshot ? "basis-[56%] grow-[56]" : "basis-1/2 grow",
+                  "px-4 py-6",
+                  showFilters ? "2xl:px-6 2xl:py-8" : "xl:px-6 xl:py-8",
+                  showingSnapshot
+                    ? showFilters
+                      ? "basis-[58%] grow-[58]"
+                      : "basis-[56%] grow-[56]"
+                    : "basis-1/2 grow",
                 )
               : showingSnapshot
                 ? "flex-1 px-6 py-8 max-lg:p-0"
@@ -1514,6 +1561,7 @@ export function FeedbackPageClient({
                 mode="owner"
                 compact={compact}
                 splitLayout={isDesktopSplit}
+                compactRail={isDesktopSplit && showFilters}
                 pageWidth={pageWidth}
                 topRightControl={
                   <PageWidthToggle mode={pageWidth} onCycle={cyclePageWidth} />

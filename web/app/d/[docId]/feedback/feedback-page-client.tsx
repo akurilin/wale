@@ -1565,11 +1565,14 @@ export function FeedbackPageClient({
                     <div key={comment.id} className="space-y-1.5">
                       <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
                         <span suppressHydrationWarning>
-                          {reviewer?.reviewerName ?? comment.authorName}
                           {reviewer?.lockedAt
-                            ? ` · Locked ${formatDate(reviewer.lockedAt)}`
+                            ? `Locked ${formatDate(reviewer.lockedAt)}`
                             : ""}
-                          {reviewer?.linkRevokedAt ? " (Revoked)" : ""}
+                          {reviewer?.linkRevokedAt
+                            ? reviewer?.lockedAt
+                              ? " · Revoked"
+                              : "Revoked"
+                            : ""}
                         </span>
                         <button
                           type="button"

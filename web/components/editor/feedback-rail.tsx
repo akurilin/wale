@@ -444,9 +444,41 @@ export function FeedbackThreadCard({
 
       {/* Messages — strictly plain text (no Markdown images/HTML) */}
       <div className="max-h-60 space-y-2 overflow-y-auto pr-0.5">
-        {thread.messages.map((msg) => {
+        {thread.messages.map((msg, index) => {
           const isOwnerMsg = msg.authorType === "owner";
           const isEditingThis = editingMessageId === msg.id;
+          const prevMsg = index > 0 ? thread.messages[index - 1] : null;
+          // The card header already shows the reviewer's name, so omit the
+          // per-message label on the opening message and consecutive messages
+          // from the same speaker.
+          const showAuthorName =
+            index === 0
+              ? isOwnerMsg || msg.authorName !== thread.authorName
+              : prevMsg?.authorType !== msg.authorType ||
+                prevMsg?.authorName !== msg.authorName;
+
+          const timestampEl = (
+            <span suppressHydrationWarning className="text-[#8092A5]">
+              {formatShortTime(msg.createdAt)}
+              {msg.editedAt ? " · edited" : ""}
+            </span>
+          );
+
+          const editButtonEl = msg.canEdit && !isEditingThis && (
+            <button
+              type="button"
+              data-testid={`feedback-edit-msg-${msg.id}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                startEditing(msg.id, msg.content);
+              }}
+              title="Edit message"
+              aria-label="Edit message"
+              className="cursor-pointer rounded p-0.5 text-[#8092A5] opacity-0 transition-opacity hover:bg-black/5 hover:text-[#1B2838] focus:opacity-100 group-hover:opacity-100"
+            >
+              <Pencil className="size-2.5" />
+            </button>
+          );
 
           return (
             <div
@@ -460,35 +492,27 @@ export function FeedbackThreadCard({
               )}
             >
               <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px]">
-                <span
-                  className={cn(
-                    "font-semibold",
-                    isOwnerMsg ? "text-[#0E7A5E]" : palette.badgeText,
-                  )}
-                >
-                  {isOwnerMsg ? "Author" : msg.authorName}
-                </span>
-                <div className="flex items-center gap-1">
-                  <span suppressHydrationWarning className="text-[#8092A5]">
-                    {formatShortTime(msg.createdAt)}
-                    {msg.editedAt ? " · edited" : ""}
-                  </span>
-                  {msg.canEdit && !isEditingThis && (
-                    <button
-                      type="button"
-                      data-testid={`feedback-edit-msg-${msg.id}`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        startEditing(msg.id, msg.content);
-                      }}
-                      title="Edit message"
-                      aria-label="Edit message"
-                      className="cursor-pointer rounded p-0.5 text-[#8092A5] opacity-0 transition-opacity hover:bg-black/5 hover:text-[#1B2838] focus:opacity-100 group-hover:opacity-100"
+                {showAuthorName ? (
+                  <>
+                    <span
+                      className={cn(
+                        "font-semibold",
+                        isOwnerMsg ? "text-[#0E7A5E]" : palette.badgeText,
+                      )}
                     >
-                      <Pencil className="size-2.5" />
-                    </button>
-                  )}
-                </div>
+                      {isOwnerMsg ? "Author" : msg.authorName}
+                    </span>
+                    <div className="flex items-center gap-1">
+                      {timestampEl}
+                      {editButtonEl}
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    {timestampEl}
+                    {editButtonEl}
+                  </>
+                )}
               </div>
 
               {isEditingThis ? (

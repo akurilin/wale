@@ -191,6 +191,9 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
       .first();
     await expect(philBubble).toBeVisible();
     await expect(philBubble).toContainText("Tighten this opening sentence.");
+    await expect(
+      philBubble.locator('[data-author-type="reviewer"]').first(),
+    ).not.toContainText("Phil");
     await expect(philPage.getByTestId("snapshot-locked-badge")).toHaveAttribute(
       "data-locked",
       "true",
@@ -400,6 +403,9 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
       .fill("Good catch, Phil — tightened!");
     await page.getByTestId(`feedback-reply-send-${philCommentId}`).click();
     await expect(ownerPhilBubble).toContainText("Good catch, Phil — tightened!");
+    await expect(
+      ownerPhilBubble.locator('[data-author-type="owner"]').first(),
+    ).toContainText("Author");
 
     await page.getByTestId(`feedback-resolve-${philCommentId}`).click();
     await expect(
@@ -481,9 +487,13 @@ test.describe("Single Review Link & Per-Reviewer Copies", () => {
     await expect(
       philPage.getByTestId("resolved-feedback-section"),
     ).toHaveCount(0);
+    const reopenedPhilBubble = philPage.getByTestId(
+      `feedback-bubble-${philCommentId}`,
+    );
+    await expect(reopenedPhilBubble).toContainText("One more tiny note!");
     await expect(
-      philPage.getByTestId(`feedback-bubble-${philCommentId}`),
-    ).toContainText("One more tiny note!");
+      reopenedPhilBubble.locator('[data-author-type="reviewer"]').last(),
+    ).toContainText("Phil");
 
     // 6. Owner deletes Sarah's thread; Sarah replying gets missing-comment error (NOT revoked)
     await expect(

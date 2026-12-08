@@ -315,11 +315,23 @@ export function EditorPageClient({
     removedGhosts: RemovedGhost[];
   } | null>(null);
 
+  // While a review run is streaming, keep the agent's edits out of the live
+  // editor: they land at run end, straight into the diff view, instead of
+  // appearing as applied text first. `isAssistantRunningRef` lifts the hold
+  // if a chat tab closes mid-run and never reports run end.
+  const isReviewRunInFlight = useCallback(
+    () => reviewRequestedRef.current && isAssistantRunningRef.current,
+    [],
+  );
+
   const handleBeforeExternalDocumentSync = useCallback(
     (prevDoc: Value, nextDoc: Value, { source }: { source: ExternalSyncSource }) => {
+      // Review runs show their changes in the diff view, not as a flash on
+      // text the user hasn't accepted yet.
       const shouldAnimate =
-        source === "agent" ||
-        (source === "sync" && isAssistantRunningRef.current);
+        !reviewRequestedRef.current &&
+        (source === "agent" ||
+          (source === "sync" && isAssistantRunningRef.current));
       if (!shouldAnimate) {
         pendingAgentFlashRef.current = null;
         return;
@@ -449,6 +461,7 @@ export function EditorPageClient({
     initialRevision,
     docId,
     pauseExternalSync: reviewSession !== null,
+    isExternalSyncDeferred: isReviewRunInFlight,
     onBeforeExternalSync: handleBeforeExternalDocumentSync,
     onExternalSync: handleExternalDocumentSync,
   });
@@ -577,7 +590,7 @@ export function EditorPageClient({
 
   const handleAssistantRunEnd = useCallback(() => {
     setUsageVersion((v) => v + 1);
-    void syncFromServer({ source: "agent" }).then(() => {
+    void syncFromServer({ source: "agent", ignoreDeferral: true }).then(() => {
       void refreshComments();
       // Wait for all concurrent chat tabs to settle before opening review.
       if (isAssistantRunningRef.current) return;

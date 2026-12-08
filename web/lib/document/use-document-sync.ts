@@ -63,6 +63,7 @@ export function useDocumentSync({
   initialRevision,
   docId,
   pauseExternalSync = false,
+  isExternalSyncDeferred,
   onBeforeExternalSync,
   onExternalSync,
 }: {
@@ -72,6 +73,10 @@ export function useDocumentSync({
   initialRevision: string;
   docId: string;
   pauseExternalSync?: boolean;
+  // Read at pull time (unlike the render-time `pauseExternalSync`), so callers
+  // can hold server changes back based on refs. Bypassed by
+  // `syncFromServer({ ignoreDeferral: true })`.
+  isExternalSyncDeferred?: () => boolean;
   onBeforeExternalSync?: (
     prevDoc: Value,
     nextDoc: Value,
@@ -92,9 +97,12 @@ export function useDocumentSync({
   const syncInFlightRef = useRef<Promise<void> | null>(null);
   const syncQueuedRef = useRef(false);
   const pendingAgentSyncRef = useRef(false);
+  const pendingIgnoreDeferralRef = useRef(false);
   const channelRef = useRef<BroadcastChannel | null>(null);
   const pauseExternalSyncRef = useRef(pauseExternalSync);
   pauseExternalSyncRef.current = pauseExternalSync;
+  const isExternalSyncDeferredRef = useRef(isExternalSyncDeferred);
+  isExternalSyncDeferredRef.current = isExternalSyncDeferred;
   const onBeforeExternalSyncRef = useRef(onBeforeExternalSync);
   onBeforeExternalSyncRef.current = onBeforeExternalSync;
   const onExternalSyncRef = useRef(onExternalSync);
@@ -316,9 +324,17 @@ export function useDocumentSync({
   );
 
   const syncFromServer = useCallback(
-    async ({ source = "sync" }: { source?: ExternalSyncSource } = {}) => {
+    async ({
+      source = "sync",
+      ignoreDeferral = false,
+    }: { source?: ExternalSyncSource; ignoreDeferral?: boolean } = {}) => {
       if (source === "agent") {
         pendingAgentSyncRef.current = true;
+      }
+      // Like the source, remember the bypass so a call coalesced into an
+      // in-flight poll still gets it on the queued re-run.
+      if (ignoreDeferral) {
+        pendingIgnoreDeferralRef.current = true;
       }
 
       // Coalesce concurrent poll/focus/visibility/BroadcastChannel syncs into a
@@ -336,6 +352,14 @@ export function useDocumentSync({
             const effectiveSource: ExternalSyncSource =
               pendingAgentSyncRef.current ? "agent" : source;
             pendingAgentSyncRef.current = false;
+            const ignoreDeferral = pendingIgnoreDeferralRef.current;
+            pendingIgnoreDeferralRef.current = false;
+            const isDeferred = () =>
+              !ignoreDeferral && (isExternalSyncDeferredRef.current?.() ?? false);
+
+            // A deferred pass skips (rather than stops) so a queued
+            // `ignoreDeferral` call behind it still runs.
+            if (isDeferred()) continue;
 
             // Never pull while review mode is active, conflicted, debouncing,
             // saving, or locally dirty.
@@ -364,6 +388,7 @@ export function useDocumentSync({
             }
             // An unchanged poll may have an assistant or tab refresh queued behind it.
             if (!fetched) continue;
+            if (isDeferred()) continue;
 
             if (
               pauseExternalSyncRef.current ||

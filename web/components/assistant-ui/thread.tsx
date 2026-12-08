@@ -29,6 +29,7 @@ import {
   FileTextIcon,
   GlobeIcon,
   ListChecksIcon,
+  ListPlusIcon,
   LoaderIcon,
   MapIcon,
   MessageSquareIcon,
@@ -779,6 +780,24 @@ function describeToolCall(
   } else if (toolName === "delete_comment") {
     Icon = Trash2Icon;
     label = isRunning ? "Deleting comment…" : "Deleted comment";
+  } else if (toolName === "read_checklist") {
+    Icon = ListChecksIcon;
+    label = isRunning ? "Reading checklist…" : "Read checklist";
+  } else if (toolName === "add_checklist_tasks") {
+    Icon = ListPlusIcon;
+    const count = Array.isArray(record.tasks) ? record.tasks.length : 1;
+    const noun = count === 1 ? "task" : `${count} tasks`;
+    label = isRunning ? `Adding ${noun}…` : `Added ${noun} to checklist`;
+  } else if (toolName === "update_checklist_task") {
+    Icon = ListChecksIcon;
+    const verb =
+      record.done === true ? ["Completing", "Completed"]
+      : record.done === false ? ["Reopening", "Reopened"]
+      : ["Updating", "Updated"];
+    label = isRunning ? `${verb[0]} task…` : `${verb[1]} task`;
+  } else if (toolName === "delete_checklist_task") {
+    Icon = Trash2Icon;
+    label = isRunning ? "Removing task…" : "Removed task";
   }
 
   return { label, Icon };
@@ -798,13 +817,21 @@ const ACTIVITY_PART_TYPES: ReadonlySet<string> = new Set(["reasoning", "tool-cal
 const PENDING_LABEL = "Thinking…";
 
 /** Summary nouns per step kind, e.g. "3 thoughts · 1 read · 2 edits". */
-type ActivityKind = "thought" | "read" | "search" | "edit" | "comment" | "tool";
+type ActivityKind =
+  | "thought"
+  | "read"
+  | "search"
+  | "edit"
+  | "comment"
+  | "task"
+  | "tool";
 const ACTIVITY_NOUNS: Record<ActivityKind, [singular: string, plural: string]> = {
   thought: ["thought", "thoughts"],
   read: ["read", "reads"],
   search: ["search", "searches"],
   edit: ["edit", "edits"],
   comment: ["comment", "comments"],
+  task: ["task update", "task updates"],
   tool: ["tool call", "tool calls"],
 };
 const TOOL_ACTIVITY_KIND: Record<string, ActivityKind> = {
@@ -818,6 +845,10 @@ const TOOL_ACTIVITY_KIND: Record<string, ActivityKind> = {
   reply_to_comment: "comment",
   resolve_comment: "comment",
   delete_comment: "comment",
+  read_checklist: "read",
+  add_checklist_tasks: "task",
+  update_checklist_task: "task",
+  delete_checklist_task: "task",
 };
 
 type ActivityStep =

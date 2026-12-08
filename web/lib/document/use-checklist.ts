@@ -5,9 +5,8 @@ import { KEEPALIVE_BODY_LIMIT_BYTES, SessionExpiredError } from "./api";
 import type { Checklist } from "./envelope";
 import type { SaveStatus } from "./use-document-sync";
 
-const NOTES_DELAY_MS = 600;
 const UNAUTHORIZED = 401;
-const EMPTY_CHECKLIST: Checklist = { tasks: [], notes: "" };
+const EMPTY_CHECKLIST: Checklist = { tasks: [] };
 
 export function useChecklist(
   docId: string,
@@ -17,13 +16,11 @@ export function useChecklist(
   const [status, setStatus] = useState<SaveStatus>("saved");
   const saved = useRef(initial);
   const latest = useRef(initial);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const saving = useRef<Promise<void> | null>(null);
 
   // Serialize edits and send only changed rows. A quick series of checkmarks
   // during a save gets folded into the next request.
   const save = useCallback(async () => {
-    clearTimeout(timer.current);
     if (saving.current) return saving.current;
     if (latest.current === saved.current) return;
 
@@ -38,7 +35,6 @@ export function useChecklist(
           removed: previous.tasks
             .filter((task) => !ids.has(task.id))
             .map((task) => task.id),
-          notes: next.notes === previous.notes ? undefined : next.notes,
         });
         const params = new URLSearchParams({ id: docId });
         const response = await fetch(`/api/document/checklist?${params}`, {
@@ -85,17 +81,29 @@ export function useChecklist(
   }, [autosave]);
 
   function update(next: Checklist) {
-    const typing = next.tasks === latest.current.tasks;
     latest.current = next;
     setValue(next);
-    clearTimeout(timer.current);
-    if (typing) {
-      setStatus("saving");
-      timer.current = setTimeout(autosave, NOTES_DELAY_MS);
-    } else {
-      autosave();
-    }
+    autosave();
   }
 
-  return { value, update, save, autosave, status };
+  /**
+   * Pulls the server copy after the assistant changed the checklist. Local
+   * edits are flushed first; if the writer edits again while the fetch is in
+   * flight, their newer local copy wins and is saved on top.
+   */
+  const refresh = useCallback(async () => {
+    await save().catch(() => {});
+    const before = latest.current;
+    const params = new URLSearchParams({ id: docId });
+    const response = await fetch(`/api/document/checklist?${params}`, {
+      cache: "no-store",
+    });
+    if (!response.ok || latest.current !== before) return;
+    const { checklist } = (await response.json()) as { checklist: Checklist };
+    latest.current = checklist;
+    saved.current = checklist;
+    setValue(checklist);
+  }, [docId, save]);
+
+  return { value, update, save, autosave, refresh, status };
 }

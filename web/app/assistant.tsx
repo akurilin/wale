@@ -39,6 +39,17 @@ import {
   getModelIdForTier,
 } from "@/lib/settings/types";
 
+/**
+ * A message another part of the editor hands to the assistant to send right
+ * away, e.g. a checklist task's "Send to assistant". `id` makes each request
+ * distinct so sending the same task twice sends twice.
+ */
+export type AssistantPrompt = {
+  id: string;
+  text: string;
+  checklistTaskId?: string;
+};
+
 function getSelectionText(editor: PlateEditor): string | undefined {
   if (!editor.selection || editor.api.isCollapsed()) {
     return undefined;
@@ -60,6 +71,8 @@ const AssistantSession = ({
   docId,
   initialSession,
   initialComposerText,
+  queuedPrompt,
+  onPromptSent,
   selectionText,
   modelId,
   modelTier,
@@ -83,6 +96,9 @@ const AssistantSession = ({
   docId: string;
   initialSession: PersistedChatSession;
   initialComposerText?: string;
+  /** Sent as a user message once, as soon as this tab's runtime is idle. */
+  queuedPrompt?: AssistantPrompt;
+  onPromptSent: (sessionId: string, promptId: string) => void;
   selectionText?: string;
   modelId: string;
   modelTier: AssistantModelTier;
@@ -123,6 +139,7 @@ const AssistantSession = ({
   const onBeforeAssistantRunRef = useRef(onBeforeAssistantRun);
   onBeforeAssistantRunRef.current = onBeforeAssistantRun;
   const nextRunReviewRef = useRef(false);
+  const nextRunChecklistTaskIdRef = useRef<string | undefined>(undefined);
   const requestContextsRef = useRef<Record<string, string>>({
     ...(initialSession.requestContexts ?? {}),
   });
@@ -137,6 +154,8 @@ const AssistantSession = ({
         const currentSelection = getSelectionText(editor);
         const reviewThisRun = nextRunReviewRef.current;
         nextRunReviewRef.current = false;
+        const checklistTaskId = nextRunChecklistTaskIdRef.current;
+        nextRunChecklistTaskIdRef.current = undefined;
         await onFlushDocument();
         onBeforeAssistantRunRef.current?.(reviewThisRun);
 
@@ -155,6 +174,7 @@ const AssistantSession = ({
               ? { selectionText: currentSelection }
               : undefined,
             reviewMode: reviewThisRun,
+            checklistTaskId,
           });
         }
 
@@ -231,6 +251,20 @@ const AssistantSession = ({
     runtime.thread.composer.setText(initialComposerText);
   }, [initialComposerText, runtime]);
 
+  // Send a prompt handed over from elsewhere in the editor (see AssistantPrompt).
+  const sentPromptIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!queuedPrompt || sentPromptIdRef.current === queuedPrompt.id) return;
+    if (runtime.thread.getState().isRunning) return;
+    sentPromptIdRef.current = queuedPrompt.id;
+    nextRunChecklistTaskIdRef.current = queuedPrompt.checklistTaskId;
+    runtime.thread.append({
+      role: "user",
+      content: [{ type: "text", text: queuedPrompt.text }],
+    });
+    onPromptSent(sessionId, queuedPrompt.id);
+  }, [onPromptSent, queuedPrompt, runtime, sessionId]);
+
   return (
     <div
       className={visible ? "flex min-h-0 flex-1 flex-col" : "hidden"}
@@ -274,6 +308,7 @@ export const Assistant = ({
   onDocumentToolComplete,
   onOpenSettings,
   usageIndicator,
+  prompt,
 }: {
   editor: PlateEditor;
   docId: string;
@@ -293,6 +328,8 @@ export const Assistant = ({
   onOpenSettings?: () => void;
   /** Spend indicator shown beside the model toggle of the visible tab. */
   usageIndicator?: ReactNode;
+  /** Latest message to send on the user's behalf (see AssistantPrompt). */
+  prompt?: AssistantPrompt | null;
 }) => {
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [modelTier, setModelTier] =
@@ -459,6 +496,35 @@ export const Assistant = ({
     await clearSession(targetId);
   }, [activeThread.id, captureDraft, clearSession, handleRunningChange]);
 
+  // Route each new prompt to a tab: the active one when it's idle, otherwise a
+  // fresh tab so it doesn't wait behind (or interrupt) a running reply.
+  const [queuedPrompts, setQueuedPrompts] = useState<
+    Record<string, AssistantPrompt>
+  >({});
+  const routedPromptIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!prompt || routedPromptIdRef.current === prompt.id) return;
+    routedPromptIdRef.current = prompt.id;
+    let targetId = activeThread.id;
+    if (runningSessionIds.has(targetId)) {
+      captureDraft(targetId);
+      targetId = addSession();
+    }
+    setQueuedPrompts((prev) => ({ ...prev, [targetId]: prompt }));
+  }, [activeThread.id, addSession, captureDraft, prompt, runningSessionIds]);
+
+  // Drop a prompt once sent so a remounted tab never sends it again.
+  const handlePromptSent = useCallback(
+    (sessionId: string, promptId: string) => {
+      setQueuedPrompts((prev) => {
+        if (prev[sessionId]?.id !== promptId) return prev;
+        const { [sessionId]: _sent, ...rest } = prev;
+        return rest;
+      });
+    },
+    [],
+  );
+
   const canResetActive =
     activeThread.session.messages.length > 0 ||
     runningSessionIds.has(activeThread.id);
@@ -498,6 +564,8 @@ export const Assistant = ({
             docId={docId}
             initialSession={thread.session}
             initialComposerText={draftsBySessionIdRef.current.get(thread.id)}
+            queuedPrompt={queuedPrompts[thread.id]}
+            onPromptSent={handlePromptSent}
             selectionText={selectionText}
             modelId={activeModelId}
             modelTier={modelTier}

@@ -45,7 +45,6 @@ export type ArticleTask = {
 
 export type Checklist = {
   tasks: ArticleTask[];
-  notes: string;
 };
 
 /**

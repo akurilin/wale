@@ -261,6 +261,57 @@ type ReadDocumentResult = {
   blocks: Array<{ id: string; type: string; text: string }>;
 };
 
+type ChecklistResult = {
+  ok: boolean;
+  tasks: Array<{ id: string; text: string; done: boolean }>;
+};
+
+/**
+ * Checklist flows for e2e tests:
+ * - a message sent via "Send to assistant" (its request context names the
+ *   task id) is marked done;
+ * - "add checklist tasks: A; B" appends A and B;
+ * - "remove the checklist task X" reads the list and deletes X.
+ */
+function mockChecklistStep(prompt: LanguageModelV4Prompt, userText: string) {
+  const sentTaskId = getLastUserRawText(prompt).match(
+    /Checklist task: .*\(task id "([^"]+)"\)/,
+  )?.[1];
+  if (sentTaskId) {
+    if (!getToolResultSinceLastUser(prompt, "update_checklist_task")) {
+      return createToolStep("tool-complete-task", "update_checklist_task", {
+        taskId: sentTaskId,
+        done: true,
+      });
+    }
+    return createTextStep("Done — I ticked that task off your checklist.");
+  }
+
+  const addMatch = userText.match(/^add checklist tasks:\s*(.+)$/i);
+  if (addMatch) {
+    if (!getToolResultSinceLastUser(prompt, "add_checklist_tasks")) {
+      return createToolStep("tool-add-tasks", "add_checklist_tasks", {
+        tasks: addMatch[1].split(";").map((text) => text.trim()),
+      });
+    }
+    return createTextStep("Added them to your checklist.");
+  }
+
+  const removeMatch = userText.match(/^remove the checklist task "([^"]+)"/i);
+  if (removeMatch) {
+    const list = getToolResultSinceLastUser<ChecklistResult>(prompt, "read_checklist");
+    if (!list) return createToolStep("tool-read-checklist", "read_checklist", {});
+    if (!getToolResultSinceLastUser(prompt, "delete_checklist_task")) {
+      const task = list.tasks.find((item) => item.text === removeMatch[1]);
+      return createToolStep("tool-delete-task", "delete_checklist_task", {
+        taskId: task?.id ?? "missing",
+      });
+    }
+    return createTextStep("Removed it from your checklist.");
+  }
+  return undefined;
+}
+
 type ReadCommentsResult = {
   comments: Array<{
     id: string;
@@ -652,6 +703,9 @@ export function createMockAssistantModel() {
           }),
         };
       }
+
+      const checklistStep = mockChecklistStep(prompt, userText);
+      if (checklistStep) return checklistStep;
 
       if (/^note that\b/i.test(userText)) {
         return createTextStep("Noted.");

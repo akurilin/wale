@@ -12,8 +12,9 @@ import {
 import { useRouter } from "next/navigation";
 import type { TRange, Value } from "platejs";
 import { ArticleChecklist } from "@/components/article-checklist";
-import type { Checklist, DocumentMeta } from "@/lib/document/envelope";
+import type { ArticleTask, Checklist, DocumentMeta } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
+import { CHECKLIST_MUTATING_TOOLS } from "@/lib/assistant/checklist-tool-names";
 import { AppTopBar } from "@/components/app-top-bar";
 import { DocumentHistoryModal } from "@/components/document-history-modal";
 import { ShareLinksModal } from "@/components/share-links-modal";
@@ -99,7 +100,7 @@ import {
   getTextWordStats,
 } from "@/lib/document/word-count";
 import { cn } from "@/lib/utils";
-import { Assistant } from "./assistant";
+import { Assistant, type AssistantPrompt } from "./assistant";
 
 const LAST_DOC_KEY = "wale:lastOpenedDocId";
 const LAYOUT_STORAGE_KEY = "wale:layout";
@@ -248,6 +249,27 @@ export function EditorPageClient({
       return next;
     });
   }, [commentsOpen, compact, leftOpen, pageWidth, persistLayout, togglePanel]);
+
+  const openAssistant = useCallback(() => {
+    if (compact) return setPanel("assistant");
+    if (rightOpen) return;
+    setRightOpen(true);
+    persistLayout({ leftOpen, rightOpen: true, commentsOpen, pageWidth });
+  }, [commentsOpen, compact, leftOpen, pageWidth, persistLayout, rightOpen]);
+
+  // "Send to assistant" on a checklist task: show the chat and send the task.
+  const [assistantPrompt, setAssistantPrompt] = useState<AssistantPrompt | null>(null);
+  const sendTaskToAssistant = useCallback(
+    (task: ArticleTask) => {
+      openAssistant();
+      setAssistantPrompt({
+        id: crypto.randomUUID(),
+        text: task.text,
+        checklistTaskId: task.id,
+      });
+    },
+    [openAssistant],
+  );
 
   const cyclePageWidth = useCallback(() => {
     setPageWidth((prev) => {
@@ -468,6 +490,7 @@ export function EditorPageClient({
 
   const checklist = useChecklist(docId, initialChecklist);
   const saveChecklist = checklist.save;
+  const refreshChecklist = checklist.refresh;
   const checklistFailed = checklist.status === "error" || checklist.status === "expired";
   const articleStatus =
     saveStatus === "conflict"
@@ -477,6 +500,12 @@ export function EditorPageClient({
         : saveStatus;
   const saveArticle = useCallback(async () => {
     await Promise.all([save(), saveChecklist()]);
+  }, [save, saveChecklist]);
+  // Before each assistant run, also flush the checklist so a task the writer
+  // just added already exists when the assistant tries to tick it off. A
+  // failed checklist save shows in the top bar and shouldn't block the chat.
+  const flushBeforeAssistantRun = useCallback(async () => {
+    await Promise.all([save(), saveChecklist().catch(() => {})]);
   }, [save, saveChecklist]);
 
   const handleBeforeAssistantRun = useCallback(
@@ -502,11 +531,13 @@ export function EditorPageClient({
           reviewRequestedRef.current = true;
         }
         void syncFromServer({ source: "agent" });
+      } else if (CHECKLIST_MUTATING_TOOLS.has(toolName)) {
+        void refreshChecklist();
       } else {
         void syncFromServer().then(() => refreshComments());
       }
     },
-    [refreshComments, syncFromServer],
+    [refreshChecklist, refreshComments, syncFromServer],
   );
 
   const [usageVersion, setUsageVersion] = useState(0);
@@ -1306,6 +1337,7 @@ export function EditorPageClient({
         onChange={checklist.update}
         onClose={checklist.autosave}
         onOpen={() => setPanel(null)}
+        onSendToAssistant={sendTaskToAssistant}
       />
 
       <div className="relative flex min-h-0 flex-1">
@@ -1462,11 +1494,12 @@ export function EditorPageClient({
               initialModelTier={initialModelTier}
               selectionText={selectionText}
               isReviewing={isReviewing}
-              onFlushDocument={save}
+              onFlushDocument={flushBeforeAssistantRun}
               onBeforeAssistantRun={handleBeforeAssistantRun}
               onAssistantRunEnd={handleAssistantRunEnd}
               onAssistantRunningChange={handleAssistantRunningChange}
               onDocumentToolComplete={handleAssistantDocumentToolComplete}
+              prompt={assistantPrompt}
               onOpenSettings={() => void handleOpenSettings()}
               usageIndicator={
                 <TokenUsage

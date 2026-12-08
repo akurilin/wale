@@ -10,6 +10,7 @@ import {
   resolveCommentForAssistant,
 } from "@/lib/document/agent-document";
 import { listFeedbackForAssistant } from "@/lib/share/storage";
+import { buildChecklistCapabilities } from "./checklist-tools";
 import type { AssistantDocumentHandle } from "./types";
 
 const editableBlockTypeSchema = z.enum(["p", "h1", "h2", "h3", "blockquote"]);
@@ -355,12 +356,21 @@ const PASSAGE_LINK_INSTRUCTIONS = [
 ].join(" ");
 
 /**
- * Returns the per-document tool bundle paired with its co-located prompt
- * instructions so sidebar tool availability and prompt guidance cannot drift.
+ * Returns the per-document tool bundle (document, comments, checklist) paired
+ * with its co-located prompt instructions so sidebar tool availability and
+ * prompt guidance cannot drift.
  */
 export function buildDocumentCapabilities(document: AssistantDocumentHandle) {
+  const checklist = buildChecklistCapabilities(document);
   return {
-    tools: buildDocumentTools(document, { allowReview: true }),
-    instructions: [DOCUMENT_TOOLS_INSTRUCTIONS, PASSAGE_LINK_INSTRUCTIONS],
+    tools: {
+      ...buildDocumentTools(document, { allowReview: true }),
+      ...checklist.tools,
+    },
+    instructions: [
+      DOCUMENT_TOOLS_INSTRUCTIONS,
+      PASSAGE_LINK_INSTRUCTIONS,
+      ...checklist.instructions,
+    ],
   };
 }

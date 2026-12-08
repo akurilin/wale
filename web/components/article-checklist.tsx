@@ -1,9 +1,13 @@
 "use client";
 
-import { ChevronRight, Plus, X } from "lucide-react";
+import { ChevronRight, Plus, SendHorizontal, X } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ArticleTask, Checklist } from "@/lib/document/envelope";
 import { useSheetKeyboard } from "./use-sheet-keyboard";
+
+// Per-row icon buttons: always shown on touch screens, revealed on hover on desktop.
+const rowAction =
+  "grid size-9 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100";
 
 export function ArticleChecklist({
   compact,
@@ -11,12 +15,15 @@ export function ArticleChecklist({
   onChange,
   onOpen,
   onClose,
+  onSendToAssistant,
 }: {
   compact: boolean;
   value: Checklist;
   onChange: (value: Checklist) => void;
   onOpen: () => void;
   onClose: () => void;
+  /** Hands an open task to the assistant as a chat message. */
+  onSendToAssistant: (task: ArticleTask) => void;
 }) {
   const sheet = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -55,10 +62,23 @@ export function ArticleChecklist({
             {task.text}
           </span>
         </label>
+        {!task.done && (
+          <button
+            type="button"
+            aria-label={`Send ${task.text} to assistant`}
+            title="Send to assistant"
+            popoverTarget="article-checklist"
+            popoverTargetAction="hide"
+            className={`${rowAction} hover:text-primary`}
+            onClick={() => onSendToAssistant(task)}
+          >
+            <SendHorizontal className="size-4" />
+          </button>
+        )}
         <button
           type="button"
           aria-label={`Remove ${task.text}`}
-          className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-md text-muted-foreground hover:text-destructive focus-visible:opacity-100 lg:opacity-0 lg:group-hover:opacity-100"
+          className={`${rowAction} hover:text-destructive`}
           onClick={() => onChange({
             ...value,
             tasks: value.tasks.filter((item) => item.id !== task.id),
@@ -138,17 +158,6 @@ export function ArticleChecklist({
           <ul>{completed.map(taskRow)}</ul>
         </details>
       )}
-      <label className="mt-4 block border-t pt-3 text-sm font-medium">
-        Notes
-        <textarea
-          rows={4}
-          className="mt-2 block w-full resize-y rounded-lg border p-2 font-normal outline-none focus:border-ring max-lg:text-base"
-          placeholder="Ideas for later…"
-          value={value.notes}
-          onChange={(event) => onChange({ ...value, notes: event.target.value })}
-          onBlur={onClose}
-        />
-      </label>
     </div>
   );
 }

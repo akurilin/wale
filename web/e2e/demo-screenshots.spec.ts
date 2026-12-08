@@ -689,8 +689,12 @@ test.describe("README Demo Screenshots", () => {
             text: "Tighten opening thesis sentence",
             done: true,
           },
+          {
+            id: "t4",
+            text: "Target ~1,200 words before publishing",
+            done: false,
+          },
         ],
-        notes: "Target ~1,200 words before publishing.",
       };
     });
 

@@ -13,6 +13,7 @@ import {
   type PersistedChatSession,
   type PersistedChatSessions,
 } from "./chat-session";
+import { CHECKLIST_MUTATING_TOOLS } from "./checklist-tool-names";
 
 // Fetch spec cap on in-flight `keepalive` request bodies (64 KiB).
 const KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024;
@@ -23,6 +24,7 @@ const DOCUMENT_MUTATING_TOOLS = new Set([
   "reply_to_comment",
   "resolve_comment",
   "delete_comment",
+  ...CHECKLIST_MUTATING_TOOLS,
 ]);
 
 function isReviewRequestedToolCall(args: unknown, result: unknown): boolean {

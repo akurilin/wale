@@ -27,10 +27,13 @@ function buildCurrentTimeNote(now: Date = new Date()): string {
 export function buildRequestContextSuffix({
   documentContext,
   reviewMode,
+  checklistTaskId,
   now,
 }: {
   documentContext?: RequestContextDocumentInfo;
   reviewMode?: boolean;
+  /** Set when the message came from a checklist task's "Send to assistant". */
+  checklistTaskId?: string;
   now?: Date;
 } = {}): string {
   const sections = [REQUEST_CONTEXT_HEADER, buildCurrentTimeNote(now)];
@@ -38,6 +41,12 @@ export function buildRequestContextSuffix({
   if (reviewMode) {
     sections.push(
       'Review mode: The user submitted this message with "Review" (⌘↵) to inspect your edits as an interactive diff. Read the document and apply your suggested edits using `edit_document` with `review: true` so the user can accept or reject each change individually in the diff review UI—rather than only listing suggestions in chat.',
+    );
+  }
+
+  if (checklistTaskId) {
+    sections.push(
+      `Checklist task: The user sent this message from their article checklist (task id ${JSON.stringify(checklistTaskId)}). Carry the task out. Once it is fully done, mark it complete with \`update_checklist_task\` (done: true); if you only got part of the way, leave it open and say what is left.`,
     );
   }
 

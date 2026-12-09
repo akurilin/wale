@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { withAuth } from "@/lib/auth/server";
+import { withReadAuth } from "@/lib/auth/server";
 import { createStreamingZipStream } from "@/lib/document/export-zip";
 import { generateHugoBundleZipEntries } from "@/lib/document/hugo-export";
 import { freezeHugoIdentity } from "@/lib/document/hugo-meta";
@@ -20,9 +20,10 @@ type RouteContext = {
  * uncompressed). Unzip directly into `content/blog/`.
  *
  * `?tz=America/New_York` is the writer's time zone, used for the post date
- * pinned on first export.
+ * pinned on first export. Also reachable with the personal API token, so an
+ * agent in the Hugo repo can pull the latest version itself.
  */
-export const GET = withAuth(async (req: Request, context: RouteContext) => {
+export const GET = withReadAuth(async (req: Request, context: RouteContext) => {
   try {
     const { docId } = await context.params;
     if (!isValidDocumentId(docId)) {

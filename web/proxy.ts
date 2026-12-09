@@ -1,8 +1,10 @@
 import { type NextRequest, NextResponse } from "next/server";
 import {
+  API_TOKEN_PATH_RE,
   getAppUrl,
   getSessionCookieName,
   isAllowedMutationOrigin,
+  readBearerApiToken,
   sanitizeNextPath,
   verifySessionToken,
 } from "@/lib/auth/session";
@@ -29,10 +31,20 @@ function isPublicSharePath(pathname: string): boolean {
   );
 }
 
+function isApiTokenRead(request: NextRequest): boolean {
+  const method = request.method.toUpperCase();
+  return (
+    (method === "GET" || method === "HEAD") &&
+    API_TOKEN_PATH_RE.test(request.nextUrl.pathname) &&
+    readBearerApiToken(request) !== null
+  );
+}
+
 /**
  * Default-deny Next.js 16 Proxy gate.
  * - Rejects cross-origin mutations with 403.
- * - Allows only explicit public auth/health routes without a session.
+ * - Allows only explicit public auth/health routes without a session, plus
+ *   bearer-token reads of the API token download routes.
  * - Redirects unauthenticated page requests to `/login?next=...` and returns
  *   401 JSON for unauthenticated `/api/*` requests.
  */
@@ -62,6 +74,15 @@ export function proxy(request: NextRequest) {
     // Use `same-origin` (NOT `no-referrer`) so cross-origin links never leak
     // the secret share token while same-origin requests keep standard Origin/Referer.
     response.headers.set("referrer-policy", "same-origin");
+    return response;
+  }
+
+  // Agents holding the personal API token reach the read-only download
+  // routes without a cookie. Only the token's shape is checked here; the
+  // route's `withReadAuth` checks it against Postgres.
+  if (isApiTokenRead(request)) {
+    const response = NextResponse.next();
+    response.headers.set("cache-control", "private, no-store");
     return response;
   }
 

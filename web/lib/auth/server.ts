@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
+import { verifyApiTokenRequest } from "./api-token";
 import {
   type AuthSession,
   getSessionCookieName,
@@ -54,6 +55,37 @@ export function withAuth<
 
     const session = getSessionFromRequest(req);
     if (!session) {
+      return NextResponse.json(
+        { error: "Authentication required." },
+        { status: 401, headers: { "cache-control": "no-store" } },
+      );
+    }
+
+    return handler(req, ...args);
+  };
+}
+
+/**
+ * Like `withAuth`, for the read-only download routes an agent may call: also
+ * accepts the personal API token (`Authorization: Bearer wale_pat_…`). Only
+ * wrap GET handlers with this; the token must never authorize writes.
+ * The proxy lets bearer requests through only for paths in
+ * `API_TOKEN_PATH_RE` (`lib/auth/session.ts`), so a route also needs adding
+ * there and to `/api/openapi.json`.
+ */
+export function withReadAuth<
+  TReq extends Request = Request,
+  TArgs extends unknown[] = [],
+>(
+  handler: (req: TReq, ...args: TArgs) => Response | Promise<Response>,
+): (req: TReq, ...args: TArgs) => Promise<Response> {
+  return async (req: TReq, ...args: TArgs): Promise<Response> => {
+    const method = req.method.toUpperCase();
+    const isRead = method === "GET" || method === "HEAD";
+    const authorized =
+      getSessionFromRequest(req) !== null ||
+      (isRead && (await verifyApiTokenRequest(req)));
+    if (!authorized) {
       return NextResponse.json(
         { error: "Authentication required." },
         { status: 401, headers: { "cache-control": "no-store" } },

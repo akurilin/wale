@@ -1,5 +1,7 @@
 import { listToolCapableModels } from "@/lib/assistant/model-catalog";
+import { readApiToken } from "@/lib/auth/api-token";
 import { requirePageAuth } from "@/lib/auth/server";
+import { getAppUrl } from "@/lib/auth/session";
 import { isValidDocumentId } from "@/lib/document/storage";
 import { docPath, homePath, settingsPath } from "@/lib/routes";
 import { readAppSettings } from "@/lib/settings/storage";
@@ -17,7 +19,7 @@ function getSingleParam(
 
 /**
  * Workspace settings page for configuring Wale's Fast and Deep assistant model
- * tiers. Loads current settings and OpenRouter's tool-capable catalog on the
+ * tiers and the personal API token agents use to download articles. Loads current settings and OpenRouter's tool-capable catalog on the
  * server so pickers render immediately without a loading flash.
  */
 export default async function SettingsPage({
@@ -34,9 +36,10 @@ export default async function SettingsPage({
     settingsPath({ from: fromDocId }),
   );
 
-  const [initialSettings, initialModels] = await Promise.all([
+  const [initialSettings, initialModels, initialApiToken] = await Promise.all([
     readAppSettings(),
     listToolCapableModels().catch(() => []),
+    readApiToken(),
   ]);
 
   const backHref = fromDocId
@@ -47,6 +50,8 @@ export default async function SettingsPage({
     <SettingsPageClient
       initialSettings={initialSettings}
       initialModels={initialModels}
+      initialApiToken={initialApiToken}
+      appUrl={getAppUrl()}
       backHref={backHref}
     />
   );

@@ -884,6 +884,39 @@ export async function readDocumentForHugoExport(id: string): Promise<{
   };
 }
 
+/** One row of the agent-facing article list (`GET /api/articles`). */
+export type ArticleListing = {
+  id: string;
+  title: string;
+  /** Pinned on first Hugo export; `null` until then. */
+  hugoSlug: string | null;
+  updatedAt: string;
+};
+
+/** Lists active documents, most recently changed first, for the article API. */
+export async function listArticlesForApi(): Promise<ArticleListing[]> {
+  const sql = getSql();
+  const rows = await sql<
+    {
+      id: string;
+      title: string;
+      hugo_slug: string | null;
+      updated_at: Date | string;
+    }[]
+  >`
+    select id, title, meta #>> '{hugo,slug}' as hugo_slug, updated_at
+    from documents
+    where deleted_at is null
+    order by updated_at desc, id asc
+  `;
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    hugoSlug: row.hugo_slug,
+    updatedAt: toIsoString(row.updated_at),
+  }));
+}
+
 /** Clears all persisted AI chat sessions for a document back to an empty state. */
 export async function clearDocumentChatSession(id: string): Promise<void> {
   await writeDocumentChatSessions(id, createEmptyChatSessions());

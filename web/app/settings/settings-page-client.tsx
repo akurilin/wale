@@ -13,6 +13,7 @@ import {
   Zap,
 } from "lucide-react";
 import { WaleLogo } from "@/components/wale-logo";
+import type { ApiTokenInfo } from "@/lib/auth/api-token";
 import type { CatalogModel } from "@/lib/assistant/model-catalog";
 import {
   DEFAULT_DEEP_MODEL_ID,
@@ -21,6 +22,7 @@ import {
 } from "@/lib/assistant/model-ids";
 import { type AppSettings, DEFAULT_APP_SETTINGS } from "@/lib/settings/types";
 import { cn } from "@/lib/utils";
+import { ApiTokenSection } from "./api-token-section";
 
 function formatPriceAmount(usdPerMillion: number): string {
   if (usdPerMillion === 0) return "Free";
@@ -282,10 +284,14 @@ type SettingsSaveState = "idle" | "saving" | "saved" | "error";
 export function SettingsPageClient({
   initialSettings,
   initialModels,
+  initialApiToken,
+  appUrl,
   backHref,
 }: {
   initialSettings: AppSettings;
   initialModels: CatalogModel[];
+  initialApiToken: ApiTokenInfo | null;
+  appUrl: string;
   backHref: string;
 }) {
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
@@ -487,6 +493,8 @@ export function SettingsPageClient({
               )}
             </div>
           </section>
+
+          <ApiTokenSection initialApiToken={initialApiToken} appUrl={appUrl} />
         </div>
       </main>
     </div>

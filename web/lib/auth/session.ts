@@ -253,6 +253,53 @@ export function verifyShareToken(token: string, salt: string): boolean {
   return timingSafeStringEqual(token, expected);
 }
 
+const API_TOKEN_MAC_PURPOSE = "api-token-v1";
+
+/**
+ * Visible prefix of the personal API token, so it is recognizable in a shell
+ * history or `.env` file (and by secret scanners), e.g. `wale_pat_3vQ…`.
+ */
+export const API_TOKEN_PREFIX = "wale_pat_";
+
+/** Exact shape of a personal API token: prefix + 32-byte HMAC in base64url. */
+export const API_TOKEN_RE = /^wale_pat_[A-Za-z0-9_-]{43}$/;
+
+/**
+ * The only paths a personal API token can reach, all read-only:
+ * `/api/openapi.json` (spec), `/api/articles` (list) and
+ * `/api/export/hugo/<docId>` (Hugo bundle ZIP). Their handlers must use
+ * `withReadAuth`, which verifies the token itself, and the spec must
+ * describe each one.
+ */
+export const API_TOKEN_PATH_RE =
+  /^\/api\/(?:openapi\.json|articles|export\/hugo\/[A-Za-z0-9_-]{4,64})$/;
+
+/** Generates the random salt stored in `api_token` that the token derives from. */
+export function generateApiTokenSalt(): string {
+  return randomBytes(18).toString("base64url");
+}
+
+/**
+ * Derives the personal API token from its stored salt and `AUTH_SECRET`, the
+ * same way share links work, so the raw bearer token never lives in Postgres
+ * yet the owner can re-copy it from Settings at any time.
+ */
+export function buildApiToken(salt: string): string {
+  const secret = requireAuthSecret();
+  const mac = createHmac("sha256", secret)
+    .update(`${API_TOKEN_MAC_PURPOSE}.${salt}`)
+    .digest("base64url");
+  return `${API_TOKEN_PREFIX}${mac}`;
+}
+
+/** Extracts a well-formed personal API token from `Authorization: Bearer …`. */
+export function readBearerApiToken(req: Request): string | null {
+  const header = req.headers.get("authorization");
+  const match = header ? /^Bearer\s+(\S+)$/i.exec(header.trim()) : null;
+  if (!match || !API_TOKEN_RE.test(match[1])) return null;
+  return match[1];
+}
+
 /** Generates a random opaque reviewer identifier (`r_<16 base64url chars>`). */
 export function generateReviewerId(): string {
   return `r_${randomBytes(12).toString("base64url")}`;

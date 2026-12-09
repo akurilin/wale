@@ -1,10 +1,8 @@
 import { NextResponse } from "next/server";
 import { withAuth } from "@/lib/auth/server";
 import { createStreamingZipStream } from "@/lib/document/export-zip";
-import {
-  generateHugoBundleZipEntries,
-  slugifyForHugo,
-} from "@/lib/document/hugo-export";
+import { generateHugoBundleZipEntries } from "@/lib/document/hugo-export";
+import { freezeHugoIdentity } from "@/lib/document/hugo-meta";
 import {
   isValidDocumentId,
   readDocumentForHugoExport,
@@ -20,8 +18,11 @@ type RouteContext = {
  * Downloads a single active article as a ready-to-drop Hugo Leaf Bundle ZIP
  * (`<slug>/index.md` with TOML front matter + co-located image files stored
  * uncompressed). Unzip directly into `content/blog/`.
+ *
+ * `?tz=America/New_York` is the writer's time zone, used for the post date
+ * pinned on first export.
  */
-export const GET = withAuth(async (_req: Request, context: RouteContext) => {
+export const GET = withAuth(async (req: Request, context: RouteContext) => {
   try {
     const { docId } = await context.params;
     if (!isValidDocumentId(docId)) {
@@ -39,16 +40,25 @@ export const GET = withAuth(async (_req: Request, context: RouteContext) => {
       );
     }
 
-    const slug = slugifyForHugo(article.title, article.id);
+    const timeZone = new URL(req.url).searchParams.get("tz") ?? undefined;
+    const hugo = await freezeHugoIdentity(docId, {
+      title: article.title,
+      timeZone,
+    });
     const stream = createStreamingZipStream(
-      generateHugoBundleZipEntries(article),
+      generateHugoBundleZipEntries({
+        id: article.id,
+        title: article.title,
+        doc: article.doc,
+        hugo,
+      }),
     );
 
     return new Response(stream, {
       status: 200,
       headers: {
         "Content-Type": "application/zip",
-        "Content-Disposition": `attachment; filename="${slug}-hugo.zip"`,
+        "Content-Disposition": `attachment; filename="${hugo.slug}-hugo.zip"`,
         "Cache-Control": "no-store",
       },
     });

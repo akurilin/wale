@@ -6,26 +6,10 @@ import {
 import type { AssetMetadata } from "@/lib/assets/types";
 import type { ZipEntryInput } from "./export-zip";
 import { getFootnotes, legacyFootnoteReplacements } from "./footnotes";
+import type { FrozenHugoMeta } from "./hugo-meta";
+import type { HugoMeta } from "./hugo-meta-schema";
 import { getNodeText, isTextLeaf, type PlateValue } from "./plate-doc";
 import { plateDocToMarkdown } from "./plate-to-markdown";
-
-/**
- * Produces a URL- and filesystem-safe ASCII slug for a Hugo Leaf Bundle
- * directory (`content/blog/<slug>/`). Falls back to `article-<id>` when the
- * title is empty or non-Latin so distinct posts never collide on `untitled`.
- */
-export function slugifyForHugo(title: string, fallbackId: string): string {
-  const slug = title
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 60);
-  if (slug.length > 0) return slug;
-  const safeFallback = fallbackId.replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
-  return `article-${safeFallback || "post"}`;
-}
 
 /** Escapes a string value for a TOML basic string (`"..."`). */
 export function escapeTomlString(value: string): string {
@@ -38,26 +22,28 @@ export function escapeTomlString(value: string): string {
 }
 
 /**
- * Builds TOML (`+++`) front matter matching `~/code/hugosite/archetypes/blog.md`.
+ * Builds TOML (`+++`) front matter matching `~/code/hugosite/archetypes/blog.md`,
+ * filled from the article's stored Hugo metadata. Unset fields keep the
+ * archetype's empty defaults so the file always has the same keys.
  */
 export function buildHugoFrontMatter({
   title,
-  dateIso,
+  hugo,
 }: {
   title: string;
-  dateIso: string;
+  hugo: HugoMeta & { date: string };
 }): string {
-  const safeTitle = escapeTomlString(title.trim() || "Untitled");
-  const safeDate = escapeTomlString(dateIso);
+  const str = (value: string | undefined) => `"${escapeTomlString(value ?? "")}"`;
+  const tags = (hugo.tags ?? []).map(str).join(", ");
   return [
     "+++",
-    `title = "${safeTitle}"`,
-    `date = "${safeDate}"`,
-    "draft = true",
-    'description = ""',
-    'subtitle = ""',
-    'tagline = ""',
-    "tags = []",
+    `title = ${str(title.trim() || "Untitled")}`,
+    `date = ${str(hugo.date)}`,
+    `draft = ${hugo.draft ?? true}`,
+    `description = ${str(hugo.description)}`,
+    `subtitle = ${str(hugo.subtitle)}`,
+    `tagline = ${str(hugo.tagline)}`,
+    `tags = [${tags}]`,
     "+++",
   ].join("\n");
 }
@@ -176,8 +162,8 @@ export type HugoExportDoc = {
   id: string;
   title: string;
   doc: PlateValue;
-  createdAt: string;
-  updatedAt: string;
+  /** Stored front matter with `slug` and `date` already frozen by the caller. */
+  hugo: FrozenHugoMeta;
 };
 
 /**
@@ -191,7 +177,7 @@ export type HugoExportDoc = {
 export async function* generateHugoBundleZipEntries(
   article: HugoExportDoc,
 ): AsyncGenerator<ZipEntryInput> {
-  const slug = slugifyForHugo(article.title, article.id);
+  const { slug } = article.hugo;
   const referencedIds = Array.from(extractAssetIdsFromDoc(article.doc));
   const metadataMap = await getAssetsMetadataByIds(referencedIds);
   const filenameByAssetId = buildUniqueAssetFilenames(
@@ -216,7 +202,7 @@ export async function* generateHugoBundleZipEntries(
 
   const frontMatter = buildHugoFrontMatter({
     title: article.title,
-    dateIso: article.updatedAt || article.createdAt || new Date().toISOString(),
+    hugo: article.hugo,
   });
   const indexMd =
     markdownBody.trim().length > 0

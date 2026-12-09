@@ -312,6 +312,27 @@ function mockChecklistStep(prompt: LanguageModelV4Prompt, userText: string) {
   return undefined;
 }
 
+/**
+ * Hugo front matter flow for e2e tests: "fill in the hugo metadata" reads
+ * the current fields, then writes a fixed description, tagline and tags.
+ */
+export const MOCK_HUGO_FILL = {
+  description: "How a single export keeps a Hugo post in sync.",
+  tagline: "One export, no hand edits",
+  tags: ["writing", "hugo"],
+};
+
+function mockHugoStep(prompt: LanguageModelV4Prompt, userText: string) {
+  if (!/^fill in the hugo metadata/i.test(userText)) return undefined;
+  if (!getToolResultSinceLastUser(prompt, "read_hugo_metadata")) {
+    return createToolStep("tool-read-hugo", "read_hugo_metadata", {});
+  }
+  if (!getToolResultSinceLastUser(prompt, "update_hugo_metadata")) {
+    return createToolStep("tool-update-hugo", "update_hugo_metadata", MOCK_HUGO_FILL);
+  }
+  return createTextStep("Filled in the Hugo front matter.");
+}
+
 type ReadCommentsResult = {
   comments: Array<{
     id: string;
@@ -706,6 +727,9 @@ export function createMockAssistantModel() {
 
       const checklistStep = mockChecklistStep(prompt, userText);
       if (checklistStep) return checklistStep;
+
+      const hugoStep = mockHugoStep(prompt, userText);
+      if (hugoStep) return hugoStep;
 
       if (/^note that\b/i.test(userText)) {
         return createTextStep("Noted.");

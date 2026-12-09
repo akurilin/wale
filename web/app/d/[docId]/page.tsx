@@ -2,6 +2,7 @@ import { EditorPageClient } from "@/app/editor-page-client";
 import { NoFileSelected } from "@/app/no-file-selected";
 import { requirePageAuth } from "@/lib/auth/server";
 import { listComments } from "@/lib/document/comments";
+import { normalizeHugoMeta } from "@/lib/document/hugo-meta-schema";
 import {
   isValidDocumentId,
   readDocumentRecord,
@@ -64,6 +65,7 @@ export default async function DocumentEditorPage({
       initialUsage={record.meta.usage}
       initialLastReplyUsage={record.meta.lastReplyUsage}
       initialChecklist={record.meta.checklist}
+      initialHugo={normalizeHugoMeta(record.meta.hugo)}
       initialChatSessions={record.chatSessions}
       initialSettings={initialSettings}
       initialModelTier={initialModelTier}

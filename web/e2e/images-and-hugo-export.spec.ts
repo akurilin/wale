@@ -7,9 +7,25 @@ import { E2E_APP_URL } from "./global-setup";
 import {
   createParagraphDocument,
   readStoredDocument,
+  readStoredDocumentMeta,
   resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
+import { MOCK_HUGO_FILL } from "../lib/assistant/mock-model";
+import { renameDocument } from "../lib/document/storage";
+
+/** Unzips a Hugo export into a fresh temp dir and returns its single bundle folder and index.md. */
+function unzipHugoBundle(zipBytes: Buffer): { slug: string; indexMd: string } {
+  fs.mkdirSync("/tmp/wale", { recursive: true });
+  const dir = fs.mkdtempSync("/tmp/wale/hugo-meta-e2e-");
+  const zipPath = path.join(dir, "bundle.zip");
+  fs.writeFileSync(zipPath, zipBytes);
+  execFileSync("unzip", ["-q", zipPath, "-d", path.join(dir, "out")]);
+  const [slug] = fs.readdirSync(path.join(dir, "out"));
+  const indexMd = fs.readFileSync(path.join(dir, "out", slug, "index.md"), "utf8");
+  fs.rmSync(dir, { recursive: true, force: true });
+  return { slug, indexMd };
+}
 
 async function makeTestPng(
   width: number,
@@ -497,5 +513,72 @@ test.describe("Images & Hugo Export", () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  test("Hugo front matter is edited by hand and by the assistant, and the slug and date stay pinned across exports", async ({
+    page,
+    request,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument("Body text for the post."),
+      "Hugo Front Matter",
+    );
+    await page.goto(`/d/${doc.id}`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const openPanel = page.getByTestId("export-hugo-button");
+    const panel = page.getByRole("dialog", { name: "Hugo" });
+    const chat = page.getByTestId("assistant-panel");
+
+    await test.step("the writer fills in the subtitle by hand", async () => {
+      await openPanel.click();
+      await expect(panel.getByLabel("Slug")).toHaveAttribute("placeholder", "hugo-front-matter");
+      await panel.getByLabel("Subtitle").fill("Written by hand.");
+      await panel.getByLabel("Subtitle").press("Enter");
+      await expect
+        .poll(async () => (await readStoredDocumentMeta(doc.id)).hugo?.subtitle)
+        .toBe("Written by hand.");
+    });
+
+    await test.step("the assistant fills in the rest without touching the subtitle", async () => {
+      await page.getByLabel("Message input").fill("fill in the hugo metadata");
+      await page.getByLabel("Send message").click();
+      await expect(chat.getByText("Filled in the Hugo front matter.")).toBeVisible();
+      await openPanel.click();
+      await expect(panel.getByLabel("Description")).toHaveValue(MOCK_HUGO_FILL.description);
+      await expect(panel.getByLabel("Tagline")).toHaveValue(MOCK_HUGO_FILL.tagline);
+      await expect(panel.getByLabel("Tags")).toHaveValue("writing, hugo");
+      await expect(panel.getByLabel("Subtitle")).toHaveValue("Written by hand.");
+    });
+
+    let firstDateLine = "";
+    await test.step("the first export writes the front matter and pins slug and date", async () => {
+      const downloadPromise = page.waitForEvent("download");
+      await panel.getByTestId("hugo-export-download").click();
+      const download = await downloadPromise;
+      expect(download.suggestedFilename()).toBe("hugo-front-matter-hugo.zip");
+      const { slug, indexMd } = unzipHugoBundle(fs.readFileSync(await download.path()));
+      expect(slug).toBe("hugo-front-matter");
+      expect(indexMd).toContain(`description = "${MOCK_HUGO_FILL.description}"`);
+      expect(indexMd).toContain('subtitle = "Written by hand."');
+      expect(indexMd).toContain(`tagline = "${MOCK_HUGO_FILL.tagline}"`);
+      expect(indexMd).toContain('tags = ["writing", "hugo"]');
+      expect(indexMd).toContain("draft = true");
+      // Local time with an offset, like the existing posts.
+      firstDateLine = indexMd.match(/^date = "\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}"$/m)?.[0] ?? "";
+      expect(firstDateLine).not.toBe("");
+      await expect(panel.getByLabel("Slug")).toHaveValue("hugo-front-matter");
+      await expect(panel.getByLabel("Date")).not.toHaveValue("");
+    });
+
+    await test.step("renaming the article and exporting again keeps the folder and date", async () => {
+      await renameDocument(doc.id, "A Better Title");
+      const res = await request.get(`/api/export/hugo/${doc.id}`);
+      expect(res.status()).toBe(200);
+      const { slug, indexMd } = unzipHugoBundle(await res.body());
+      expect(slug).toBe("hugo-front-matter");
+      expect(indexMd).toContain('title = "A Better Title"');
+      expect(indexMd).toContain(firstDateLine);
+    });
   });
 });

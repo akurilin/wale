@@ -15,6 +15,10 @@ import { ArticleChecklist } from "@/components/article-checklist";
 import type { ArticleTask, Checklist, DocumentMeta } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
 import { CHECKLIST_MUTATING_TOOLS } from "@/lib/assistant/checklist-tool-names";
+import { HUGO_MUTATING_TOOLS } from "@/lib/assistant/hugo-tool-names";
+import { HugoPanel } from "@/components/hugo-panel";
+import type { HugoMeta } from "@/lib/document/hugo-meta-schema";
+import { useHugoMeta } from "@/lib/document/use-hugo-meta";
 import { AppTopBar } from "@/components/app-top-bar";
 import { DocumentHistoryModal } from "@/components/document-history-modal";
 import { ShareLinksModal } from "@/components/share-links-modal";
@@ -137,6 +141,7 @@ export function EditorPageClient({
   initialComments,
   initialFeedbackCount = 0,
   initialChecklist,
+  initialHugo,
   initialUsage,
   initialLastReplyUsage,
   initialChatSessions,
@@ -150,6 +155,7 @@ export function EditorPageClient({
   initialComments: DocumentComment[];
   initialFeedbackCount?: number;
   initialChecklist?: Checklist;
+  initialHugo?: HugoMeta;
   initialUsage: DocumentMeta["usage"];
   initialLastReplyUsage?: DocumentMeta["lastReplyUsage"];
   initialChatSessions: PersistedChatSessions;
@@ -495,6 +501,9 @@ export function EditorPageClient({
   const checklist = useChecklist(docId, initialChecklist);
   const saveChecklist = checklist.save;
   const refreshChecklist = checklist.refresh;
+  const hugo = useHugoMeta(docId, initialHugo);
+  const saveHugo = hugo.save;
+  const refreshHugo = hugo.refresh;
   const checklistFailed = checklist.status === "error" || checklist.status === "expired";
   const articleStatus =
     saveStatus === "conflict"
@@ -505,12 +514,16 @@ export function EditorPageClient({
   const saveArticle = useCallback(async () => {
     await Promise.all([save(), saveChecklist()]);
   }, [save, saveChecklist]);
-  // Before each assistant run, also flush the checklist so a task the writer
-  // just added already exists when the assistant tries to tick it off. A
-  // failed checklist save shows in the top bar and shouldn't block the chat.
+  // Before each assistant run, also flush the checklist and Hugo fields so a
+  // task or tagline the writer just typed is what the assistant reads. Their
+  // save errors show in their own panels and shouldn't block the chat.
   const flushBeforeAssistantRun = useCallback(async () => {
-    await Promise.all([save(), saveChecklist().catch(() => {})]);
-  }, [save, saveChecklist]);
+    await Promise.all([
+      save(),
+      saveChecklist().catch(() => {}),
+      saveHugo().catch(() => {}),
+    ]);
+  }, [save, saveChecklist, saveHugo]);
 
   const handleBeforeAssistantRun = useCallback(
     (review: boolean) => {
@@ -541,11 +554,13 @@ export function EditorPageClient({
         void syncFromServer({ source: "agent" });
       } else if (CHECKLIST_MUTATING_TOOLS.has(toolName)) {
         void refreshChecklist();
+      } else if (HUGO_MUTATING_TOOLS.has(toolName)) {
+        void refreshHugo();
       } else {
         void syncFromServer().then(() => refreshComments());
       }
     },
-    [refreshChecklist, refreshComments, syncFromServer],
+    [refreshChecklist, refreshComments, refreshHugo, syncFromServer],
   );
 
   const [usageVersion, setUsageVersion] = useState(0);
@@ -1120,16 +1135,32 @@ export function EditorPageClient({
     return getRevision();
   }, [getRevision, save]);
 
+  // Fetch rather than navigate so we know when the first export has pinned
+  // the slug and date, then show them in the Hugo panel.
   const handleExportHugo = useCallback(async () => {
     await waitForUploadsRef.current?.();
-    await save().catch(() => {});
+    await Promise.all([save().catch(() => {}), saveHugo().catch(() => {})]);
+    const params = new URLSearchParams({
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    const response = await fetch(
+      `/api/export/hugo/${encodeURIComponent(docId)}?${params}`,
+      { cache: "no-store" },
+    );
+    if (!response.ok) return;
+    const filename =
+      response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ??
+      "hugo.zip";
+    const url = URL.createObjectURL(await response.blob());
     const link = document.createElement("a");
-    link.href = `/api/export/hugo/${encodeURIComponent(docId)}`;
-    link.download = "";
+    link.href = url;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
-  }, [docId, save]);
+    URL.revokeObjectURL(url);
+    void refreshHugo();
+  }, [docId, refreshHugo, save, saveHugo]);
 
   const handleOpenFeedback = useCallback(async () => {
     // Never discard in-progress AI proposal review rejections.
@@ -1303,7 +1334,7 @@ export function EditorPageClient({
         onConflictLoadLatest={() => void loadLatestFromConflict()}
         onConflictKeepMine={() => void keepLocalDraft()}
         onOpenHistory={handleOpenHistory}
-        onExportHugo={() => void handleExportHugo()}
+        showHugo
         onOpenSettings={() => void handleOpenSettings()}
       />
 
@@ -1312,6 +1343,16 @@ export function EditorPageClient({
           Couldn’t load the latest version. Your draft is still here. Try again.
         </p>
       )}
+      <HugoPanel
+        compact={compact}
+        docId={docId}
+        title={title}
+        value={hugo.value}
+        error={hugo.error}
+        onUpdate={hugo.update}
+        onOpen={() => setPanel(null)}
+        onExport={() => void handleExportHugo()}
+      />
       <ArticleChecklist
         compact={compact}
         value={checklist.value}

@@ -805,6 +805,13 @@ function describeToolCall(
   } else if (toolName === "delete_checklist_task") {
     Icon = Trash2Icon;
     label = isRunning ? "Removing task…" : "Removed task";
+  } else if (toolName === "read_hugo_metadata") {
+    Icon = FileTextIcon;
+    label = isRunning ? "Reading Hugo settings…" : "Read Hugo settings";
+  } else if (toolName === "update_hugo_metadata") {
+    Icon = PencilIcon;
+    const fields = Object.keys(record).join(", ");
+    label = isRunning ? "Updating Hugo settings…" : `Updated Hugo ${fields || "settings"}`;
   }
 
   return { label, Icon };
@@ -856,6 +863,8 @@ const TOOL_ACTIVITY_KIND: Record<string, ActivityKind> = {
   add_checklist_tasks: "task",
   update_checklist_task: "task",
   delete_checklist_task: "task",
+  read_hugo_metadata: "read",
+  update_hugo_metadata: "edit",
 };
 
 type ActivityStep =

@@ -11,6 +11,7 @@ import {
   Share2,
   Users,
 } from "lucide-react";
+import { HUGO_PANEL_ID } from "@/components/hugo-panel";
 import { SaveStatusIndicator } from "@/components/save-status-indicator";
 import { WaleLogo } from "@/components/wale-logo";
 import type { SaveStatus } from "@/lib/document/use-document-sync";
@@ -136,7 +137,7 @@ export function AppTopBar({
   onConflictLoadLatest,
   onConflictKeepMine,
   onOpenHistory,
-  onExportHugo,
+  showHugo,
   onOpenSettings,
 }: {
   title?: string;
@@ -160,7 +161,8 @@ export function AppTopBar({
   onConflictLoadLatest?: () => void;
   onConflictKeepMine?: () => void;
   onOpenHistory?: () => void;
-  onExportHugo?: () => void;
+  /** Shows the button that opens the Hugo front matter and export panel. */
+  showHugo?: boolean;
   onOpenSettings?: () => void;
 }) {
   const wordDisplay = wordStats
@@ -339,13 +341,13 @@ export function AppTopBar({
           </button>
         )}
 
-        {onExportHugo && (
+        {showHugo && (
           <button
             type="button"
             data-testid="export-hugo-button"
-            onClick={onExportHugo}
-            aria-label="Export for Hugo"
-            title="Export for Hugo (.zip)"
+            popoverTarget={HUGO_PANEL_ID}
+            aria-label="Hugo settings and export"
+            title="Hugo settings and export"
             className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <Download className="size-[15px]" aria-hidden="true" />

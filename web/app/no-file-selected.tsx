@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { AppTopBar } from "@/components/app-top-bar";
 import { FileExplorer } from "@/components/file-explorer";
 import type { DocumentSummary } from "@/lib/document/storage";
-import { docPath, settingsPath } from "@/lib/routes";
+import { docPath } from "@/lib/routes";
 
 const LAST_DOC_KEY = "wale:lastOpenedDocId";
 
@@ -78,9 +78,6 @@ export function NoFileSelected({
         rightOpen={rightOpen}
         onToggleLeft={() => setLeftOpen((v) => !v)}
         onToggleRight={() => setRightOpen((v) => !v)}
-        onOpenSettings={() =>
-          router.push(settingsPath())
-        }
       />
       <div className="flex min-h-0 flex-1">
         {leftOpen && (

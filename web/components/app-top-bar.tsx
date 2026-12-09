@@ -7,7 +7,6 @@ import {
   LogOut,
   MessageSquare,
   MessageSquareOff,
-  Settings,
   Share2,
   Users,
 } from "lucide-react";
@@ -138,7 +137,6 @@ export function AppTopBar({
   onConflictKeepMine,
   onOpenHistory,
   showHugo,
-  onOpenSettings,
 }: {
   title?: string;
   saveStatus?: SaveStatus;
@@ -163,7 +161,6 @@ export function AppTopBar({
   onOpenHistory?: () => void;
   /** Shows the button that opens the Hugo front matter and export panel. */
   showHugo?: boolean;
-  onOpenSettings?: () => void;
 }) {
   const wordDisplay = wordStats
     ? formatWordCountDisplay(wordStats, selectionWordStats)
@@ -387,19 +384,6 @@ export function AppTopBar({
           aria-hidden="true"
           className="max-lg:hidden mx-1 h-4 w-px bg-border"
         />
-
-        {onOpenSettings && (
-          <button
-            type="button"
-            data-testid="settings-button"
-            onClick={onOpenSettings}
-            aria-label="Settings"
-            title="Settings"
-            className="flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <Settings className="size-[15px]" aria-hidden="true" />
-          </button>
-        )}
 
         <form method="post" action="/api/auth/logout">
           <button

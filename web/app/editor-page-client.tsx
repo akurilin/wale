@@ -1335,7 +1335,6 @@ export function EditorPageClient({
         onConflictKeepMine={() => void keepLocalDraft()}
         onOpenHistory={handleOpenHistory}
         showHugo
-        onOpenSettings={() => void handleOpenSettings()}
       />
 
       {conflictError && (

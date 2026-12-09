@@ -905,3 +905,29 @@ export function createMockAssistantModel() {
     },
   });
 }
+
+/** Words the mock title model keeps from the start of the user's message. */
+const MOCK_TITLE_WORDS = 3;
+
+/**
+ * Deterministic stand-in for the session title model: titles a conversation
+ * with the first few words of the user's opening message, e.g.
+ * `<user>Note that tab one is for polish</user>` -> "Note that tab".
+ */
+export function createMockTitleModel() {
+  return new MockLanguageModelV4({
+    provider: "mock",
+    modelId: "mock-session-title",
+    doGenerate: async ({ prompt }) => {
+      const userText =
+        getLastUserText(prompt).match(/<user>([\s\S]*?)<\/user>/)?.[1] ?? "";
+      const title = userText.trim().split(/\s+/).slice(0, MOCK_TITLE_WORDS).join(" ");
+      return {
+        content: [{ type: "text" as const, text: title }],
+        finishReason: { unified: "stop" as const, raw: "stop" },
+        usage: createUsage(),
+        warnings: [],
+      };
+    },
+  });
+}

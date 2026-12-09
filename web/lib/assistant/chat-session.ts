@@ -225,6 +225,12 @@ export type PersistedChatThread = {
   id: string;
   title: string;
   customTitle?: boolean;
+  /**
+   * True once `title` holds a short summary written by the title model, so
+   * later message saves stop overwriting it with the derived first-message
+   * title and no second title request is made.
+   */
+  generatedTitle?: boolean;
   createdAt: string;
   updatedAt: string;
   session: PersistedChatSession;
@@ -250,31 +256,60 @@ function createSessionId(): string {
   return `s_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
 
+type TextPart = Extract<UIMessage["parts"][number], { type: "text" }>;
+
+/** Joins a message's visible text parts, skipping frozen request-context blocks. */
+function getVisibleMessageText(message: UIMessage): string {
+  return message.parts
+    .filter(
+      (part): part is TextPart =>
+        part.type === "text" && typeof part.text === "string",
+    )
+    .map((part) => part.text)
+    .filter((text) => !text.trimStart().startsWith(REQUEST_CONTEXT_MARKER))
+    .join(" ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Returns the first user message with text on the active branch and the
+ * assistant reply that follows it (`assistantText` is empty when the reply has
+ * only tool calls). This opening exchange is what a tab title summarizes.
+ */
+export function getFirstExchangeText(session: PersistedChatSession): {
+  userText: string;
+  assistantText: string;
+  hasReply: boolean;
+} {
+  const activeMessages = getActiveSessionMessages(session);
+  const userIndex = activeMessages.findIndex(
+    (msg) => msg.role === "user" && getVisibleMessageText(msg).length > 0,
+  );
+  if (userIndex === -1) {
+    return { userText: "", assistantText: "", hasReply: false };
+  }
+
+  const reply = activeMessages
+    .slice(userIndex + 1)
+    .find((msg) => msg.role === "assistant");
+  return {
+    userText: getVisibleMessageText(activeMessages[userIndex]),
+    assistantText: reply ? getVisibleMessageText(reply) : "",
+    hasReply: Boolean(reply),
+  };
+}
+
 /**
  * Derives a compact tab label from the first user message in a session,
- * falling back to "New chat" when the session has no user text yet.
+ * falling back to "New chat" when the session has no user text yet. Shown
+ * until the model-generated title (see `generatedTitle`) arrives.
  */
 export function deriveChatThreadTitle(session: PersistedChatSession): string {
-  const activeMessages = getActiveSessionMessages(session);
-  for (const msg of activeMessages) {
-    if (msg.role !== "user") continue;
-    const rawText = msg.parts
-      .filter(
-        (part): part is Extract<UIMessage["parts"][number], { type: "text" }> =>
-          part.type === "text" && typeof part.text === "string",
-      )
-      .map((part) => part.text)
-      .filter((text) => !text.trimStart().startsWith(REQUEST_CONTEXT_MARKER))
-      .join(" ")
-      .replace(/\s+/g, " ")
-      .trim();
-
-    if (rawText.length > 0) {
-      if (rawText.length <= MAX_DERIVED_TITLE_CHARS) return rawText;
-      return `${rawText.slice(0, MAX_DERIVED_TITLE_CHARS - 1).trimEnd()}…`;
-    }
-  }
-  return DEFAULT_CHAT_SESSION_TITLE;
+  const { userText } = getFirstExchangeText(session);
+  if (userText.length === 0) return DEFAULT_CHAT_SESSION_TITLE;
+  if (userText.length <= MAX_DERIVED_TITLE_CHARS) return userText;
+  return `${userText.slice(0, MAX_DERIVED_TITLE_CHARS - 1).trimEnd()}…`;
 }
 
 /** Creates a fresh, empty chat thread tab. */
@@ -319,6 +354,8 @@ function parseChatThread(raw: unknown, fallbackNow: string): PersistedChatThread
       : rawTitle.length > 0 && rawTitle !== DEFAULT_CHAT_SESSION_TITLE
         ? rawTitle
         : deriveChatThreadTitle(session);
+  const generatedTitle =
+    !customTitle && raw.generatedTitle === true && rawTitle.length > 0;
 
   const createdAt =
     typeof raw.createdAt === "string" && raw.createdAt.length > 0
@@ -333,6 +370,7 @@ function parseChatThread(raw: unknown, fallbackNow: string): PersistedChatThread
     id: raw.id.trim(),
     title,
     ...(customTitle ? { customTitle: true } : {}),
+    ...(generatedTitle ? { generatedTitle: true } : {}),
     createdAt,
     updatedAt,
     session,

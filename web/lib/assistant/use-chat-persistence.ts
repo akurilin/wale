@@ -8,13 +8,17 @@ import {
   deriveChatThreadTitle,
   EMPTY_CHAT_SESSION,
   getActiveSessionMessages,
+  getFirstExchangeText,
   normalizePersistedChatSession,
   normalizePersistedChatSessions,
   type PersistedChatSession,
   type PersistedChatSessions,
+  type PersistedChatThread,
 } from "./chat-session";
 import { CHECKLIST_MUTATING_TOOLS } from "./checklist-tool-names";
 import { HUGO_MUTATING_TOOLS } from "./hugo-tool-names";
+
+const SESSION_TITLE_URL = "/api/chat/title";
 
 // Fetch spec cap on in-flight `keepalive` request bodies (64 KiB).
 const KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024;
@@ -380,16 +384,72 @@ export function useMultiSessionPersistence({
     [enqueuePersist],
   );
 
+  // Session ids with a title request already sent, so each conversation asks
+  // the title model once (cleared when a tab's conversation starts over).
+  const titleRequestedIdsRef = useRef<Set<string>>(new Set());
+
+  /**
+   * Once a tab's first reply has settled, asks the cheap title model for a
+   * 2–4 word summary and swaps it in for the derived first-message title.
+   * On failure the derived title simply stays.
+   */
+  const maybeGenerateTitle = useCallback(
+    (thread: PersistedChatThread | undefined) => {
+      if (!thread || thread.customTitle || thread.generatedTitle) return;
+      if (titleRequestedIdsRef.current.has(thread.id)) return;
+      const { userText, assistantText, hasReply } = getFirstExchangeText(
+        thread.session,
+      );
+      if (!userText || !hasReply) return;
+
+      const sessionId = thread.id;
+      titleRequestedIdsRef.current.add(sessionId);
+      fetch(SESSION_TITLE_URL, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ userText, assistantText }),
+      })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body: { title?: unknown } | null) => {
+          const title =
+            typeof body?.title === "string" ? body.title.trim() : "";
+          if (!title) return;
+          commitState((prev) => {
+            const index = prev.sessions.findIndex((t) => t.id === sessionId);
+            if (index === -1) return prev;
+            const existing = prev.sessions[index];
+            // Drop a late title if the user renamed the tab or cleared it and
+            // started a different conversation while the request was out.
+            if (
+              existing.customTitle ||
+              existing.generatedTitle ||
+              getFirstExchangeText(existing.session).userText !== userText
+            ) {
+              return prev;
+            }
+            const nextList = [...prev.sessions];
+            nextList[index] = { ...existing, title, generatedTitle: true };
+            return { ...prev, sessions: nextList };
+          });
+        })
+        .catch((err) => {
+          console.error("Failed to generate chat session title:", err);
+        });
+    },
+    [commitState],
+  );
+
   const updateSessionMessages = useCallback(
     (sessionId: string, session: PersistedChatSession) => {
-      commitState((prev) => {
+      const next = commitState((prev) => {
         const index = prev.sessions.findIndex((t) => t.id === sessionId);
         if (index === -1) return prev;
 
         const existing = prev.sessions[index];
-        const nextTitle = existing.customTitle
-          ? existing.title
-          : deriveChatThreadTitle(session);
+        const nextTitle =
+          existing.customTitle || existing.generatedTitle
+            ? existing.title
+            : deriveChatThreadTitle(session);
         const updatedThread = {
           ...existing,
           title: nextTitle,
@@ -400,8 +460,9 @@ export function useMultiSessionPersistence({
         nextList[index] = updatedThread;
         return { ...prev, sessions: nextList };
       });
+      maybeGenerateTitle(next.sessions.find((t) => t.id === sessionId));
     },
-    [commitState],
+    [commitState, maybeGenerateTitle],
   );
 
   const selectSession = useCallback(
@@ -432,7 +493,7 @@ export function useMultiSessionPersistence({
   const renameSession = useCallback(
     (sessionId: string, rawTitle: string) => {
       const trimmed = rawTitle.trim();
-      commitState((prev) => {
+      const next = commitState((prev) => {
         const index = prev.sessions.findIndex((t) => t.id === sessionId);
         if (index === -1) return prev;
         const existing = prev.sessions[index];
@@ -441,20 +502,27 @@ export function useMultiSessionPersistence({
               ...existing,
               title: trimmed,
               customTitle: true,
+              generatedTitle: undefined,
               updatedAt: new Date().toISOString(),
             }
           : {
               ...existing,
               title: deriveChatThreadTitle(existing.session),
               customTitle: undefined,
+              generatedTitle: undefined,
               updatedAt: new Date().toISOString(),
             };
         const nextList = [...prev.sessions];
         nextList[index] = nextThread;
         return { ...prev, sessions: nextList };
       });
+      // Clearing a custom name hands the tab back to the title model.
+      if (!trimmed) {
+        titleRequestedIdsRef.current.delete(sessionId);
+        maybeGenerateTitle(next.sessions.find((t) => t.id === sessionId));
+      }
     },
-    [commitState],
+    [commitState, maybeGenerateTitle],
   );
 
   const closeSession = useCallback(
@@ -507,6 +575,7 @@ export function useMultiSessionPersistence({
           title: existing.customTitle
             ? existing.title
             : DEFAULT_CHAT_SESSION_TITLE,
+          generatedTitle: undefined,
           updatedAt: new Date().toISOString(),
           session: { ...EMPTY_CHAT_SESSION, messages: [] },
         };
@@ -522,6 +591,7 @@ export function useMultiSessionPersistence({
 
         sessionsRef.current = next;
         setSessionsState(next);
+        titleRequestedIdsRef.current.delete(sessionId);
         setRemountNonceById((map) => ({
           ...map,
           [sessionId]: (map[sessionId] ?? 0) + 1,

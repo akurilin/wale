@@ -1,7 +1,8 @@
 import { createOpenRouter } from "@openrouter/ai-sdk-provider";
-import { createMockAssistantModel } from "./mock-model";
+import { createMockAssistantModel, createMockTitleModel } from "./mock-model";
 import {
   type AssistantReasoningEffort,
+  DEFAULT_FAST_MODEL_ID,
   DEFAULT_MODEL_ID,
   MOCK_MODEL_ID,
 } from "./model-ids";
@@ -87,4 +88,18 @@ export function createModel(
 ) {
   return resolveAssistantModel({ requestedModel: modelId, reasoningEffort })
     .model;
+}
+
+/**
+ * Cheap, fast model that writes the short titles on assistant session tabs.
+ * Fixed rather than the workspace's Fast tier so a pricier Fast pick doesn't
+ * make every new tab cost more.
+ */
+export const SESSION_TITLE_MODEL_ID = DEFAULT_FAST_MODEL_ID;
+
+/** Model instance for session tab titles (the deterministic mock in tests). */
+export function createSessionTitleModel() {
+  return useMockAssistantModel
+    ? createMockTitleModel()
+    : openrouter(SESSION_TITLE_MODEL_ID);
 }

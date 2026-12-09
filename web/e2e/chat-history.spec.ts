@@ -186,14 +186,15 @@ test.describe("Chat Sessions", () => {
     await expect(tabs).toHaveCount(1);
     await expect(tabs.first()).toContainText("New chat");
 
-    // 1. Send a message in Tab 1 -> auto-titles from the prompt
+    // 1. Send a message in Tab 1 -> the title model names the tab once the
+    // reply settles (the mock keeps the prompt's first three words)
     const composer = page.locator(".aui-composer-input").first();
     await composer.fill("Note that tab one is for polish");
     await composer.press("Enter");
     await expect(page.locator('[data-role="assistant"]')).toHaveCount(1, {
       timeout: 15_000,
     });
-    await expect(tabs.first()).toContainText("Note that tab one is for polish");
+    await expect(tabs.first()).toHaveText("Note that tab");
 
     // Queue a draft in Tab 1 before opening Tab 2
     await composer.fill("Queued tab one follow-up");
@@ -229,6 +230,10 @@ test.describe("Chat Sessions", () => {
       expect(stored.sessions).toHaveLength(2);
       expect(stored.sessions[0].session.messages.length).toBeGreaterThanOrEqual(2);
       expect(stored.sessions[1].session.messages.length).toBeGreaterThanOrEqual(2);
+      expect(stored.sessions[0]).toMatchObject({
+        title: "Note that tab",
+        generatedTitle: true,
+      });
       expect(stored.sessions[1].title).toBe("Strategy");
     }).toPass({ timeout: 5_000 });
 
@@ -281,6 +286,7 @@ test.describe("Chat Sessions", () => {
     await page.reload();
     await page.waitForFunction(() => !!window.waleEditor);
     await expect(tabs).toHaveCount(1);
+    await expect(tabs.first()).toHaveText("Note that tab");
     await expect(page.locator('[data-role="user"]')).toContainText([
       "Note that tab one is for polish",
     ]);

@@ -14,9 +14,11 @@ import {
   PlateLeaf,
   type PlateLeafProps,
   type RenderNodeWrapper,
+  useEditorSelector,
   useFocused,
   useSelected,
 } from "platejs/react";
+import { getFootnotes, isFootnoteParagraph } from "@/lib/document/footnotes";
 import { cn } from "@/lib/utils";
 import { useCommentInteraction } from "./comment-context";
 import { useIsFeedbackSnapshot } from "./feedback-highlight-context";
@@ -25,12 +27,14 @@ export function ParagraphElement(props: PlateElementProps) {
   const isListItem = Boolean(
     (props.element as { listStyleType?: unknown }).listStyleType,
   );
+  const isNote = isFootnoteParagraph(props.element);
   return (
     <PlateElement
       {...props}
-      as={isListItem ? "div" : "p"}
+      as={isListItem || isNote ? "div" : "p"}
       className="my-2 text-[1.0625rem] leading-[1.8] text-[#1B2838]"
     >
+      {isNote && <FootnoteDivider block={props.element} />}
       {props.children}
     </PlateElement>
   );
@@ -84,20 +88,34 @@ export function BlockquoteElement(props: PlateElementProps) {
   );
 }
 
+function FootnoteDivider({ block }: { block: TElement }) {
+  const visible = useEditorSelector(
+    (editor) => getFootnotes(editor.children).divider === block,
+    [block],
+  );
+  return visible ? <HorizontalRule /> : null;
+}
+
+function HorizontalRule({ active = false }: { active?: boolean }) {
+  return (
+    <div className="py-5" contentEditable={false}>
+      <hr
+        className={cn(
+          "mx-auto h-px w-24 border-0 bg-[#F3C2CE] transition-colors",
+          active && "bg-[#129472] ring-2 ring-[#129472]/25",
+        )}
+      />
+    </div>
+  );
+}
+
 export function HrElement(props: PlateElementProps) {
   const selected = useSelected();
   const focused = useFocused();
 
   return (
     <PlateElement {...props}>
-      <div className="py-5" contentEditable={false}>
-        <hr
-          className={cn(
-            "mx-auto h-px w-24 border-0 bg-[#F3C2CE] transition-colors",
-            selected && focused && "bg-[#129472] ring-2 ring-[#129472]/25",
-          )}
-        />
-      </div>
+      <HorizontalRule active={selected && focused} />
       {props.children}
     </PlateElement>
   );

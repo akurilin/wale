@@ -17,7 +17,7 @@ import { plateDocToMarkdown } from "./plate-to-markdown";
 const REFERENCE = /\[\^([^\]\s]+)\]/g;
 const DEFINITION = /^\[\^([^\]\s]+)\]:[ \t]?/;
 const SUPERSCRIPT = /[⁰¹²³⁴⁵⁶⁷⁸⁹]+/g;
-const LEGACY_NOTE = /^([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=\s)/;
+const LEGACY_NOTE = /^([⁰¹²³⁴⁵⁶⁷⁸⁹]+)(?=\s|$)/;
 
 export type FootnoteMarker = {
   label: string;
@@ -57,8 +57,9 @@ function findLegacyNotes(value: Value, noteBlocks: Set<number>) {
     }
     const first = block.children[0];
     if (block.type !== KEYS.p || block.listStyleType || !TextApi.isText(first) || first.code) break;
-    const match = LEGACY_NOTE.exec(getNodeText(block));
-    if (!match || !first.text.startsWith(match[1])) break;
+    const text = getNodeText(block);
+    const match = LEGACY_NOTE.exec(text);
+    if (!match || match[0] === text || !first.text.startsWith(match[1])) break;
     const label = match[1];
     const entries = candidates.get(label) ?? [];
     entries.push({ label, path: [index, 0], start: 0, end: label.length, isDefinition: true });
@@ -94,6 +95,18 @@ function findLegacyNotes(value: Value, noteBlocks: Set<number>) {
   return { markers, labels, heading: labels.size === candidates.size ? heading : undefined };
 }
 
+function matchFootnoteDefinition(block: TElement) {
+  const first = block.children[0];
+  return block.type === KEYS.p && !block.listStyleType &&
+    TextApi.isText(first) && !first.code && DEFINITION.exec(first.text);
+}
+
+export function isFootnoteParagraph(block: TElement) {
+  const first = block.children[0];
+  return Boolean(matchFootnoteDefinition(block)) ||
+    (TextApi.isText(first) && LEGACY_NOTE.test(first.text));
+}
+
 function indexFootnotes(value: Value) {
   const definitions = new Map<string, Definition>();
   const firstReferences = new Map<string, Point>();
@@ -103,9 +116,7 @@ function indexFootnotes(value: Value) {
 
   for (let i = 0; i < value.length; i++) {
     const block = value[i];
-    const first = block.children[0];
-    const match = block.type === KEYS.p && !block.listStyleType &&
-      TextApi.isText(first) && !first.code && DEFINITION.exec(first.text);
+    const match = matchFootnoteDefinition(block);
     if (match) {
       const label = match[1].toUpperCase();
       const marker = {
@@ -144,7 +155,22 @@ function indexFootnotes(value: Value) {
     if (definitions.has(label)) numbers.set(label, numbers.size + 1);
   }
   const legacy = findLegacyNotes(value, noteBlocks);
-  return { definitions, firstReferences, markers, noteBlocks, numbers, legacy };
+  // Derive the divider from the first linked note so deleting the last note
+  // also removes its divider. An author's existing rule takes precedence.
+  const firstNote = [...definitions.values()].find((note) => numbers.has(note.marker.label));
+  let start = firstNote?.marker.path[0] ?? value.length;
+  for (const marker of legacy.markers) {
+    if (marker.isDefinition) start = Math.min(start, marker.path[0]);
+  }
+  let divider: TElement | undefined;
+  if (start < value.length) {
+    let previous = start - 1;
+    while (value[previous]?.type === KEYS.p && !getNodeText(value[previous]).trim()) {
+      previous--;
+    }
+    if (value[previous]?.type !== KEYS.hr) divider = value[start];
+  }
+  return { definitions, firstReferences, markers, noteBlocks, numbers, legacy, divider };
 }
 
 export function getFootnotes(value: Value) {

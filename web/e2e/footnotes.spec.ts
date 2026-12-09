@@ -15,6 +15,8 @@ test("adds a note without a heading and returns the caret to the prose", async (
   const doc = await seedDocument(createParagraphDocument("A claim."), "First footnote");
   await page.goto(`/d/${doc.id}`);
   const editor = page.getByTestId("plate-editor");
+  const divider = editor.getByRole("separator");
+  await expect(divider).toHaveCount(0);
   await editor.getByText("A claim.", { exact: true }).click();
   await page.keyboard.press(isMac ? "Meta+ArrowRight" : "End");
   await page.keyboard.press(footnoteShortcut);
@@ -23,6 +25,7 @@ test("adds a note without a heading and returns the caret to the prose", async (
   await popover.getByRole("button", { name: "Add footnote" }).click();
   await expect(editor.getByRole("heading", { name: "Footnotes" })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Back to footnote 1 reference" })).toBeVisible();
+  await expect(divider).toHaveCount(1);
   await page.keyboard.type(" More prose.");
   await expect.poll(async () => plateDocToMarkdown(await readStoredDocument(doc.id))).toBe(
     "A claim.[^1] More prose.\n\n[^1]: The source.\n",
@@ -62,6 +65,7 @@ test("writes footnotes in place, keeps references numbered, and navigates betwee
     await popover.getByRole("button", { name: "Add footnote" }).click();
     await expect(newReference).toHaveText("1");
     await expect(originalReference).toHaveText("2");
+    await expect(editor.getByRole("separator")).toHaveCount(1);
     await expect(earlier).toBeInViewport();
     await expect(newDefinition).not.toBeInViewport();
     await expect(editor).toBeFocused();
@@ -132,10 +136,12 @@ test("upgrades mixed superscript and Markdown notes without losing links or reus
   const editor = page.getByTestId("plate-editor");
   const upgrade = page.getByRole("button", { name: "Upgrade footnotes" });
   await test.step("Merge the groups in reading order and undo together", async () => {
+    await expect(editor.getByRole("separator")).toHaveCount(1);
     await upgrade.click();
     await expect(editor.locator("[data-footnote-reference]")).toHaveText(["1", "2", "3", "1"]);
     await expect(editor.locator("[data-footnote-definition]")).toHaveText(["1", "2", "3"]);
     await expect(editor.getByRole("heading")).toHaveCount(0);
+    await expect(editor.getByRole("separator")).toHaveCount(1);
     await page.keyboard.press(`${mod}+z`);
     await expect(upgrade).toBeVisible();
     await expect(editor.getByRole("heading")).toHaveText("Footnotes");

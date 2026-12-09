@@ -661,6 +661,13 @@ function formatFirecrawlCachedCopy(
   };
 }
 
+// Keep the pill consistent as the first response turns into a multi-step run.
+const ACTIVITY_PILL_CLASS =
+  "inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground";
+const ActivitySpinner = () => (
+  <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
+);
+
 /**
  * Compact inline status pill for live tool calls (document edits, comments,
  * web research, and any fallback tool) so the user always sees what Wale is
@@ -689,10 +696,10 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
       data-status={isRunning ? "running" : "complete"}
       data-cache-state={cachedCopy ? "hit" : undefined}
       title={cachedCopy?.tooltip}
-      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground"
+      className={ACTIVITY_PILL_CLASS}
     >
       {isRunning ? (
-        <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
+        <ActivitySpinner />
       ) : (
         <Icon className="size-3 shrink-0" />
       )}
@@ -901,10 +908,7 @@ function trailingActivitySteps(
  * Whether the trailing activity run already shows a live status, so a separate
  * pending row would duplicate it. True when it collapses into a group header
  * (2+ steps, which shows "Thinking…" between steps) or its lone step is running
- * (that pill has its own spinner):
- *
- *   ⟳ Searching "…"  3 steps ›      ← group header owns the live state
- *   ● Thinking…                     ← suppressed
+ * (that pill has its own spinner).
  */
 function activityShowsLiveStatus(
   parts: readonly { type: string; [key: string]: unknown }[],
@@ -967,10 +971,13 @@ const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded((prev) => !prev)}
-        className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted/70 hover:text-foreground"
+        className={cn(
+          ACTIVITY_PILL_CLASS,
+          "cursor-pointer transition-colors hover:bg-muted/70 hover:text-foreground",
+        )}
       >
         {isLive ? (
-          <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
+          <ActivitySpinner />
         ) : (
           <ListChecksIcon className="size-3 shrink-0 text-primary/80" />
         )}
@@ -994,30 +1001,19 @@ const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
   );
 };
 
-/**
- * Calm inline pending indicator shown while waiting for the assistant's next
- * streamed token (before the first part arrives, between tool/reasoning steps).
- */
+// Before any details arrive, the pill has nothing to expand.
 const AssistantPendingRow: FC<{ label?: string }> = ({
   label = PENDING_LABEL,
 }) => (
-  <div
-    data-testid="assistant-pending-indicator"
-    className="my-1 inline-flex items-center gap-2 text-xs text-muted-foreground"
-  >
-    <span
-      aria-hidden="true"
-      className="size-2 animate-pulse rounded-full bg-primary"
-    />
-    <span>{label}</span>
+  <div className="my-1.5">
+    <div data-testid="assistant-pending-indicator" className={ACTIVITY_PILL_CLASS}>
+      <ActivitySpinner />
+      <span className="font-medium">{label}</span>
+    </div>
   </div>
 );
 
-/**
- * Collapsible disclosure for model reasoning/thinking parts.
- * Previously omitted, which caused assistant-ui to drop the initial pulsing dot
- * and render a blank area for the entire thinking phase before text began.
- */
+/** Reveal reasoning once the model has streamed text to show. */
 const ReasoningPart: ReasoningMessagePartComponent = ({ text, status }) => {
   const isRunning = status?.type === "running";
   const trimmed = text.trim();
@@ -1043,16 +1039,17 @@ const ReasoningPart: ReasoningMessagePartComponent = ({ text, status }) => {
           if (canExpand) setExpanded((prev) => !prev);
         }}
         className={cn(
-          "inline-flex items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground transition-colors",
+          ACTIVITY_PILL_CLASS,
+          "transition-colors",
           canExpand && "cursor-pointer hover:bg-muted/70 hover:text-foreground",
         )}
       >
         {isRunning ? (
-          <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
+          <ActivitySpinner />
         ) : (
           <SparklesIcon className="size-3 shrink-0 text-primary/80" />
         )}
-        <span>{isRunning ? "Thinking…" : "Thought"}</span>
+        <span className="font-medium">{isRunning ? PENDING_LABEL : "Thought"}</span>
         {canExpand &&
           (expanded ? (
             <ChevronDownIcon className="size-3 shrink-0 opacity-70" />

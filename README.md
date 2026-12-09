@@ -32,9 +32,9 @@ Draft on a clean, distraction-free page while an editor-aware assistant sits bes
 
 ### Know what every reply costs
 
-The spend counter sits next to the Fast / Deep toggle. Open it to see the last reply’s token breakdown—how much was served from the prompt cache, written to it, or sent fresh—plus running totals for the article. Wale structures its prompts so long conversations mostly hit the cache, and the counter shows you that it’s working.
+The spend counter sits next to the Fast / Deep toggle. Open it to see the last reply’s token breakdown—how much was served from the prompt cache, written to it, or sent fresh—plus running totals for the article. Wale marks its prompts for caching, so you can see how much of each reply was cheap cached input instead of guessing. (The numbers below are example data.)
 
-<p align="center"><img src="docs/screenshots/wale-spend-cache.png" alt="Spend popover showing the last reply 93% cached, with Cached, Written, Fresh, and Out token counts and document totals" width="420"></p>
+<p align="center"><img src="docs/screenshots/wale-spend-cache.png" alt="Spend popover with example numbers: the last reply 93% cached, with Cached, Written, Fresh, and Out token counts and document totals" width="420"></p>
 
 ---
 

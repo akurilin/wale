@@ -273,7 +273,9 @@ export function ApiTokenSection({
         </div>
         <pre
           data-testid="api-token-agent-instructions"
-          className="mt-1.5 overflow-x-auto rounded-md bg-secondary/60 px-3 py-2 font-mono text-[11px] text-foreground"
+          // Wrap rather than scroll so the long `curl … /api/openapi.json`
+          // line stays readable; Copy still copies the unwrapped text.
+          className="mt-1.5 whitespace-pre-wrap [overflow-wrap:anywhere] rounded-md bg-secondary/60 px-3 py-2 font-mono text-[11px] text-foreground"
         >
           {buildAgentInstructions(appUrl)}
         </pre>

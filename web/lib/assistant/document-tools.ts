@@ -256,6 +256,7 @@ export function buildDocumentTools(
   options?: {
     allowReview?: boolean;
     onDocumentEdited?: () => void;
+    onDocumentRead?: () => void;
   },
 ) {
   const allowReview = options?.allowReview === true;
@@ -265,8 +266,11 @@ export function buildDocumentTools(
       description:
         "Read the current document's blocks with their stable IDs, types (p, h1, h2, h3, blockquote, code_block, hr, etc.), plain text, and any existing hyperlinks.",
       inputSchema: readDocumentInputSchema,
-      execute: async () =>
-        readDocumentForAssistant(document.id),
+      execute: async () => {
+        const snapshot = await readDocumentForAssistant(document.id);
+        options?.onDocumentRead?.();
+        return snapshot;
+      },
     }),
     edit_document: allowReview
       ? tool({
@@ -365,15 +369,28 @@ const PASSAGE_LINK_INSTRUCTIONS = [
  * prompt guidance cannot drift.
  */
 export function buildDocumentCapabilities(document: AssistantDocumentHandle) {
+  // Each card needs a read in the same reply so replay can compare the full draft.
+  let hasSnapshot = false;
   const checklist = buildChecklistCapabilities(document);
   const hugo = buildHugoCapabilities(document);
   return {
     tools: {
-      ...buildDocumentTools(document, { allowReview: true }),
+      ...buildDocumentTools(document, {
+        allowReview: true,
+        onDocumentRead: () => {
+          hasSnapshot = true;
+        },
+      }),
       [WALKTHROUGH_TOOL]: tool({
         description: "Prepare a replayable guided explanation of the document. Each step has plain text and zero or more verbatim passages, each unique within its cited block.",
         inputSchema: walkthroughSchema,
         execute: async ({ steps }) => {
+          if (!hasSnapshot) {
+            return {
+              ok: false,
+              error: "Call read_document in this turn before creating a walkthrough.",
+            };
+          }
           // Match the editor's flattened text, including nested blockquotes.
           const blocks = await readDocumentValue(document.id);
           const sources = new Map(blocks.map(block => [block.id, getNodeText(block)]));

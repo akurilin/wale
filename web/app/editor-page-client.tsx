@@ -1,5 +1,6 @@
 "use client";
 
+import { draftText } from "@/lib/assistant/walkthrough";
 import { WalkthroughContext, type Presentation } from "@/components/assistant-ui/walkthrough";
 import {
   useCallback,
@@ -1252,10 +1253,18 @@ export function EditorPageClient({
 
   const isReviewing = reviewSession !== null && reviewState !== null;
   const hasComments = anchoredComments.length > 0 || draftComment !== null;
-  const presenting = !!presentation && !isReviewing;
+  // Only flatten the live editor when a walkthrough needs it. Slate replaces
+  // the children array on edits, including undo and cross-tab sync.
+  const blocks = editor.children;
+  const currentText = useMemo(() => {
+    let cached: string | undefined;
+    return () => (cached ??= draftText(blocks));
+  }, [blocks]);
+  const presenting =
+    !!presentation && !isReviewing && presentation.sourceText === currentText();
   useEffect(() => {
-    if (isReviewing) setPresentation(null);
-  }, [isReviewing]);
+    if (!presenting && presentation) setPresentation(null);
+  }, [presenting, presentation]);
   const showDocuments = !presenting && (compact ? panel === "documents" : leftOpen);
   const showAssistant = compact ? panel === "assistant" : rightOpen;
   const showCommentsSheet = !isReviewing && compact && panel === "comments";
@@ -1522,9 +1531,12 @@ export function EditorPageClient({
             disabled: isReviewing || assistantRunning,
             canvas: canvasRef,
             version: passageDocVersion,
+            currentText,
             start: async next => {
               await waitForUploadsRef.current?.();
-              setPresentation(next);
+              if (next.sourceText === draftText(editor.children)) {
+                setPresentation(next);
+              }
             },
             exit: () => setPresentation(null),
           }}>

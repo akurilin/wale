@@ -29,28 +29,46 @@ import {
   showStep,
 } from "@/components/editor/passage-navigation";
 import {
+  snapshotText,
   walkthroughSchema,
   type Walkthrough,
 } from "@/lib/assistant/walkthrough";
 import { cn } from "@/lib/utils";
 
-export type Presentation = { tour: Walkthrough; autoplay: boolean };
+export type Presentation = {
+  tour: Walkthrough;
+  autoplay: boolean;
+  sourceText: string;
+};
 
 export const WalkthroughContext = createContext<{
   active: Presentation | null;
   start: (presentation: Presentation) => void;
   exit: () => void;
   disabled: boolean;
+  currentText: () => string;
   canvas: RefObject<HTMLDivElement | null>;
   version: number;
 } | null>(null);
 
 export const WalkthroughCard: ToolCallMessagePartComponent = ({
   args,
+  toolCallId,
   result,
   status,
 }) => {
   const host = useContext(WalkthroughContext);
+  // A later read in this reply must not change the baseline of an earlier card.
+  const snapshot = useAuiState(({ message }) => {
+    let latest: unknown;
+    for (const part of message.parts) {
+      if (part.type !== "tool-call") continue;
+      if (part.toolCallId === toolCallId) break;
+      if (part.toolName === "read_document") latest = part.result;
+    }
+    return latest;
+  });
+  const sourceText = useMemo(() => snapshotText(snapshot), [snapshot]);
   if (!host) return null;
   if (status.type === "running") return <p>Preparing walkthrough…</p>;
   const parsed = walkthroughSchema.safeParse(args);
@@ -62,6 +80,11 @@ export const WalkthroughCard: ToolCallMessagePartComponent = ({
     );
   }
   const tour = parsed.data;
+  const changed = sourceText !== host.currentText();
+  const disabled = host.disabled || changed;
+  const start = (autoplay: boolean) => {
+    if (sourceText !== null) host.start({ tour, autoplay, sourceText });
+  };
   return (
     <div className="my-3 rounded-xl border bg-muted/30 p-4">
       <div className="text-xs text-muted-foreground">
@@ -69,18 +92,25 @@ export const WalkthroughCard: ToolCallMessagePartComponent = ({
         {tour.steps.length === 1 ? "step" : "steps"}
       </div>
       <h3 className="my-2 font-medium">{tour.title}</h3>
+      {changed && (
+        <p className="mb-3 text-sm text-muted-foreground" role="status">
+          {sourceText === null
+            ? "The original text is unavailable. Ask Wale for a new walkthrough."
+            : "The text has changed. Restore the original wording to play this walkthrough again."}
+        </p>
+      )}
       <div className="flex flex-wrap gap-2 text-sm">
         <button
           className="rounded-lg border bg-background px-3 py-2 disabled:opacity-50"
-          disabled={host.disabled}
-          onClick={() => host.start({ tour, autoplay: false })}
+          disabled={disabled}
+          onClick={() => start(false)}
         >
           Step by step
         </button>
         <button
           className="flex items-center gap-2 rounded-lg bg-primary px-3 py-2 text-primary-foreground disabled:opacity-50"
-          disabled={host.disabled}
-          onClick={() => host.start({ tour, autoplay: true })}
+          disabled={disabled}
+          onClick={() => start(true)}
         >
           <Play size={14} />
           Autoplay

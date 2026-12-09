@@ -48,3 +48,20 @@ Wale natively supports concurrent work across multiple git worktrees (including 
 ### Other Coding Agents
 
 - When asked to interface with Antigravity, Claude, or Codex, invoke their respective CLI harnesses directly on the command line (`agy`, `claude`, and `codex`) rather than trying to invoke another agent from inside the current harness.
+- Model names: "Neon", "Carbon", "Hydrogen" are Gemini models in `agy` (`agy models` lists them; effort is part of the name, e.g. `gemini-4-neon-high`). "Astra" is `gpt-6.2-astra` in `codex` (effort via `-c model_reasoning_effort="high"`).
+- Put the prompt in a file under `/tmp/wale/` and inline what the agent needs (e.g. `git show <sha>` output for a review), so it needs fewer tools. Run several agents in parallel in the background and write each one's output to its own file.
+- Every run is either **read-only** (reviews, questions) or **write** (it does the work). Default to read-only unless the user asks the other agent to make changes.
+
+**`agy` (Antigravity).** Headless `-p` auto-denies any shell command not in an allow rule, then prints `no output produced` and still **exits 0**, so check the output text, not the exit code. Allow rules are plain prefixes: `command(git show)` works, `command(git show*)` silently matches nothing. Pass them per run with `--settings <file>` (never saved):
+
+```json
+{"permissions":{"allow":["command(git show)","command(git log)","command(git diff)","command(git status)","command(git grep)","command(cat)","command(sed)","command(grep)","command(rg)","command(ls)","command(head)","command(tail)","command(find)","command(wc)","command(nl)","command(awk)"]}}
+```
+
+- Read-only: `agy -p "$(cat /tmp/wale/review/prompt.md)" --model gemini-4-neon-high --mode plan --settings /tmp/wale/agy-readonly.json --print-timeout 0 > /tmp/wale/review/neon.md 2>&1`
+- Write: swap `--mode plan` for `--mode accept-edits`, and add allow rules for the commands it must run (e.g. `command(make build)`, `command(npx playwright test)`). Avoid `--dangerously-skip-permissions` outside a throwaway worktree.
+
+**`codex`.** `codex review --commit <sha>` refuses a custom prompt, so use `codex exec` and name the commit in the prompt. `-s` picks the sandbox:
+
+- Read-only: `codex exec -s read-only -m gpt-6.2-astra -c model_reasoning_effort="high" - < /tmp/wale/review/prompt.md > /tmp/wale/review/astra.md 2>&1`. Its answer comes after the last `codex` line in the output; the tool trace comes before it.
+- Write: `-s workspace-write` (edits inside the repo only). Never `danger-full-access` or `--dangerously-bypass-approvals-and-sandbox` outside a throwaway worktree.

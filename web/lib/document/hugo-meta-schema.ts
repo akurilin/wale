@@ -37,6 +37,8 @@ export const HUGO_FIELD_HINTS = {
 } as const;
 
 const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+// Straight, curly and modifier-letter apostrophes (', ‘, ’, ʼ).
+const APOSTROPHES_RE = /['‘’ʼ]/g;
 // Date only, or date-time with seconds optional and an explicit offset (Z or ±HH:MM).
 const HUGO_DATE_RE =
   /^\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2}))?$/;
@@ -127,6 +129,9 @@ export function slugifyForHugo(title: string, fallbackId: string): string {
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase()
+    // Drop apostrophes instead of splitting on them, like existing posts:
+    // "Telling Your Company's Story" -> telling-your-companys-story.
+    .replace(APOSTROPHES_RE, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
     .slice(0, HUGO_SLUG_MAX)

@@ -355,6 +355,14 @@ test.describe("Images & Hugo Export", () => {
           height: 60,
           children: [{ text: "" }],
         },
+        { id: "break", type: "hr", children: [{ text: "" }] },
+        { id: "prose", type: "p", children: [{ text: "Earlier.¹ Later.[^1]" }] },
+        { id: "divider", type: "hr", children: [{ text: "" }] },
+        { id: "notes", type: "h2", children: [{ text: "Notes" }] },
+        { id: "legacy", type: "p", children: [{ text: "¹ Older source." }] },
+        { id: "heading", type: "h2", children: [{ text: "Footnotes" }] },
+        { id: "modern", type: "p", children: [{ text: "[^1]: New source." }] },
+        { id: "more", type: "p", indent: 1, children: [{ text: "Second paragraph." }] },
       ],
       title,
     );
@@ -392,6 +400,12 @@ test.describe("Images & Hugo Export", () => {
       expect(indexMd).toContain("tags = []");
       // Leading duplicate `# Title` H1 stripped
       expect(indexMd).not.toContain(`# ${title}`);
+
+      expect(indexMd).toContain("---\n\nEarlier.[^2] Later.[^1]");
+      expect(indexMd.match(/^---$/gm)).toHaveLength(1);
+      expect(indexMd).not.toMatch(/^#+ (?:Footnotes|Notes)$/im);
+      expect(indexMd).toContain("[^2]: Older source.");
+      expect(indexMd).toContain("[^1]: New source.\n\n    Second paragraph.");
 
       const expectedFile1 = `screenshot-${asset1.sha256.slice(0, 8)}.png`;
       const expectedFile2 = `screenshot-${asset2.sha256.slice(0, 8)}.png`;
@@ -444,6 +458,17 @@ test.describe("Images & Hugo Export", () => {
         );
         expect(builtHtml).toContain(expectedFile1);
         expect(builtHtml).toContain(expectedFile2);
+        // One body rule and one Hugo-generated footnote rule.
+        expect(builtHtml.match(/<hr\b/g)).toHaveLength(2);
+        expect(builtHtml).toMatch(/role="doc-endnotes">\s*<hr\b/);
+        expect(builtHtml).not.toMatch(/<h\d[^>]*>(?:Footnotes|Notes)<\/h\d>/i);
+        for (const number of [1, 2]) {
+          expect(builtHtml).toContain(`id="fnref:${number}"`);
+          expect(builtHtml).toContain(`href="#fn:${number}"`);
+          expect(builtHtml).toContain(`id="fn:${number}"`);
+          expect(builtHtml).toContain(`href="#fnref:${number}"`);
+        }
+        expect(builtHtml).toMatch(/Older source\.[\s\S]*New source\.[\s\S]*Second paragraph\./);
         expect(fs.existsSync(path.join(builtDir, expectedFile1))).toBe(true);
         expect(fs.existsSync(path.join(builtDir, expectedFile2))).toBe(true);
       }

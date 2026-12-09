@@ -5,7 +5,8 @@ import {
 } from "@/lib/assets/storage";
 import type { AssetMetadata } from "@/lib/assets/types";
 import type { ZipEntryInput } from "./export-zip";
-import { getNodeText, type PlateValue } from "./plate-doc";
+import { getFootnotes, legacyFootnoteReplacements } from "./footnotes";
+import { getNodeText, isTextLeaf, type PlateValue } from "./plate-doc";
 import { plateDocToMarkdown } from "./plate-to-markdown";
 
 /**
@@ -135,6 +136,42 @@ function stripDuplicateLeadingTitle(
   return doc;
 }
 
+function prepareHugoFootnotes(doc: PlateValue): PlateValue {
+  // Convert older superscripts on the export copy only, including mixed drafts.
+  const replacements = legacyFootnoteReplacements(doc);
+  const blocks = replacements.length ? structuredClone(doc) : doc;
+  for (const { path, start, end, text } of replacements) {
+    const leaf = blocks[path[0]].children[path[1]];
+    if (isTextLeaf(leaf)) {
+      leaf.text = leaf.text.slice(0, start) + text + leaf.text.slice(end);
+    }
+  }
+
+  // Hugo renders its own <hr> and backlinks. Only strip redundant decoration
+  // next to linked definitions at the end, preserving ordinary section breaks.
+  const { definitions, numbers, noteBlocks } = getFootnotes(blocks);
+  if (!numbers.size) return blocks;
+  const linkedStarts = new Set(
+    [...definitions].filter(([label]) => numbers.has(label))
+      .map(([, note]) => note.marker.path[0]),
+  );
+  const omit = new Set<number>();
+  let beforeNote = false;
+  for (let i = blocks.length - 1; i >= 0; i--) {
+    const block = blocks[i];
+    if (noteBlocks.has(i)) {
+      beforeNote = linkedStarts.has(i);
+      continue;
+    }
+    if (block.type === "p" && !getNodeText(block).trim()) continue;
+    const heading = /^h[1-6]$/.test(block.type) &&
+      /^(?:notes|footnotes)$/i.test(getNodeText(block).trim());
+    if (!beforeNote || (block.type !== "hr" && !heading)) break;
+    omit.add(i);
+  }
+  return blocks.filter((_, index) => !omit.has(index));
+}
+
 export type HugoExportDoc = {
   id: string;
   title: string;
@@ -162,7 +199,9 @@ export async function* generateHugoBundleZipEntries(
     metadataMap,
   );
 
-  const bodyDoc = stripDuplicateLeadingTitle(article.doc, article.title);
+  const bodyDoc = prepareHugoFootnotes(
+    stripDuplicateLeadingTitle(article.doc, article.title),
+  );
   const markdownBody = plateDocToMarkdown(bodyDoc, {
     resolveImage: (img) => {
       const filename = filenameByAssetId.get(img.assetId);

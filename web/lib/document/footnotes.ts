@@ -227,10 +227,9 @@ export function editFootnote(editor: SlateEditor, definition: Definition, text: 
   });
 }
 
-// Replace only the marker text so links, formatting, comments and block IDs survive.
-function upgradeLegacyNotes(editor: SlateEditor) {
-  const { legacy, definitions, firstReferences } = getFootnotes(editor.children);
-  if (!legacy.labels.size) return;
+// Share label allocation and replacement order with the read-only Hugo export.
+export function legacyFootnoteReplacements(value: Value) {
+  const { legacy, definitions, firstReferences } = getFootnotes(value);
   const labels = new Map<string, string>();
   let next = 1;
   for (const label of legacy.labels) {
@@ -239,9 +238,18 @@ function upgradeLegacyNotes(editor: SlateEditor) {
   }
 
   // Work backwards within each leaf so longer replacements keep earlier offsets valid.
-  for (const marker of [...legacy.markers].reverse()) {
-    const { path, start, end, label, isDefinition } = marker;
-    editor.tf.insertText(`[^${labels.get(label)}]${isDefinition ? ":" : ""}`, {
+  return [...legacy.markers].reverse().map(({ path, start, end, label, isDefinition }) => ({
+    path, start, end,
+    text: `[^${labels.get(label)}]${isDefinition ? ":" : ""}`,
+  }));
+}
+
+// Replace only the marker text so links, formatting, comments and block IDs survive.
+function upgradeLegacyNotes(editor: SlateEditor) {
+  const { legacy } = getFootnotes(editor.children);
+  if (!legacy.labels.size) return;
+  for (const { path, start, end, text } of legacyFootnoteReplacements(editor.children)) {
+    editor.tf.insertText(text, {
       at: { anchor: { path, offset: start }, focus: { path, offset: end } },
     });
   }

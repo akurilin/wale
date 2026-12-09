@@ -32,68 +32,82 @@ test.describe("Personal API token", () => {
     });
     const asAgent = (token: string, path: string) =>
       agent.get(path, { headers: { authorization: `Bearer ${token}` } });
+    try {
+      const copyToken = async () => {
+        await page.getByTestId("api-token-copy").click();
+        await expect(page.getByTestId("api-token-copy")).toHaveText("Copied");
+        return page.evaluate(() => navigator.clipboard.readText());
+      };
 
-    const copyToken = async () => {
-      await page.getByTestId("api-token-copy").click();
-      await expect(page.getByTestId("api-token-copy")).toHaveText("Copied");
-      return page.evaluate(() => navigator.clipboard.readText());
-    };
+      const firstToken =
+        await test.step("generate and copy in Settings", async () => {
+          await page.goto("/settings");
+          await page.getByTestId("api-token-generate").click();
+          await expect(page.getByTestId("api-token-last-used")).toHaveText(
+            "Never used",
+          );
+          await expect(
+            page.getByTestId("api-token-agent-instructions"),
+          ).toContainText(`${E2E_APP_URL}/api/openapi.json`);
+          const token = await copyToken();
+          expect(token).toMatch(/^wale_pat_/);
+          await expect(page.getByTestId("api-token-value")).toHaveText(
+            new RegExp(`${token.slice(-4)}$`),
+          );
+          return token;
+        });
 
-    const firstToken = await test.step("generate and copy in Settings", async () => {
-      await page.goto("/settings");
-      await page.getByTestId("api-token-generate").click();
-      await expect(page.getByTestId("api-token-last-used")).toHaveText("Never used");
-      await expect(page.getByTestId("api-token-agent-instructions")).toContainText(
-        `${E2E_APP_URL}/api/openapi.json`,
-      );
-      const token = await copyToken();
-      expect(token).toMatch(/^wale_pat_/);
-      await expect(page.getByTestId("api-token-value")).toHaveText(
-        new RegExp(`${token.slice(-4)}$`),
-      );
-      return token;
-    });
+      await test.step("agent reads the spec, lists articles, downloads a bundle", async () => {
+        const spec = await asAgent(firstToken, "/api/openapi.json");
+        expect(spec.status()).toBe(OK);
+        expect(Object.keys((await spec.json()).paths)).toContain(
+          "/api/export/hugo/{id}",
+        );
 
-    await test.step("agent reads the spec, lists articles, downloads a bundle", async () => {
-      const spec = await asAgent(firstToken, "/api/openapi.json");
-      expect(spec.status()).toBe(OK);
-      expect(Object.keys((await spec.json()).paths)).toContain("/api/export/hugo/{id}");
+        const list = await asAgent(firstToken, "/api/articles");
+        expect(list.status()).toBe(OK);
+        expect((await list.json()).articles).toContainEqual(
+          expect.objectContaining({ id: doc.id, title: "Agent Pull Post" }),
+        );
 
-      const list = await asAgent(firstToken, "/api/articles");
-      expect(list.status()).toBe(OK);
-      expect((await list.json()).articles).toContainEqual(
-        expect.objectContaining({ id: doc.id, title: "Agent Pull Post" }),
-      );
+        const bundle = await asAgent(firstToken, `/api/export/hugo/${doc.id}`);
+        expect(bundle.status()).toBe(OK);
+        expect(bundle.headers()["content-type"]).toContain("application/zip");
 
-      const bundle = await asAgent(firstToken, `/api/export/hugo/${doc.id}`);
-      expect(bundle.status()).toBe(OK);
-      expect(bundle.headers()["content-type"]).toContain("application/zip");
+        // The token is scoped to those downloads: nothing else in the app.
+        expect((await asAgent(firstToken, "/api/files")).status()).toBe(
+          UNAUTHORIZED,
+        );
+        expect((await asAgent(firstToken, "/api/settings")).status()).toBe(
+          UNAUTHORIZED,
+        );
 
-      // The token is scoped to those downloads: nothing else in the app.
-      expect((await asAgent(firstToken, "/api/files")).status()).toBe(UNAUTHORIZED);
-      expect((await asAgent(firstToken, "/api/settings/api-token")).status()).toBe(
-        UNAUTHORIZED,
-      );
+        await page.reload();
+        await expect(page.getByTestId("api-token-last-used")).toContainText(
+          "Last used",
+        );
+      });
 
-      await page.reload();
-      await expect(page.getByTestId("api-token-last-used")).toContainText("Last used");
-    });
+      await test.step("rotating locks out the old token", async () => {
+        await page.getByTestId("api-token-rotate").click();
+        await page.getByTestId("api-token-rotate-confirm").click();
+        await expect(page.getByTestId("api-token-last-used")).toHaveText(
+          "Never used",
+        );
+        const secondToken = await copyToken();
+        expect(secondToken).not.toBe(firstToken);
 
-    await test.step("rotating locks out the old token", async () => {
-      await page.getByTestId("api-token-rotate").click();
-      await page.getByTestId("api-token-rotate-confirm").click();
-      await expect(page.getByTestId("api-token-last-used")).toHaveText("Never used");
-      const secondToken = await copyToken();
-      expect(secondToken).not.toBe(firstToken);
+        expect((await asAgent(firstToken, "/api/articles")).status()).toBe(
+          UNAUTHORIZED,
+        );
+        expect((await asAgent(secondToken, "/api/articles")).status()).toBe(OK);
 
-      expect((await asAgent(firstToken, "/api/articles")).status()).toBe(UNAUTHORIZED);
-      expect((await asAgent(secondToken, "/api/articles")).status()).toBe(OK);
-
-      // Re-copying after a reload yields the same token, not a new one.
-      await page.reload();
-      expect(await copyToken()).toBe(secondToken);
-    });
-
-    await agent.dispose();
+        // Re-copying after a reload yields the same token, not a new one.
+        await page.reload();
+        expect(await copyToken()).toBe(secondToken);
+      });
+    } finally {
+      await agent.dispose();
+    }
   });
 });

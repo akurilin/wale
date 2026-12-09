@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Copy, KeyRound, RefreshCw } from "lucide-react";
 import type { ApiTokenInfo } from "@/lib/auth/api-token";
 import { cn } from "@/lib/utils";
@@ -12,6 +12,9 @@ const COPIED_FEEDBACK_MS = 1500;
 const VISIBLE_TOKEN_SUFFIX = 4;
 
 type RequestState = "idle" | "working" | "error";
+type CopyTarget = "token" | "instructions";
+
+const noopSubscribe = () => () => {};
 
 /**
  * The note an agent in another repo needs: where Wale is, how to auth, and
@@ -21,10 +24,12 @@ function buildAgentInstructions(appUrl: string): string {
   return `## Wale (where articles are written)
 
 Articles are drafted in Wale. To pull the latest version of one, use its
-read-only API with \`Authorization: Bearer $WALE_TOKEN\`. The OpenAPI spec
-lists every call: ${appUrl}/api/openapi.json
+download API with \`Authorization: Bearer $WALE_TOKEN\`. The OpenAPI spec
+lists every call and how to unpack the result:
 
-curl -fsSH "Authorization: Bearer $WALE_TOKEN" ${appUrl}/api/openapi.json`;
+\`\`\`sh
+curl -fsS -H "Authorization: Bearer $WALE_TOKEN" ${appUrl}/api/openapi.json
+\`\`\``;
 }
 
 function CopyIcon({ copied }: { copied: boolean }) {
@@ -62,29 +67,46 @@ export function ApiTokenSection({
   const [state, setState] = useState<RequestState>("idle");
   const [confirmingRotate, setConfirmingRotate] = useState(false);
   // Which of the two copy buttons last copied, for its "Copied" feedback.
-  const [copied, setCopied] = useState<"token" | "instructions" | null>(null);
+  const [copied, setCopied] = useState<CopyTarget | null>(null);
+  // Clipboard refused (permission, insecure context): show the full token
+  // so it can be selected by hand instead.
+  const [revealed, setRevealed] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
-  const rotate = async () => {
+  // Timestamps render in the browser's locale and zone, which the server
+  // can't know, so they wait for hydration instead of mismatching it.
+  const hydrated = useSyncExternalStore(noopSubscribe, () => true, () => false);
+
+  // POST creates the first token (or returns the existing one); PUT rotates.
+  const saveToken = async (method: "POST" | "PUT") => {
     setState("working");
     try {
-      const res = await fetch(API_TOKEN_ENDPOINT, { method: "POST" });
+      const res = await fetch(API_TOKEN_ENDPOINT, { method });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = (await res.json()) as { apiToken: ApiTokenInfo };
       setApiToken(body.apiToken);
       setConfirmingRotate(false);
+      setRevealed(false);
       setState("idle");
     } catch {
       setState("error");
     }
   };
 
-  const copy = async (what: "token" | "instructions") => {
+  const copy = async (what: CopyTarget) => {
     const text =
       what === "token" ? apiToken?.token : buildAgentInstructions(appUrl);
     if (!text) return;
-    await navigator.clipboard.writeText(text);
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      if (what === "token") setRevealed(true);
+      return;
+    }
+    clearTimeout(copiedTimer.current);
     setCopied(what);
-    setTimeout(() => setCopied(null), COPIED_FEEDBACK_MS);
+    copiedTimer.current = setTimeout(() => setCopied(null), COPIED_FEEDBACK_MS);
   };
 
   const buttonClass =
@@ -92,16 +114,17 @@ export function ApiTokenSection({
 
   return (
     <section aria-labelledby="api-token-heading" className="mt-10">
-      <h1
+      <h2
         id="api-token-heading"
         className="text-lg font-semibold tracking-tight text-foreground"
       >
         API Token
-      </h1>
+      </h2>
       <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
         Lets an agent list your articles and download their Hugo bundles,
-        e.g. from your Hugo site&apos;s repo. Read-only: it can&apos;t change
-        anything in Wale.
+        e.g. from your Hugo site&apos;s repo. It can&apos;t edit articles,
+        though an article&apos;s first download pins its Hugo slug and date,
+        same as exporting it here.
       </p>
 
       <div
@@ -113,9 +136,12 @@ export function ApiTokenSection({
             <div className="flex items-center gap-2 max-sm:flex-col max-sm:items-stretch">
               <code
                 data-testid="api-token-value"
-                className="min-w-0 flex-1 truncate rounded-md bg-secondary/80 px-3 py-1.5 font-mono text-xs text-foreground"
+                className={cn(
+                  "min-w-0 flex-1 rounded-md bg-secondary/80 px-3 py-1.5 font-mono text-xs text-foreground",
+                  revealed ? "break-all select-all" : "truncate",
+                )}
               >
-                {maskToken(apiToken.token)}
+                {revealed ? apiToken.token : maskToken(apiToken.token)}
               </code>
               <div className="flex items-center gap-2">
                 <button
@@ -150,7 +176,10 @@ export function ApiTokenSection({
                 <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
-                    onClick={() => setConfirmingRotate(false)}
+                    onClick={() => {
+                      setConfirmingRotate(false);
+                      setState("idle");
+                    }}
                     className={buttonClass}
                   >
                     Cancel
@@ -159,7 +188,7 @@ export function ApiTokenSection({
                     type="button"
                     data-testid="api-token-rotate-confirm"
                     disabled={state === "working"}
-                    onClick={() => void rotate()}
+                    onClick={() => void saveToken("PUT")}
                     className={cn(
                       buttonClass,
                       "border-[#D44466]/40 text-[#B8334F] hover:bg-[#D44466]/10",
@@ -171,13 +200,25 @@ export function ApiTokenSection({
               </div>
             )}
 
-            <p className="mt-3 text-[11px] text-muted-foreground">
-              Created {formatWhen(apiToken.createdAt)} ·{" "}
-              <span data-testid="api-token-last-used">
-                {apiToken.lastUsedAt
-                  ? `Last used ${formatWhen(apiToken.lastUsedAt)}`
-                  : "Never used"}
-              </span>
+            {revealed && (
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                Couldn&apos;t reach the clipboard. Select the token above and
+                copy it by hand.
+              </p>
+            )}
+
+            {/* Empty line box before hydration keeps the card from jumping. */}
+            <p className="mt-3 min-h-[1lh] text-[11px] text-muted-foreground">
+              {hydrated && (
+                <>
+                  Created {formatWhen(apiToken.createdAt)} ·{" "}
+                  <span data-testid="api-token-last-used">
+                    {apiToken.lastUsedAt
+                      ? `Last used ${formatWhen(apiToken.lastUsedAt)}`
+                      : "Never used"}
+                  </span>
+                </>
+              )}
             </p>
           </>
         ) : (
@@ -189,7 +230,7 @@ export function ApiTokenSection({
               type="button"
               data-testid="api-token-generate"
               disabled={state === "working"}
-              onClick={() => void rotate()}
+              onClick={() => void saveToken("POST")}
               className={buttonClass}
             >
               <KeyRound className="size-3.5" aria-hidden="true" />

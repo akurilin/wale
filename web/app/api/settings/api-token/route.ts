@@ -1,31 +1,34 @@
 import { NextResponse } from "next/server";
-import { readApiToken, rotateApiToken } from "@/lib/auth/api-token";
+import { createApiToken, rotateApiToken } from "@/lib/auth/api-token";
 import { withAuth } from "@/lib/auth/server";
 
 /**
- * Session-only management of the personal API token. `withAuth` (not
- * `withReadAuth`) on purpose: the token can never read or replace itself.
+ * Session-only management of the personal API token; Settings loads the
+ * current one on the server. `withAuth` (not `withReadAuth`) on purpose: the
+ * token can never create or replace itself.
  */
 
-/** Returns the current token (`{ apiToken: null }` before the first one). */
-export const GET = withAuth(async () => {
+/** Generates the first token; returns the existing one if there already is one. */
+export const POST = withAuth(async () => {
   try {
-    return NextResponse.json({ apiToken: await readApiToken() });
-  } catch {
+    return NextResponse.json({ apiToken: await createApiToken() });
+  } catch (err) {
+    console.error("[api/settings/api-token] Create failed:", err);
     return NextResponse.json(
-      { error: "Failed to read API token." },
+      { error: "Failed to generate API token." },
       { status: 500 },
     );
   }
 });
 
-/** Generates the first token or rotates the existing one. */
-export const POST = withAuth(async () => {
+/** Replaces the token, locking out whatever holds the old one. */
+export const PUT = withAuth(async () => {
   try {
     return NextResponse.json({ apiToken: await rotateApiToken() });
-  } catch {
+  } catch (err) {
+    console.error("[api/settings/api-token] Rotate failed:", err);
     return NextResponse.json(
-      { error: "Failed to generate API token." },
+      { error: "Failed to rotate API token." },
       { status: 500 },
     );
   }

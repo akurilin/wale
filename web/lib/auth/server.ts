@@ -65,10 +65,12 @@ export function withAuth<
   };
 }
 
+const METHOD_NOT_ALLOWED = 405;
+
 /**
- * Like `withAuth`, for the read-only download routes an agent may call: also
- * accepts the personal API token (`Authorization: Bearer wale_pat_…`). Only
- * wrap GET handlers with this; the token must never authorize writes.
+ * Like `withAuth`, for the download routes an agent may call: also accepts
+ * the personal API token (`Authorization: Bearer wale_pat_…`). GET only,
+ * enforced here, so the token can never authorize a write by accident.
  * The proxy lets bearer requests through only for paths in
  * `API_TOKEN_PATH_RE` (`lib/auth/session.ts`), so a route also needs adding
  * there and to `/api/openapi.json`.
@@ -80,11 +82,15 @@ export function withReadAuth<
   handler: (req: TReq, ...args: TArgs) => Response | Promise<Response>,
 ): (req: TReq, ...args: TArgs) => Promise<Response> {
   return async (req: TReq, ...args: TArgs): Promise<Response> => {
-    const method = req.method.toUpperCase();
-    const isRead = method === "GET" || method === "HEAD";
+    if (req.method.toUpperCase() !== "GET") {
+      return NextResponse.json(
+        { error: "Method not allowed." },
+        { status: METHOD_NOT_ALLOWED, headers: { allow: "GET" } },
+      );
+    }
+
     const authorized =
-      getSessionFromRequest(req) !== null ||
-      (isRead && (await verifyApiTokenRequest(req)));
+      getSessionFromRequest(req) !== null || (await verifyApiTokenRequest(req));
     if (!authorized) {
       return NextResponse.json(
         { error: "Authentication required." },

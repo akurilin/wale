@@ -10,7 +10,8 @@ import { listArticlesForApi } from "@/lib/document/storage";
 export const GET = withReadAuth(async () => {
   try {
     return NextResponse.json({ articles: await listArticlesForApi() });
-  } catch {
+  } catch (err) {
+    console.error("[api/articles] List failed:", err);
     return NextResponse.json(
       { error: "Failed to list articles." },
       { status: 500 },

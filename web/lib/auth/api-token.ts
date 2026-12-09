@@ -37,8 +37,25 @@ export async function readApiToken(): Promise<ApiTokenInfo | null> {
 }
 
 /**
- * Generates the first token or replaces the existing one. A fresh salt means
- * a fresh token, so whatever agent held the old one is locked out at once.
+ * Generates the first token, or returns the existing one untouched, so a
+ * stale Settings tab clicking "Generate" never silently rotates a token an
+ * agent is already using.
+ */
+export async function createApiToken(): Promise<ApiTokenInfo> {
+  const sql = getSql();
+  await sql`
+    insert into api_token (token_salt)
+    values (${generateApiTokenSalt()})
+    on conflict (singleton) do nothing
+  `;
+  const current = await readApiToken();
+  if (!current) throw new Error("API token missing right after insert.");
+  return current;
+}
+
+/**
+ * Replaces the token. A fresh salt means a fresh token, so whatever agent
+ * held the old one is locked out at once.
  */
 export async function rotateApiToken(): Promise<ApiTokenInfo> {
   const sql = getSql();
@@ -70,6 +87,11 @@ export async function verifyApiTokenRequest(req: Request): Promise<boolean> {
     return false;
   }
 
-  await sql`update api_token set last_used_at = now()`;
+  // Match the salt, so a request racing a rotation can't mark the new,
+  // unused token as used.
+  await sql`
+    update api_token set last_used_at = now()
+    where token_salt = ${row.token_salt}
+  `;
   return true;
 }

@@ -24,11 +24,14 @@ function buildSpec(appUrl: string) {
       title: "Wale article API",
       version: "1",
       description:
-        "Read-only access to articles written in Wale. Typical flow: list " +
-        "articles, pick one by title or hugoSlug, download its Hugo leaf " +
-        "bundle ZIP, and unzip it into the Hugo site's content/blog/ folder " +
-        "(the ZIP's top-level folder is the slug, holding index.md and its " +
-        "images). Downloading again overwrites the same folder.",
+        "Download access to articles written in Wale; nothing here edits " +
+        "an article. Typical flow: list articles, pick one by title or " +
+        "hugoSlug, download its Hugo leaf bundle ZIP, and unzip it into the " +
+        "Hugo site's content/blog/ folder (the ZIP's top-level folder is the " +
+        "slug, holding index.md and its images). To refresh an article, " +
+        "delete content/blog/<slug>/ first, so images removed in Wale don't " +
+        "linger. If two articles share a hugoSlug, stop and ask: their " +
+        "bundles would overwrite each other.",
     },
     servers: [{ url: appUrl }],
     security: [{ apiToken: [] }],
@@ -81,19 +84,16 @@ function buildSpec(appUrl: string) {
               in: "query",
               required: false,
               description:
-                "IANA time zone used for the post date on first download, " +
-                "e.g. America/Los_Angeles",
+                "IANA time zone for the post date pinned on first download, " +
+                "e.g. America/Los_Angeles. Defaults to UTC, which can pin " +
+                "tomorrow's date in the evening, so pass the writer's zone.",
               schema: { type: "string" },
             },
           ],
           responses: {
             "200": {
               description: "Hugo leaf bundle",
-              content: {
-                "application/zip": {
-                  schema: { type: "string", contentMediaType: "application/zip" },
-                },
-              },
+              content: { "application/zip": {} },
             },
             "400": errorResponse("Malformed article id"),
             "401": errorResponse("Missing or invalid token"),
@@ -128,7 +128,8 @@ function buildSpec(appUrl: string) {
             hugoSlug: {
               type: ["string", "null"],
               description:
-                "Folder name under content/blog/. Null until first download.",
+                "Folder name under content/blog/. Null until it is set in " +
+                "Wale or pinned by the first download.",
             },
             updatedAt: {
               type: "string",

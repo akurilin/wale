@@ -31,10 +31,11 @@ function isPublicSharePath(pathname: string): boolean {
   );
 }
 
+// GET only: Next.js answers HEAD by running the GET handler, and the first
+// Hugo export pins the slug and date, so a `curl -I` probe would pin them.
 function isApiTokenRead(request: NextRequest): boolean {
-  const method = request.method.toUpperCase();
   return (
-    (method === "GET" || method === "HEAD") &&
+    request.method.toUpperCase() === "GET" &&
     API_TOKEN_PATH_RE.test(request.nextUrl.pathname) &&
     readBearerApiToken(request) !== null
   );

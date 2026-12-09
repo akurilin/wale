@@ -269,10 +269,11 @@ export const API_TOKEN_RE = /^wale_pat_[A-Za-z0-9_-]{43}$/;
  * `/api/openapi.json` (spec), `/api/articles` (list) and
  * `/api/export/hugo/<docId>` (Hugo bundle ZIP). Their handlers must use
  * `withReadAuth`, which verifies the token itself, and the spec must
- * describe each one.
+ * describe each one. The ID segment is matched loosely on purpose: the
+ * handler validates it, so a bad ID gets its documented 400, not a 401.
  */
 export const API_TOKEN_PATH_RE =
-  /^\/api\/(?:openapi\.json|articles|export\/hugo\/[A-Za-z0-9_-]{4,64})$/;
+  /^\/api\/(?:openapi\.json|articles|export\/hugo\/[^/]+)$/;
 
 /** Generates the random salt stored in `api_token` that the token derives from. */
 export function generateApiTokenSalt(): string {

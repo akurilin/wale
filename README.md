@@ -1,6 +1,6 @@
 # Wale
 
-**A prose-first document editor built for the full arc of writing: drafting, AI-assisted revision you actually control, and private feedback from human readers.**
+**A prose-first document editor built for the full arc of writing: drafting, AI-assisted revision you actually control, private feedback from human readers, and publishing to your own site.**
 
 ![Wale workspace with essay editor, user and AI margin comments, and multi-tab assistant](docs/screenshots/wale-workspace.png)
 
@@ -12,8 +12,9 @@ Writing with AI and getting feedback from readers usually means fighting your to
 - **AI edits are all-or-nothing.** Asking a model to tighten a section often overwrites your voice indiscriminately, leaving you squinting to figure out what changed.
 - **Sharing early drafts invites noise and groupthink.** In traditional shared docs, every reviewer sees everyone else’s comments, reads past your private notes, and tries to comment on prose that keeps shifting underneath them.
 - **Incorporating feedback means tab-juggling.** Flipping between reader notes and your live draft breaks concentration—and editing a shared doc directly can mangle the exact passages people commented on.
+- **Publishing is one more manual pass.** Getting a finished piece onto a static blog means exporting, fixing up Markdown, copying images, and retyping front matter every time you revise.
 
-Wale puts drafting, revision, and review into one calm workspace designed around how writers actually work.
+Wale puts drafting, revision, review, and publishing into one calm workspace designed around how writers actually work.
 
 ---
 
@@ -22,9 +23,18 @@ Wale puts drafting, revision, and review into one calm workspace designed around
 Draft on a clean, distraction-free page while an editor-aware assistant sits beside it—reading and working against your real document instead of pasted excerpts.
 
 - **Collaborative margin comments** stay aligned beside the prose. Leave notes for yourself, click **Ask Wale** when you want help rewriting a highlighted span (with one-click **Undo**), or let Wale leave its own margin suggestions—visually distinguished from yours.
+- **Quotes that jump to the page.** When Wale quotes your draft, the quote is a link: click it and the editor scrolls to that exact passage and highlights it.
 - **Multiple chat tabs per article** let you keep separate conversations open at once (for instance, one thread for line edits and another for structure).
+- **Live web research.** Wale can search the web, read a page, and map a site, then cite and link what it finds instead of guessing from memory.
+- **A checklist Wale can work through.** Keep an article to-do list beside the draft; send any task to the assistant with one click, and it ticks the task off when it’s done.
 - **Fast / Deep model toggle** gives you one click between quick copyedits and deeper structural critique—without sifting through a wall of model dropdowns.
-- **Quiet drafting essentials** stay out of the way until you need them: live word count, Markdown shortcuts, an article checklist, and automatic version history.
+- **Rich articles, still plain Markdown underneath:** hyperlinks (`⌘K`), drag-and-drop images with captions and alt text, and footnotes (`⌘⌥F`) that stay numbered as you edit.
+
+### Know what every reply costs
+
+The spend counter sits next to the Fast / Deep toggle. Open it to see the last reply’s token breakdown—how much was served from the prompt cache, written to it, or sent fresh—plus running totals for the article. Wale structures its prompts so long conversations mostly hit the cache, and the counter shows you that it’s working.
+
+<p align="center"><img src="docs/screenshots/wale-spend-cache.png" alt="Spend popover showing the last reply 93% cached, with Cached, Written, Fresh, and Out token counts and document totals" width="420"></p>
 
 ---
 
@@ -40,29 +50,50 @@ Instead of silently rewriting your draft, Wale shows word-level additions and re
 
 ## Share Frozen Drafts with Private Reviewer Spaces
 
-When a draft is ready for human eyes, create a read-only share link. Wale freezes a clean snapshot of the article—stripping out your private AI notes and letting you keep editing your live draft without moving the ground under your readers.
+When a draft is ready for human eyes, create one read-only review link for the article and send it to a person or a whole group. Your private margin comments and AI notes never leave your workspace.
 
 ![Read-only reviewer share view with private margin comments and author reply](docs/screenshots/wale-reviewer-share.png)
 
 - **Zero friction for readers:** reviewers enter their name—no account or sign-up required—highlight any passage, and leave margin comments.
-- **No groupthink:** every reviewer gets their own isolated comment space. They only see their own comments and your private replies, never other reviewers’ feedback.
-- **Revoke anytime:** close a review link or delete past snapshots whenever a round of feedback wraps up.
+- **No groupthink:** every reviewer gets their own private copy. They only see their own comments and your replies, never other reviewers’ feedback.
+- **Nothing shifts under a comment:** a reviewer’s copy follows your edits until they post their first comment, then it locks, so their notes always point at the text they actually read.
+- **Revoke anytime:** turn off the link when a round of feedback wraps up; everything reviewers already wrote is kept.
 
 ---
 
 ## Triage Feedback Side-by-Side with Your Live Draft
 
-All reviewer comments flow back into one organized feedback view for the article—color-coded by reviewer and filterable by person, status, or snapshot.
+All reviewer comments flow back into one organized feedback view for the article—color-coded by reviewer and filterable by person or status.
 
 ![Side-by-side feedback view with live editable draft on the left and synced frozen snapshot with color-coded reviewer comments on the right](docs/screenshots/wale-feedback-review.png)
 
-Switch to **Side by side** with **Sync scroll** turned on: read the frozen snapshot and every reader’s margin threads on the right while revising your live draft on the left. Reply privately to any reviewer, mark threads resolved as you address them, or copy/export the full feedback transcript in one click.
+Switch to **Side by side** with **Sync scroll** turned on: read what reviewers saw and every reader’s margin threads on the right while revising your live draft on the left. Reply privately to any reviewer, mark threads resolved as you address them, or copy/export the full feedback transcript in one click.
+
+---
+
+## Publish Straight into Your Hugo Site
+
+Wale exports any article as a [Hugo](https://gohugo.io/) leaf bundle: an `index.md` with TOML front matter, footnotes, and links, plus every image in the article, in a folder you unzip into `content/`.
+
+![Hugo front matter panel open over an article with an image, a hyperlink, and a footnote](docs/screenshots/wale-hugo-export.png)
+
+- **Front matter lives with the article.** Description, subtitle, tagline, tags, slug, date, and draft status are edited in the Hugo panel—or ask Wale to fill them in from the text.
+- **Safe to re-export.** The first export pins the slug and date, so renaming the article or exporting again lands in the same folder without clobbering anything.
+
+### Let your coding agent pull articles itself
+
+Generate a personal API token in **Settings** and paste the snippet beside it into your Hugo repo’s `AGENTS.md`. From then on, any coding agent working in that repo (Claude Code, Codex, and the like) can read Wale’s [OpenAPI](https://www.openapis.org/) spec at `/api/openapi.json`, list your articles, and download a bundle straight into the site—no manual export, no unzipping.
+
+![API Token section of Settings with a masked personal token and the AGENTS.md snippet that points agents at the OpenAPI spec](docs/screenshots/wale-api-token.png)
+
+The token is read-only: it reaches only the spec, the article list, and the Hugo export. It is never stored in the database, and rotating it locks out the old one immediately.
 
 ---
 
 ## Also Built In
 
 - **Automatic version history:** snapshots are captured automatically before AI edits, on sharp deletions, and periodically as you write—with one-click restore.
+- **Open it in several tabs at once:** the same article stays in sync across browser tabs, and a conflicting save never silently overwrites your draft.
 - **Portable backups:** export your entire document library as Markdown in a `.zip` archive anytime.
 - **Private by default:** single-owner workspace protected with Google sign-in; only the frozen review links you explicitly create are accessible to others.
 
@@ -77,7 +108,7 @@ make setup    # Install dependencies, bootstrap web/.env, and run migrations
 make dev      # Start the local server (auto-picks a free port) and open Wale
 ```
 
-Configure `DATABASE_URL`, `OPENROUTER_API_KEY`, and your local auth variables in `web/.env`.
+Configure `DATABASE_URL`, `OPENROUTER_API_KEY`, and your local auth variables in `web/.env`. Set `FIRECRAWL_API_KEY` too if you want the assistant’s web research tools.
 
 ### Useful Commands
 

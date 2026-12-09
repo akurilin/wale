@@ -80,7 +80,9 @@ const ModelTierToggle: FC<{
   const deepName = formatShortModelName(deepModelId);
 
   return (
-    <div className="flex items-center gap-1.5">
+    // `relative` anchors the spend popover to this whole row rather than the
+    // narrow pill, so it fits inside the panel even at its 360px minimum.
+    <div className="relative flex items-center gap-1.5">
       <div
         role="radiogroup"
         aria-label="Assistant model tier"

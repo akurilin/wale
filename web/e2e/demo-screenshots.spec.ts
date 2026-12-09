@@ -1,5 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
+import sharp from "sharp";
+import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "./helpers/test";
 import {
   createUIMessageStream,
@@ -25,6 +27,7 @@ import {
 } from "../lib/document/storage";
 import { getReviewerPalette } from "../lib/share/colors";
 import { replyToFeedbackAsOwner } from "../lib/share/storage";
+import { E2E_APP_URL } from "./helpers/env";
 import { resetTestDatabase } from "./helpers/storage";
 import { waitForUiSettled } from "./helpers/ui";
 
@@ -34,6 +37,21 @@ const DEVICE_SCALE_FACTOR = 2;
 
 const USER_COMMENT_ID = "c_demo_tighten";
 const AI_COMMENT_ID = "c_demo_citation";
+
+// Placeholder origin shown in the Settings shot instead of the random
+// localhost:<port> the test server runs on.
+const README_APP_ORIGIN = "https://wale.example.com";
+
+/**
+ * Hyperlink shared by every version of the essay so the diff review only
+ * shows the three intended hunks. (Footnotes are shown in the Hugo article
+ * instead: diff review still prints `[^1]` raw.)
+ */
+const TIMON_LINK = {
+  type: "a",
+  url: "https://www.folger.edu/explore/shakespeares-works/timon-of-athens/",
+  children: [{ text: "Timon of Athens", italic: true }],
+};
 
 /**
  * Primary essay shown in the editing workspace and frozen for the reviewer
@@ -80,7 +98,7 @@ function buildInitialEssayDoc(): PlateValue {
       type: "p",
       children: [
         { text: "The title reaches back to Shakespeare’s " },
-        { text: "Timon of Athens", italic: true },
+        TIMON_LINK,
         {
           text: ", where Timon observes that even celestial bodies live by reflection and theft:",
         },
@@ -182,7 +200,7 @@ function buildDiffProposedEssayDoc(): PlateValue {
       type: "p",
       children: [
         { text: "The title reaches back to Shakespeare’s " },
-        { text: "Timon of Athens", italic: true },
+        TIMON_LINK,
         {
           text: " (Act IV, Scene 3), where Timon observes that even the heavens run on reflection and theft:",
         },
@@ -283,7 +301,7 @@ function buildFeedbackLiveDraftDoc(): PlateValue {
       type: "p",
       children: [
         { text: "The title reaches back to Shakespeare’s " },
-        { text: "Timon of Athens", italic: true },
+        TIMON_LINK,
         {
           text: " (Act IV, Scene 3), where Timon observes that even celestial bodies live by reflection and theft:",
         },
@@ -368,7 +386,9 @@ function buildSeededChatSessions(): PersistedChatSessions {
       {
         type: "text",
         text:
-          "The windowpane metaphor works on two levels: it recalls the opening waxwing mistaking reflection for sky, and it mirrors how Kinbote turns Shade’s verse into a surface for self-projection.\n\n" +
+          // `#passage:` links render as clickable quotes that jump the editor
+          // to that block, as the real assistant is prompted to cite them.
+          "The windowpane metaphor works on two levels: it recalls the opening [bird mistaking reflected sky for open air](#passage:p_windowpane), and it mirrors how Kinbote turns Shade’s verse into a surface for self-projection.\n\n" +
           "A crisp closing line to tie both sections together:\n\n" +
           "**“In *Pale Fire*, every reflection is both a window and a mirror—offering passage and obstruction in equal measure.”**\n\n" +
           "Want me to propose a quick copyedit pass as a diff?",
@@ -432,6 +452,132 @@ function buildSeededChatSessions(): PersistedChatSessions {
       },
     ],
   };
+}
+
+const SPEND_CLIP_PADDING = 16;
+const SECTION_CLIP_PADDING = 40;
+
+/**
+ * Bounding box around several elements plus padding, for cropped shots of a
+ * small piece of UI (e.g. the spend popover above the Fast / Deep toggle).
+ */
+async function unionClip(locators: Locator[], padding: number) {
+  const boxes = await Promise.all(locators.map((l) => l.boundingBox()));
+  const present = boxes.filter((b): b is NonNullable<typeof b> => b !== null);
+  expect(present).toHaveLength(locators.length);
+  const left = Math.min(...present.map((b) => b.x)) - padding;
+  const top = Math.min(...present.map((b) => b.y)) - padding;
+  const right = Math.max(...present.map((b) => b.x + b.width)) + padding;
+  const bottom = Math.max(...present.map((b) => b.y + b.height)) + padding;
+  return {
+    x: Math.max(0, left),
+    y: Math.max(0, top),
+    width: Math.min(VIEWPORT.width, right) - Math.max(0, left),
+    height: Math.min(VIEWPORT.height, bottom) - Math.max(0, top),
+  };
+}
+
+/**
+ * Renders a small original illustration for the Hugo article: a four-pane
+ * window reflecting a dusk sky and a pale moon. Generated in code so the
+ * README never depends on a stock photo.
+ */
+async function buildWindowpaneIllustration(): Promise<Buffer> {
+  const svg = `
+    <svg xmlns="http://www.w3.org/2000/svg" width="1600" height="840" viewBox="0 0 1600 840">
+      <defs>
+        <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stop-color="#2E4A7A"/>
+          <stop offset="0.55" stop-color="#7FA6CF"/>
+          <stop offset="1" stop-color="#F2C9A8"/>
+        </linearGradient>
+        <radialGradient id="moon" cx="0.5" cy="0.5" r="0.5">
+          <stop offset="0" stop-color="#FFF8E7"/>
+          <stop offset="0.7" stop-color="#F6EBCF"/>
+          <stop offset="1" stop-color="#F6EBCF" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="glare" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.28"/>
+          <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <rect width="1600" height="840" fill="#E9E3D8"/>
+      <rect x="260" y="70" width="1080" height="700" rx="10" fill="url(#sky)"/>
+      <circle cx="1040" cy="250" r="120" fill="url(#moon)"/>
+      <circle cx="1040" cy="250" r="70" fill="#FBF3DE"/>
+      <g fill="#FFFFFF" fill-opacity="0.35">
+        <ellipse cx="520" cy="430" rx="190" ry="26"/>
+        <ellipse cx="640" cy="465" rx="150" ry="18"/>
+        <ellipse cx="1080" cy="560" rx="210" ry="22"/>
+      </g>
+      <polygon points="260,70 760,70 260,600" fill="url(#glare)"/>
+      <g fill="none" stroke="#5B4636" stroke-width="26">
+        <rect x="260" y="70" width="1080" height="700" rx="10"/>
+        <line x1="800" y1="70" x2="800" y2="770"/>
+        <line x1="260" y1="420" x2="1340" y2="420"/>
+      </g>
+      <rect x="220" y="770" width="1160" height="34" rx="6" fill="#6B5444"/>
+    </svg>`;
+  return sharp(Buffer.from(svg)).png().toBuffer();
+}
+
+/**
+ * Second article for the Hugo publishing shot: an uploaded image with a
+ * caption, a hyperlink, and a footnote, which all export into the bundle.
+ */
+function buildHugoArticleDoc(assetId: string): PlateValue {
+  return [
+    {
+      id: "hugo_h1",
+      type: "h1",
+      children: [{ text: "The Waxwing and the Windowpane" }],
+    },
+    {
+      id: "hugo_lead",
+      type: "p",
+      children: [
+        {
+          text: "Shade’s poem begins with a small death: a bird flying into a window that shows it nothing but sky. Read alongside ",
+        },
+        {
+          type: "a",
+          url: "https://www.folger.edu/explore/shakespeares-works/timon-of-athens/",
+          children: [{ text: "Timon’s thieving moon", italic: true }],
+        },
+        {
+          text: ", the image becomes a thesis about borrowed light.[^1]",
+        },
+      ],
+    },
+    {
+      id: "hugo_img",
+      type: "img",
+      assetId,
+      alt: "A four-pane window reflecting a dusk sky and a pale moon",
+      caption: "The false azure: sky that is only a reflection.",
+      width: 1600,
+      height: 840,
+      children: [{ text: "" }],
+    },
+    {
+      id: "hugo_body",
+      type: "p",
+      children: [
+        {
+          text: "Every pane in the book works this way. Kinbote looks at Shade’s verse and sees Zembla; the reader looks at Kinbote and sees the poem bending around him.",
+        },
+      ],
+    },
+    {
+      id: "hugo_fn",
+      type: "p",
+      children: [
+        {
+          text: "[^1]: Nabokov took the title from Act IV, Scene 3 of Timon of Athens.",
+        },
+      ],
+    },
+  ];
 }
 
 /** Hides the Next.js dev-mode floating badge so screenshots match production UI. */
@@ -582,7 +728,7 @@ test.describe("README Demo Screenshots", () => {
     await resetTestDatabase();
   });
 
-  test("captures current workspace, diff review, reviewer share, and side-by-side feedback screenshots", async ({
+  test("captures every README screenshot", async ({
     page,
     browser,
   }) => {
@@ -660,17 +806,36 @@ test.describe("README Demo Screenshots", () => {
     await updateDocumentMeta(mainDoc.id, (meta) => {
       meta.selectedModelTier = "fast";
       meta.selectedModel = DEFAULT_FAST_MODEL_ID;
+      // Cache telemetry fills the spend popover's Cached / Written / Fresh
+      // breakdown, as a few turns of real prompt caching would.
       meta.usage = {
         [DEFAULT_FAST_MODEL_ID]: {
-          inputTokens: 3140,
-          outputTokens: 195,
-          costUsd: 0.0042,
+          inputTokens: 48_200,
+          outputTokens: 2_150,
+          costUsd: 0.0412,
+          cacheReadTokens: 39_800,
+          cacheWriteTokens: 6_100,
+          cacheTrackedInputTokens: 48_200,
         },
         [DEFAULT_DEEP_MODEL_ID]: {
-          inputTokens: 1080,
-          outputTokens: 90,
-          costUsd: 0.0022,
+          inputTokens: 21_400,
+          outputTokens: 1_380,
+          costUsd: 0.0968,
+          cacheReadTokens: 15_900,
+          cacheWriteTokens: 5_200,
+          cacheTrackedInputTokens: 21_400,
         },
+      };
+      meta.lastReplyUsage = {
+        modelId: DEFAULT_FAST_MODEL_ID,
+        inputTokens: 12_640,
+        outputTokens: 410,
+        costUsd: 0.0061,
+        steps: 2,
+        cacheTrackedInputTokens: 12_640,
+        cacheReadTokens: 11_720,
+        cacheWriteTokens: 680,
+        recordedAt: "2026-12-07T02:00:00.000Z",
       };
       meta.checklist = {
         tasks: [
@@ -851,9 +1016,39 @@ test.describe("README Demo Screenshots", () => {
     await hideNextDevToolsBadge(page);
     await waitForUiSettled(page);
 
+    // The seeded reply cites a real passage, so it renders as a jump link.
+    await expect(
+      page.getByTestId("assistant-panel").locator("[data-passage-link]"),
+    ).toHaveCount(1);
+
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, "wale-workspace.png"),
     });
+
+    // Capture Screenshot: spend popover with the prompt-cache breakdown,
+    // cropped to the assistant footer so the numbers stay legible.
+    const spendPill = page.getByTestId("token-usage-pill");
+    await spendPill.getByRole("button").click();
+    const spendDetails = page.getByRole("dialog", {
+      name: "Token usage details",
+    });
+    await expect(spendDetails.getByTestId("last-reply-cache-pct")).toHaveText(
+      "93% cached",
+    );
+    await waitForUiSettled(page);
+    await page.screenshot({
+      path: path.join(SCREENSHOT_DIR, "wale-spend-cache.png"),
+      clip: await unionClip(
+        [
+          page.getByTestId("model-tier-fast"),
+          page.getByTestId("assistant-model-settings-button"),
+          spendDetails,
+        ],
+        SPEND_CLIP_PADDING,
+      ),
+    });
+    await page.keyboard.press("Escape");
+    await expect(spendDetails).toHaveCount(0);
 
     // 4. Capture Screenshot 2: Interactive AI Diff Review Flow
     // Collapse the left documents sidebar so the diff paper + right-margin approval
@@ -873,6 +1068,9 @@ test.describe("README Demo Screenshots", () => {
       });
     });
 
+    // A fresh chat tab keeps the review request at the top of the thread
+    // instead of scrolling the earlier conversation half out of view.
+    await page.getByTestId("add-session-tab").click();
     const composer = page.getByLabel("Message input");
     await composer.fill(
       "Do a tight copyedit pass on the first two sections and let me review each change as a diff.",
@@ -888,11 +1086,6 @@ test.describe("README Demo Screenshots", () => {
       "3 of 3 changes to review",
     );
     await hideNextDevToolsBadge(page);
-    // Keep the fixed bottom token pill from peeking behind ProposalReviewBar
-    await page.addStyleTag({
-      content:
-        'div.fixed.bottom-4.left-1\\/2 { visibility: hidden !important; }',
-    });
     await waitForUiSettled(page);
 
     await page.screenshot({
@@ -924,6 +1117,85 @@ test.describe("README Demo Screenshots", () => {
 
     await page.screenshot({
       path: path.join(SCREENSHOT_DIR, "wale-feedback-review.png"),
+    });
+
+    // 6. Capture Screenshot: Hugo front matter panel over an article with an
+    // uploaded image, a hyperlink, and a footnote.
+    const uploadRes = await page.request.post("/api/assets", {
+      headers: { origin: E2E_APP_URL },
+      multipart: {
+        file: {
+          name: "windowpane.png",
+          mimeType: "image/png",
+          buffer: await buildWindowpaneIllustration(),
+        },
+      },
+    });
+    expect(uploadRes.status()).toBe(201);
+    const { asset } = (await uploadRes.json()) as { asset: { id: string } };
+    const hugoDoc = await createDocument({
+      title: "The Waxwing and the Windowpane",
+      content: buildHugoArticleDoc(asset.id),
+    });
+    await updateDocumentMeta(hugoDoc.id, (meta) => {
+      meta.hugo = {
+        slug: "waxwing-and-windowpane",
+        date: "2026-12-07T09:30:00-05:00",
+        draft: false,
+        description:
+          "How the opening image of Pale Fire, a bird fooled by a reflected sky, sets up the whole novel’s argument about borrowed light.",
+        subtitle: "A close reading of Pale Fire’s first image.",
+        tagline: "One dead bird, a whole theory of reading",
+        tags: ["nabokov", "pale-fire", "close-reading"],
+      };
+    });
+
+    await page.goto(`/d/${hugoDoc.id}`);
+    await page.waitForFunction(() => !!window.waleEditor);
+    await expect(
+      page.getByTestId("image-block").locator("img"),
+    ).toHaveJSProperty("complete", true);
+    // Hide the assistant so the Hugo panel floats over open background.
+    await page.getByLabel("Toggle assistant panel").click();
+    await expect(page.getByTestId("assistant-panel")).toBeHidden();
+    await page.getByTestId("export-hugo-button").click();
+    const hugoPanel = page.getByRole("dialog", { name: "Hugo" });
+    await expect(hugoPanel.getByTestId("hugo-export-download")).toBeVisible();
+    await hideNextDevToolsBadge(page);
+    await waitForUiSettled(page);
+
+    await page.screenshot({
+      path: path.join(SCREENSHOT_DIR, "wale-hugo-export.png"),
+    });
+
+    // 7. Capture Screenshot: Settings with a generated API token and the
+    // AGENTS.md snippet that points agents at the OpenAPI spec.
+    await page.goto("/settings");
+    await page.getByTestId("api-token-generate").click();
+    await expect(page.getByTestId("api-token-last-used")).toHaveText(
+      "Never used",
+    );
+    const agentInstructions = page.getByTestId("api-token-agent-instructions");
+    await expect(agentInstructions).toContainText(
+      `${E2E_APP_URL}/api/openapi.json`,
+    );
+    await agentInstructions.evaluate(
+      (el, { from, to }) => {
+        el.textContent = (el.textContent ?? "").replaceAll(from, to);
+      },
+      { from: E2E_APP_URL, to: README_APP_ORIGIN },
+    );
+    // Crop to the API Token section: heading, token card, AGENTS.md snippet.
+    const apiTokenSection = page.locator(
+      'section[aria-labelledby="api-token-heading"]',
+    );
+    await apiTokenSection.scrollIntoViewIfNeeded();
+    await hideNextDevToolsBadge(page);
+    await waitForUiSettled(page);
+
+    await page.screenshot({
+      path: path.join(SCREENSHOT_DIR, "wale-api-token.png"),
+      clip: await unionClip([apiTokenSection], SECTION_CLIP_PADDING),
     });
   });
 });

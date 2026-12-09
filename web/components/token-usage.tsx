@@ -187,7 +187,7 @@ export function TokenUsage({
       ref={rootRef}
       data-testid="token-usage-pill"
       data-expanded={open ? "true" : "false"}
-      className="relative shrink-0"
+      className="shrink-0"
     >
       <button
         type="button"
@@ -208,7 +208,7 @@ export function TokenUsage({
         <div
           role="dialog"
           aria-label="Token usage details"
-          className="absolute bottom-full right-0 z-20 mb-2 w-[312px] rounded-xl border bg-background/95 text-xs text-muted-foreground shadow-md backdrop-blur-sm"
+          className="absolute bottom-full right-0 z-20 mb-2 w-[312px] max-w-full rounded-xl border bg-background/95 text-xs text-muted-foreground shadow-md backdrop-blur-sm"
         >
           <div className="flex items-center gap-2.5 px-3 py-2">
             <span className="font-medium text-foreground">

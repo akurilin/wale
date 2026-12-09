@@ -6,17 +6,17 @@
 export type AssistantModelTier = "fast" | "deep";
 
 /** OpenRouter reasoning effort mapped automatically from each assistant tier. */
-export type AssistantReasoningEffort = "low" | "medium";
+export type AssistantReasoningEffort = "medium" | "high";
 
 export const DEFAULT_FAST_MODEL_ID = "anthropic/claude-haiku-5.5";
 export const DEFAULT_DEEP_MODEL_ID = "anthropic/claude-opus-5.5";
 export const DEFAULT_MODEL_TIER: AssistantModelTier = "fast";
 
-/** Maps Fast -> "low" and Deep -> "medium" reasoning effort. */
+/** Give cheaper Fast models more reasoning budget for everyday edits. */
 export function getReasoningEffortForTier(
   tier: AssistantModelTier,
 ): AssistantReasoningEffort {
-  return tier === "deep" ? "medium" : "low";
+  return tier === "deep" ? "medium" : "high";
 }
 
 /**

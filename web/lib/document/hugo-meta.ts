@@ -36,6 +36,11 @@ export async function updateHugoMeta(
  * Pins the slug and date the first time an article is exported, so later
  * exports overwrite the same `content/blog/<slug>/` folder with the same
  * date even after the title changes. Returns the meta the export should use.
+ *
+ * Slugs are not checked for uniqueness across articles, on purpose: two
+ * articles only collide if their titles slugify the same (e.g. "What's
+ * Next?" and "Whats Next"), and article titles are deliberately never
+ * repeated. We discussed it and accept that risk rather than add a check.
  */
 export async function freezeHugoIdentity(
   docId: string,

@@ -30,6 +30,7 @@ const assistantRequestSchema = z.object({
   requestContexts: z.record(z.string(), z.string()).optional(),
   model: z.string().trim().min(1).optional(),
   modelTier: z.enum(["fast", "deep"]).optional(),
+  walkthroughQuestion: z.boolean().optional(),
   reviewMode: z.boolean().optional(),
   document: documentHandleSchema.optional(),
   documentContext: documentContextSchema.optional(),

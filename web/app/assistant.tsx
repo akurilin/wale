@@ -1,6 +1,8 @@
 "use client";
 
+import { WalkthroughContext, WalkthroughPlayer } from "@/components/assistant-ui/walkthrough";
 import {
+  useContext,
   type ReactNode,
   useCallback,
   useEffect,
@@ -122,6 +124,8 @@ const AssistantSession = ({
     runtime: AssistantRuntime | null,
   ) => void;
 }) => {
+  const presentation = useContext(WalkthroughContext)?.active;
+  const questionContext = useRef<string | undefined>(undefined);
   const initialMessages = useMemo(
     () => getActiveSessionMessages(initialSession),
     // Seed `useChatRuntime` strictly on mount; subsequent updates are owned by
@@ -151,7 +155,9 @@ const AssistantSession = ({
     messages: initialMessages,
     transport: new AssistantChatTransport({
       prepareSendMessagesRequest: async ({ messages }) => {
-        const currentSelection = getSelectionText(editor);
+        const walkthrough = questionContext.current;
+        questionContext.current = undefined;
+        const currentSelection = walkthrough ? undefined : getSelectionText(editor);
         const reviewThisRun = nextRunReviewRef.current;
         nextRunReviewRef.current = false;
         const checklistTaskId = nextRunChecklistTaskIdRef.current;
@@ -170,6 +176,7 @@ const AssistantSession = ({
         }
         if (lastUserId && !requestContextsRef.current[lastUserId]) {
           requestContextsRef.current[lastUserId] = buildRequestContextSuffix({
+            walkthrough,
             documentContext: currentSelection
               ? { selectionText: currentSelection }
               : undefined,
@@ -191,6 +198,7 @@ const AssistantSession = ({
         return {
           body: {
             mode: "chat",
+            walkthroughQuestion: !!walkthrough,
             messages,
             ...(Object.keys(activeRequestContexts).length > 0
               ? { requestContexts: activeRequestContexts }
@@ -272,7 +280,14 @@ const AssistantSession = ({
       inert={!visible}
     >
       <AssistantRuntimeProvider runtime={runtime}>
-        <Thread
+        {presentation && visible ? (
+          <WalkthroughPlayer editor={editor} presentation={presentation}
+            ask={(text, context) => {
+              questionContext.current = context;
+              runtime.thread.append({ role: "user", content: [{ type: "text", text }] });
+            }}
+          />
+        ) : <Thread
           selectionText={selectionText}
           modelTier={modelTier}
           fastModelId={fastModelId}
@@ -282,7 +297,7 @@ const AssistantSession = ({
           isReviewing={isReviewing}
           onOpenSettings={onOpenSettings}
           usageIndicator={usageIndicator}
-        />
+        />}
       </AssistantRuntimeProvider>
     </div>
   );
@@ -508,6 +523,7 @@ export const Assistant = ({
     await clearSession(targetId);
   }, [activeThread.id, captureDraft, clearSession, handleRunningChange]);
 
+  const presenting = !!useContext(WalkthroughContext)?.active;
   const canResetActive =
     activeThread.session.messages.length > 0 ||
     runningSessionIds.has(activeThread.id);
@@ -520,6 +536,7 @@ export const Assistant = ({
 
   return (
     <div className="flex h-full flex-col bg-background">
+      {!presenting && <>
       <AssistantHeader
         activeSessionId={activeThread.id}
         canReset={canResetActive}
@@ -535,6 +552,7 @@ export const Assistant = ({
         onCloseSession={handleCloseSession}
         onRenameSession={renameSession}
       />
+      </>}
       {mountedThreads.map((thread) => {
         const isActive = thread.id === activeThread.id;
         const mountKey = `${thread.id}:${remountNonceById[thread.id] ?? 0}`;

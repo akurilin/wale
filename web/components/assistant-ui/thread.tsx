@@ -1,3 +1,5 @@
+import { WalkthroughCard } from "./walkthrough";
+import { WALKTHROUGH_TOOL } from "@/lib/assistant/walkthrough";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import {
   type AssistantModelTier,
@@ -826,6 +828,7 @@ function describeToolCall(
  */
 const ACTIVITY_GROUP = "group-activity";
 const groupActivityParts = groupPartByType({
+  [`tool-call:${WALKTHROUGH_TOOL}`]: [],
   reasoning: [ACTIVITY_GROUP],
   "tool-call": [ACTIVITY_GROUP],
 });
@@ -1134,6 +1137,9 @@ const AssistantMessage: FC = () => {
               case "reasoning":
                 return <ReasoningPart {...part} />;
               case "tool-call":
+                if (part.toolName === WALKTHROUGH_TOOL) {
+                  return <WalkthroughCard {...part} />;
+                }
                 return part.toolUI ?? <ToolStatusPill {...part} />;
               case "indicator":
                 return <AssistantIndicator />;

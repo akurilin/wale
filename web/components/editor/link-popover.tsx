@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { RangeApi, type TRange } from "platejs";
 import {
+  useReadOnly,
   useEditorId,
   useEditorRef,
   useEditorSelector,
@@ -101,9 +102,11 @@ function getRangeRect(
 
 export function LinkPopoverProvider({ children }: { children: ReactNode }) {
   const editor = useEditorRef();
+  const readOnly = useReadOnly();
   const [session, setSession] = useState<SavedLinkSession | null>(null);
 
   const openLinkPopover = useCallback(() => {
+    if (editor.dom.readOnly) return;
     const selection = editor.selection;
     if (!selection || rangeTouchesPendingHunk(editor, selection)) return;
 
@@ -203,7 +206,7 @@ export function LinkPopoverProvider({ children }: { children: ReactNode }) {
   return (
     <LinkPopoverContext.Provider value={contextValue}>
       {children}
-      {session ? (
+      {readOnly ? null : session ? (
         <LinkEditPopover
           session={session}
           onClose={(restore) => closeLinkPopover(restore)}

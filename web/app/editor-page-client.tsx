@@ -1,5 +1,6 @@
 "use client";
 
+import { WalkthroughContext, type Presentation } from "@/components/assistant-ui/walkthrough";
 import {
   useCallback,
   useEffect,
@@ -58,6 +59,7 @@ import {
 import {
   deselectEditorOnCanvasMouseDown,
   useWaleEditor,
+  HIDDEN_COMMENTS_INTERACTION,
   WaleDocumentPaper,
 } from "@/components/editor/wale-editor";
 import { FileExplorer } from "@/components/file-explorer";
@@ -175,6 +177,7 @@ export function EditorPageClient({
     () => window.matchMedia(COMPACT_QUERY).matches,
     () => false,
   );
+  const [presentation, setPresentation] = useState<Presentation | null>(null);
   const [panel, setPanel] = useState<MobilePanel | null>(null);
   const togglePanel = useCallback((name: MobilePanel) => {
     setPanel((current) => (current === name ? null : name));
@@ -1020,6 +1023,7 @@ export function EditorPageClient({
   // - Cmd+B (when editor is not focused): toggle left documents panel
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (presentation) return;
       const mod = e.metaKey || e.ctrlKey;
       const key = e.key.toLowerCase();
 
@@ -1042,7 +1046,7 @@ export function EditorPageClient({
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [startDraftComment, toggleLeft, toggleRight]);
+  }, [startDraftComment, toggleLeft, toggleRight, presentation]);
 
   useEffect(() => {
     if (!didPersist.current) {
@@ -1248,10 +1252,14 @@ export function EditorPageClient({
 
   const isReviewing = reviewSession !== null && reviewState !== null;
   const hasComments = anchoredComments.length > 0 || draftComment !== null;
-  const showDocuments = compact ? panel === "documents" : leftOpen;
+  const presenting = !!presentation && !isReviewing;
+  useEffect(() => {
+    if (isReviewing) setPresentation(null);
+  }, [isReviewing]);
+  const showDocuments = !presenting && (compact ? panel === "documents" : leftOpen);
   const showAssistant = compact ? panel === "assistant" : rightOpen;
   const showCommentsSheet = !isReviewing && compact && panel === "comments";
-  const showMarginRail = !isReviewing && !compact && commentsOpen && hasComments;
+  const showMarginRail = !presenting && !isReviewing && !compact && commentsOpen && hasComments;
   const showReviewRail = isReviewing && !compact;
   const showRightRail = showMarginRail || showReviewRail;
   const showCommentsToggle = compact ? showCommentsSheet : commentsOpen;
@@ -1312,7 +1320,7 @@ export function EditorPageClient({
 
   return (
     <div className="flex h-dvh flex-col">
-      <AppTopBar
+      {!presenting && <AppTopBar
         title={title}
         taskCount={checklist.value.tasks.filter((task) => !task.done).length}
         saveStatus={articleStatus}
@@ -1335,13 +1343,14 @@ export function EditorPageClient({
         onConflictKeepMine={() => void keepLocalDraft()}
         onOpenHistory={handleOpenHistory}
         showHugo
-      />
+      />}
 
       {conflictError && (
         <p role="alert" className="text-center text-sm text-destructive">
           Couldn’t load the latest version. Your draft is still here. Try again.
         </p>
       )}
+      {!presenting && <>
       <HugoPanel
         compact={compact}
         docId={docId}
@@ -1362,7 +1371,8 @@ export function EditorPageClient({
         assistantBusy={assistantRunning}
       />
 
-      <div className="relative flex min-h-0 flex-1">
+      </>}
+      <div className={cn("relative flex min-h-0 flex-1", presenting && "max-lg:flex-col")}>
         {showDocuments && (
           <div
             className={cn(
@@ -1382,12 +1392,12 @@ export function EditorPageClient({
 
         <div
           className={cn(
-            "relative flex min-w-0 grow shrink basis-0 flex-col",
+            "relative flex min-h-0 min-w-0 grow shrink basis-0 flex-col",
             showRightRail
               ? widthConfig.canvasWithRailBasisClass
               : widthConfig.canvasBasisClass,
           )}
-          inert={compact && (showDocuments || showAssistant)}
+          inert={!presenting && compact && (showDocuments || showAssistant)}
         >
           <div
             ref={canvasRef}
@@ -1398,7 +1408,7 @@ export function EditorPageClient({
               isReviewing && "pb-24 max-lg:pb-24",
             )}
             onMouseDown={(e) => {
-              if (isReviewing) return;
+              if (isReviewing || presenting) return;
               deselectEditorOnCanvasMouseDown(e, editor, () =>
                 setSelectionText(undefined),
               );
@@ -1409,7 +1419,7 @@ export function EditorPageClient({
               setActiveCommentId(null);
             }}
           >
-            <CommentInteractionProvider value={commentInteraction}>
+            <CommentInteractionProvider value={presenting ? HIDDEN_COMMENTS_INTERACTION : commentInteraction}>
               <div
                 className={cn(
                   "mx-auto w-full",
@@ -1423,7 +1433,7 @@ export function EditorPageClient({
               >
                 <WaleDocumentPaper
                   editor={editor}
-                  readOnly={!!conflict}
+                  readOnly={presenting || !!conflict}
                   onChange={handleEditorChange}
                   onSelectionChange={handleSelectionChange}
                   inheritCommentContext
@@ -1432,12 +1442,12 @@ export function EditorPageClient({
                   paperClassName={widthConfig.paperMaxClass}
                   uploadSessionKey={docId}
                   waitForUploadsRef={waitForUploadsRef}
-                  topRightControl={
+                  topRightControl={!presenting && (
                     <PageWidthToggle
                       mode={pageWidth}
                       onCycle={cyclePageWidth}
                     />
-                  }
+                  )}
                   contentOverride={
                     isReviewing ? (
                       <ProposalReviewPaper
@@ -1501,12 +1511,23 @@ export function EditorPageClient({
           data-testid="assistant-panel"
           className={cn(
             "border-l border-border",
-            compact
+            presenting ? "min-h-0 w-[clamp(360px,32vw,520px)] shrink-0 border-t max-lg:h-[46dvh] max-lg:w-full max-lg:border-l-0" : compact
               ? "absolute inset-0 z-30 w-full bg-background"
               : "max-lg:hidden lg:min-w-[360px] lg:max-w-[640px] lg:basis-[360px] lg:grow-[6] lg:shrink-0",
-            !showAssistant && "hidden",
+            !presenting && !showAssistant && "hidden",
           )}
         >
+          <WalkthroughContext.Provider value={{
+            active: presenting ? presentation : null,
+            disabled: isReviewing || assistantRunning,
+            canvas: canvasRef,
+            version: passageDocVersion,
+            start: async next => {
+              await waitForUploadsRef.current?.();
+              setPresentation(next);
+            },
+            exit: () => setPresentation(null),
+          }}>
           <PassageNavigationProvider value={passageNavigation}>
             <Assistant
               editor={editor}
@@ -1534,6 +1555,7 @@ export function EditorPageClient({
               }
             />
           </PassageNavigationProvider>
+          </WalkthroughContext.Provider>
         </div>
       </div>
 

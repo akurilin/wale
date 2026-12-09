@@ -46,12 +46,18 @@ export async function runAssistant(request: AssistantRequest) {
     : undefined;
   const sharedCapabilities = buildSharedCapabilities();
 
-  const mergedTools = {
+  // During playback only expose document reading, even for an explicit edit request.
+  const discussing = request.walkthroughQuestion && documentCapabilities;
+  const mergedTools = discussing ? {
+    read_document: documentCapabilities.tools.read_document,
+  } : {
     ...documentCapabilities?.tools,
     ...sharedCapabilities.tools,
   };
   const tools = Object.keys(mergedTools).length > 0 ? mergedTools : undefined;
-  const capabilityInstructions = [
+  const capabilityInstructions = discussing ? [
+    "The writer is asking about the current walkthrough step. Answer concisely in plain text, using the step and conversation as context. Read the live document if needed. Editing and new walkthroughs are unavailable until they exit.",
+  ] : [
     ...(documentCapabilities?.instructions ?? []),
     ...sharedCapabilities.instructions,
   ];

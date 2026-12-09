@@ -735,6 +735,29 @@ export function createMockAssistantModel() {
         return createTextStep("Noted.");
       }
 
+      const stepContext = getLastUserRawText(prompt).match(/Walkthrough step (\d+) of (\d+)/);
+      if (stepContext) {
+        return createTextStep(`We are discussing step ${stepContext[1]} of ${stepContext[2]}. The opening sets the reader’s expectations.`);
+      }
+      if (/^walk me through/i.test(userText)) {
+        if (getToolResultSinceLastUser(prompt, "create_walkthrough")) {
+          return createTextStep("The ending revisits the promise of the opening.");
+        }
+        const doc = getToolResultSinceLastUser<ReadDocumentResult>(prompt, "read_document");
+        if (!doc) return createToolStep("read", "read_document", {});
+        const refs = doc.blocks.filter(block => block.text).map(block => ({
+          blockId: block.id, quotedText: block.text,
+        }));
+        return createToolStep("walkthrough", "create_walkthrough", {
+          title: "How the argument unfolds",
+          steps: [
+            { title: "The promise", explanation: "Your opening gives the reader a clear question to follow.", passages: refs.slice(0, 1) },
+            { title: "The return", explanation: "Compare the ending with the opening. Has the reader’s question been answered?", passages: [...refs.slice(-1), ...refs.slice(0, 1)] },
+            { explanation: "Keep that promise in mind as you read the middle again.", passages: [] },
+          ],
+        });
+      }
+
       // Passage links: cites the LAST block containing phrase A (so tests can
       // check a repeated phrase jumps to the cited copy), plain-quotes B for
       // the auto-link fallback, and quotes a rewrite that isn't in the doc.

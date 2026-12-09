@@ -1,3 +1,6 @@
+import { WALKTHROUGH_TOOL, walkthroughSchema, uniqueQuoteOffset } from "./walkthrough";
+import { readDocumentValue } from "@/lib/document/storage";
+import { getNodeText } from "@/lib/document/plate-text";
 import { tool } from "ai";
 import { z } from "zod";
 import {
@@ -367,12 +370,31 @@ export function buildDocumentCapabilities(document: AssistantDocumentHandle) {
   return {
     tools: {
       ...buildDocumentTools(document, { allowReview: true }),
+      [WALKTHROUGH_TOOL]: tool({
+        description: "Prepare a replayable guided explanation of the document. Each step has plain text and zero or more verbatim passages, each unique within its cited block.",
+        inputSchema: walkthroughSchema,
+        execute: async ({ steps }) => {
+          // Match the editor's flattened text, including nested blockquotes.
+          const blocks = await readDocumentValue(document.id);
+          const sources = new Map(blocks.map(block => [block.id, getNodeText(block)]));
+          const invalid = steps.flatMap((step, index) =>
+            step.passages.flatMap(({ blockId, quotedText }) =>
+              uniqueQuoteOffset(sources.get(blockId) ?? "", quotedText) < 0
+                ? [{ step: index + 1, blockId, quotedText }]
+                : [],
+            ),
+          );
+          // The chat already saves the tool input. Keep the receipt small.
+          return invalid.length ? { ok: false, invalid } : { ok: true };
+        },
+      }),
       ...checklist.tools,
       ...hugo.tools,
     },
     instructions: [
       DOCUMENT_TOOLS_INSTRUCTIONS,
       PASSAGE_LINK_INSTRUCTIONS,
+      "Use create_walkthrough when asked for a walkthrough or when a sequence of examples would explain the answer better than a simple reply, including coaching, feedback and analysis. Read the document first. Build one coherent narrative with one short observation per step. Revisit earlier passages or compare several when useful. Use exact, contiguous, unique quotes from each block and plain text without Markdown in steps. Use empty passages for framing only. If validation fails, reread and repair the invalid references. After success give a brief takeaway and let the writer start the card. Never combine a walkthrough with edits.",
       ...checklist.instructions,
       ...hugo.instructions,
     ],

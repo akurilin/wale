@@ -418,3 +418,8 @@ body {
     display: none;
   }
 }
+
+@keyframes walkthrough-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}

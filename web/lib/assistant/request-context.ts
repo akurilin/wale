@@ -28,12 +28,14 @@ export function buildRequestContextSuffix({
   documentContext,
   reviewMode,
   checklistTaskId,
+  walkthrough,
   now,
 }: {
   documentContext?: RequestContextDocumentInfo;
   reviewMode?: boolean;
   /** Set when the message came from a checklist task's "Send to assistant". */
   checklistTaskId?: string;
+  walkthrough?: string;
   now?: Date;
 } = {}): string {
   const sections = [REQUEST_CONTEXT_HEADER, buildCurrentTimeNote(now)];
@@ -49,6 +51,8 @@ export function buildRequestContextSuffix({
       `Checklist task: The user sent this message from their article checklist (task id ${JSON.stringify(checklistTaskId)}). Carry the task out. Once it is fully done, mark it complete with \`update_checklist_task\` (done: true); if you only got part of the way, leave it open and say what is left.`,
     );
   }
+
+  if (walkthrough) sections.push(walkthrough);
 
   if (documentContext?.selectionText) {
     sections.push(`Current selection:\n${documentContext.selectionText}`);

@@ -1,5 +1,6 @@
 "use client";
 
+import { uniqueQuoteOffset, type WalkthroughStep } from "@/lib/assistant/walkthrough";
 import { createContext, useContext } from "react";
 import type { TElement, TRange } from "platejs";
 import {
@@ -95,10 +96,10 @@ function scrollRectIntoCanvas(canvas: HTMLElement, rect: DOMRect): void {
 }
 
 /**
- * Scrolls to `target` and pulses it. Returns false if the span can't be
+ * Scrolls to `target` in the live editor. Returns false if the span can't be
  * mapped to the live editor DOM.
  */
-export function navigateToPassage(
+export function scrollToPassage(
   editor: PlateEditor,
   canvas: HTMLElement,
   target: PassageTarget,
@@ -130,6 +131,12 @@ export function navigateToPassage(
 
   scrollRectIntoCanvas(canvas, domRange.getBoundingClientRect());
 
+  return true;
+}
+
+export function navigateToPassage(editor: PlateEditor, canvas: HTMLElement, target: PassageTarget) {
+  if (!scrollToPassage(editor, canvas, target)) return false;
+  const block = editor.children[target.blockIndex];
   const store = getStore(editor);
   if (store.timer !== null) clearTimeout(store.timer);
   store.active = {
@@ -146,7 +153,36 @@ export function navigateToPassage(
   return true;
 }
 
+// Store only the current step. Recompute offsets from the live text on replay.
+const walkthroughs = new WeakMap<PlateEditor, PassageTarget[]>();
+
+export function resolveStep(editor: PlateEditor, step: WalkthroughStep) {
+  return step.passages.map(({ blockId, quotedText }) => {
+    const blockIndex = editor.children.findIndex(block => block.id === blockId);
+    if (blockIndex < 0) return null;
+    const start = uniqueQuoteOffset(getBlockPlainText(editor.children[blockIndex]), quotedText);
+    return start < 0 ? null : { blockId, blockIndex, start, end: start + quotedText.length };
+  });
+}
+
+export function showStep(editor: PlateEditor, targets: PassageTarget[]) {
+  walkthroughs.set(editor, targets);
+  safeRedecorate(editor);
+  return () => {
+    walkthroughs.delete(editor);
+    safeRedecorate(editor);
+  };
+}
+
 export function PassagePulseLeaf(props: PlateLeafProps) {
+  if (props.leaf.walkthrough) {
+    return (
+      <PlateLeaf {...props} as="span" attributes={{ ...props.attributes, "data-walkthrough": true }}
+        className="rounded-xs bg-amber-200/80 dark:bg-amber-400/30">
+        {props.children}
+      </PlateLeaf>
+    );
+  }
   const nonce = (props.leaf as Record<string, unknown>).passagePulseNonce;
   return (
     <PlateLeaf
@@ -174,6 +210,14 @@ export const PassagePulsePlugin = createPlatePlugin({
   node: { isLeaf: true, isDecoration: true },
   decorate: ({ editor, entry: [node, path] }) => {
     if (path.length !== 1) return [];
+    const targets = walkthroughs.get(editor);
+    if (targets) {
+      return targets.flatMap(target => {
+        if (target.blockId !== node.id || target.blockIndex !== path[0]) return [];
+        const range = resolveBlockCharRangeToSlateRange(node as TElement, path[0], target.start, target.end);
+        return range ? [{ ...range, [PASSAGE_PULSE_KEY]: true, walkthrough: true }] : [];
+      });
+    }
     const active = pulseStores.get(editor)?.active;
     if (!active || (node as { id?: unknown }).id !== active.blockId) return [];
     // Skip if the user edited the block since the jump (offsets would drift).

@@ -26,6 +26,7 @@ import {
   getFootnoteText,
   getFootnotes,
   insertFootnote,
+  migrateFootnotes,
   type FootnoteMarker,
 } from "@/lib/document/footnotes";
 import { rangeTouchesPendingHunk } from "@/lib/document/review-hunks";
@@ -56,6 +57,10 @@ export function FootnotePopoverProvider({ children, readOnly }: { children: Reac
   const editor = useEditorRef();
   const linkPopover = useLinkPopover();
   const [session, setSession] = useState<Session | null>(null);
+  const legacyCount = useEditorSelector(
+    (ed) => getFootnotes(ed.children).legacy.labels.size,
+    [],
+  );
   const returnTo = useRef<HTMLButtonElement>(null);
 
   const open = useCallback(() => {
@@ -150,6 +155,22 @@ export function FootnotePopoverProvider({ children, readOnly }: { children: Reac
 
   return (
     <FootnoteContext.Provider value={{ isOpen: session !== null, canEdit: !readOnly, open, activateMarker }}>
+      {!readOnly && legacyCount > 0 && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[#D8E6F2] bg-[#F8FBFE] px-3 py-2 text-xs text-[#54687B]">
+          <span>Found {legacyCount} older {legacyCount === 1 ? "footnote" : "footnotes"}. Link and renumber them in reading order.</span>
+          <button
+            type="button"
+            className="rounded-md bg-[#0E7A5E] px-3 py-1.5 font-medium text-white hover:bg-[#095C47]"
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => {
+              migrateFootnotes(editor);
+              editor.tf.focus();
+            }}
+          >
+            Upgrade footnotes
+          </button>
+        </div>
+      )}
       {children}
       {!readOnly && session && (
         <FootnoteForm
@@ -171,6 +192,7 @@ function FootnoteForm({ session, onClose, onSave, onGoTo }: {
   onGoTo?: () => void;
 }) {
   const title = "label" in session ? `Edit footnote ${session.number}` : "Add footnote";
+  const upgrade = "point" in session && getFootnotes(session.value).legacy.labels.size > 0;
   const [text, setText] = useState("initialText" in session ? session.initialText : "");
   const [error, setError] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -233,6 +255,7 @@ function FootnoteForm({ session, onClose, onSave, onGoTo }: {
           className="w-full resize-y rounded-lg border border-[#D6E4F0] bg-[#F8FBFE] px-2.5 py-2 text-sm font-normal text-[#1B2838] outline-none focus:border-[#129472] focus:bg-white focus:ring-2 focus:ring-[#129472]/15"
         />
       </label>
+      {upgrade && <p className="text-xs text-[#54687B]">Adding this note will also link and renumber the older footnotes.</p>}
       {error && <p role="alert" className="text-xs text-[#A83353]">The document changed. Reopen the footnote to try again.</p>}
       <div className="flex items-center gap-1">
         {onGoTo && (
@@ -242,7 +265,7 @@ function FootnoteForm({ session, onClose, onSave, onGoTo }: {
         )}
         <button type="button" onClick={() => onClose(true)} className="ml-auto rounded-md px-2.5 py-1.5 text-xs text-[#54687B] hover:bg-[#F2F6FB]">Cancel</button>
         <button type="submit" disabled={!text.trim() || error} className="rounded-md bg-[#0E7A5E] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#095C47] disabled:opacity-50">
-          {onGoTo ? "Save" : "Add footnote"}
+          {onGoTo ? "Save" : upgrade ? "Upgrade and add" : "Add footnote"}
         </button>
       </div>
     </form>

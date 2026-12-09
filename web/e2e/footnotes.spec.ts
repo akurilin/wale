@@ -11,7 +11,7 @@ test.afterEach(async () => {
   await resetTestDatabase();
 });
 
-test("creates a Footnotes section and returns the caret to the prose", async ({ page }) => {
+test("adds a note without a heading and returns the caret to the prose", async ({ page }) => {
   const doc = await seedDocument(createParagraphDocument("A claim."), "First footnote");
   await page.goto(`/d/${doc.id}`);
   const editor = page.getByTestId("plate-editor");
@@ -21,11 +21,11 @@ test("creates a Footnotes section and returns the caret to the prose", async ({ 
   const popover = page.getByTestId("footnote-popover");
   await popover.getByRole("textbox").fill("The source.");
   await popover.getByRole("button", { name: "Add footnote" }).click();
-  await expect(editor.getByRole("heading", { name: "Footnotes" })).toBeVisible();
+  await expect(editor.getByRole("heading", { name: "Footnotes" })).toHaveCount(0);
   await expect(editor.getByRole("button", { name: "Back to footnote 1 reference" })).toBeVisible();
   await page.keyboard.type(" More prose.");
   await expect.poll(async () => plateDocToMarkdown(await readStoredDocument(doc.id))).toBe(
-    "A claim.[^1] More prose.\n\n## Footnotes\n\n[^1]: The source.\n",
+    "A claim.[^1] More prose.\n\n[^1]: The source.\n",
   );
 });
 
@@ -112,5 +112,52 @@ test("writes footnotes in place, keeps references numbered, and navigates betwee
     await expect(newReference).toHaveText("1");
     await newReference.click();
     await expect(popover.getByRole("textbox")).toHaveValue(/A second paragraph\./);
+  });
+});
+
+test("upgrades mixed superscript and Markdown notes without losing links or reusing labels", async ({ page }) => {
+  const doc = await seedDocument([
+    { id: "body", type: "p", children: [{ text: "x² + 10². First.¹ New.[^1] Second.² Repeated.¹ Unmatched.⁹" }] },
+    { id: "rule", type: "hr", children: [{ text: "" }] },
+    { id: "first", type: "p", children: [
+      { text: "¹ See " },
+      { type: "a", url: "https://example.com", children: [{ text: "this source" }] },
+      { text: "." },
+    ] },
+    { id: "second", type: "p", children: [{ text: "² Another note." }] },
+    { id: "heading", type: "h2", children: [{ text: "Footnotes" }] },
+    { id: "modern", type: "p", children: [{ text: "[^1]: New note." }] },
+  ]);
+  await page.goto(`/d/${doc.id}`);
+  const editor = page.getByTestId("plate-editor");
+  const upgrade = page.getByRole("button", { name: "Upgrade footnotes" });
+  await test.step("Merge the groups in reading order and undo together", async () => {
+    await upgrade.click();
+    await expect(editor.locator("[data-footnote-reference]")).toHaveText(["1", "2", "3", "1"]);
+    await expect(editor.locator("[data-footnote-definition]")).toHaveText(["1", "2", "3"]);
+    await expect(editor.getByRole("heading")).toHaveCount(0);
+    await page.keyboard.press(`${mod}+z`);
+    await expect(upgrade).toBeVisible();
+    await expect(editor.getByRole("heading")).toHaveText("Footnotes");
+    await expect(editor).toContainText("² Another note.");
+  });
+  await test.step("Upgrade while adding, then verify the saved document", async () => {
+    await editor.getByText("Second.", { exact: false }).first().click();
+    await page.keyboard.press(isMac ? "Meta+ArrowRight" : "End");
+    await page.keyboard.press(footnoteShortcut);
+    const dialog = page.getByTestId("footnote-popover");
+    await dialog.getByRole("textbox").fill("Fourth note.");
+    await dialog.getByRole("button", { name: "Upgrade and add" }).click();
+    await expect.poll(async () => (await readStoredDocument(doc.id)).map(block => block.id).slice(0, 5))
+      .toEqual(["body", "rule", "first", "modern", "second"]);
+    const markdown = plateDocToMarkdown(await readStoredDocument(doc.id));
+    expect(markdown).toContain("x² + 10². First.[^2] New.[^1] Second.[^3] Repeated.[^2] Unmatched.⁹[^4]");
+    expect(markdown).toContain("[^2]: See [this source](https://example.com).");
+    expect(markdown).toContain("[^4]: Fourth note.");
+    await page.reload();
+    await expect(editor.locator("[data-footnote-definition]")).toHaveText(["1", "2", "3", "4"]);
+    await expect(upgrade).toHaveCount(0);
+    await editor.getByRole("button", { name: "Footnote 1", exact: true }).first().click();
+    await expect(dialog.getByRole("textbox")).toHaveValue("See [this source](https://example.com).");
   });
 });

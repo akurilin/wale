@@ -197,6 +197,36 @@ function renderInline(nodes: PlateNode[] | undefined): string {
     .join("");
 }
 
+/**
+ * Splits a quote into its paragraphs. Pasted Markdown quotes keep each
+ * paragraph as a nested `p`, e.g. the archetype's quote and its attribution:
+ *   > Opening quote goes here.
+ *   >
+ *   > —Author Name
+ * Rendering them inline would glue "here.—Author" into one line.
+ */
+function quoteParagraphs(children: PlateNode[] | undefined): string[] {
+  const paragraphs: string[] = [];
+  let inlines: PlateNode[] = [];
+  const flush = () => {
+    if (inlines.length) paragraphs.push(renderInline(inlines));
+    inlines = [];
+  };
+  for (const child of children ?? []) {
+    const isNestedBlock =
+      !isTextLeaf(child) && "type" in child && child.type !== "a" && "children" in child;
+    if (!isNestedBlock) {
+      inlines.push(child);
+      continue;
+    }
+    flush();
+    paragraphs.push(renderInline(child.children as PlateNode[]));
+  }
+  flush();
+  const nonEmpty = paragraphs.filter((para) => para.trim().length > 0);
+  return nonEmpty.length ? nonEmpty : [""];
+}
+
 function renderImageBlock(
   block: PlateBlock,
   resolveImage: (img: ImageBlockContext) => ResolvedMarkdownImage,
@@ -259,10 +289,14 @@ function renderBlock(
     case "h3":
       return `### ${inline}`;
     case "blockquote":
-      return inline
-        .split("\n")
-        .map((line) => `> ${line}`)
-        .join("\n");
+      return quoteParagraphs(block.children)
+        .map((para) =>
+          escapeBlockMarkers(para)
+            .split("\n")
+            .map((line) => (line ? `> ${line}` : ">"))
+            .join("\n"),
+        )
+        .join("\n>\n");
     default:
       return inline;
   }

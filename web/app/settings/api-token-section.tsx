@@ -16,19 +16,26 @@ type CopyTarget = "token" | "instructions";
 
 const noopSubscribe = () => () => {};
 
+/** Where the Hugo repo keeps the token: a variable in its gitignored `.env`. */
+const TOKEN_ENV_VAR = "WALE_API_TOKEN";
+
 /**
  * The note an agent in another repo needs: where Wale is, how to auth, and
- * that the OpenAPI spec describes everything else.
+ * that the OpenAPI spec describes everything else. Shells don't read `.env`
+ * on their own, and agents often run each command in a fresh shell, so the
+ * example loads it in the same command as the `curl`.
  */
 function buildAgentInstructions(appUrl: string): string {
   return `## Wale (where articles are written)
 
 Articles are drafted in Wale. To pull the latest version of one, use its
-download API with \`Authorization: Bearer $WALE_TOKEN\`. The OpenAPI spec
-lists every call and how to unpack the result:
+download API with \`Authorization: Bearer $${TOKEN_ENV_VAR}\`. The token is
+in this repo's \`.env\`, which shells don't load on their own, so load it in
+the same command. The OpenAPI spec lists every call and how to unpack the
+result:
 
 \`\`\`sh
-curl -fsS -H "Authorization: Bearer $WALE_TOKEN" ${appUrl}/api/openapi.json
+set -a; . ./.env; set +a; curl -fsS -H "Authorization: Bearer $${TOKEN_ENV_VAR}" ${appUrl}/api/openapi.json
 \`\`\``;
 }
 
@@ -250,8 +257,9 @@ export function ApiTokenSection({
         <div className="flex items-end justify-between gap-3">
           <p>
             Paste this into your Hugo repo&apos;s <code>AGENTS.md</code> and
-            put the token in <code>WALE_TOKEN</code>, so any coding agent
-            working there knows where to look:
+            put the token in its <code>.env</code> as{" "}
+            <code>{TOKEN_ENV_VAR}</code>, so any coding agent working there
+            knows where to look:
           </p>
           <button
             type="button"

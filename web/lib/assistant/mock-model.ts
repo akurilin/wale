@@ -129,9 +129,15 @@ function getLastUserText(prompt: LanguageModelV4Prompt): string {
     .join("\n");
 }
 
-function inspectMemory(prompt: LanguageModelV4Prompt) {
+function inspectMemory(prompt: LanguageModelV4Prompt, userText: string) {
+  const question = userText.match(/^Show saved preferences(?: about (.+))?$/);
+  if (!question) return;
   const saved = getSystemText(prompt).match(/<saved_memory>\n([\s\S]*?)\n<\/saved_memory>/);
-  return saved ? `Saved preferences: ${saved[1] || "empty"}` : "Memory unavailable";
+  if (!saved) return "Memory unavailable";
+  const topic = question[1];
+  if (!topic) return `Saved preferences: ${saved[1] || "empty"}`;
+  const matches = saved[1].split("\n").filter((line) => line.includes(topic));
+  return matches.length ? matches.join("\n") : `Nothing saved about ${topic}.`;
 }
 
 function getLastUserRawText(prompt: LanguageModelV4Prompt): string {
@@ -493,9 +499,10 @@ export function createMockAssistantModel() {
       }
 
       const userText = getLastUserText(prompt);
-      if (userText === "Show saved preferences") {
+      const inspection = inspectMemory(prompt, userText);
+      if (inspection) {
         return {
-          content: [{ type: "text" as const, text: inspectMemory(prompt) }],
+          content: [{ type: "text" as const, text: inspection }],
           finishReason: { unified: "stop" as const, raw: "stop" },
           usage: createUsage(),
           warnings: [],
@@ -646,8 +653,9 @@ export function createMockAssistantModel() {
       const userText = getLastUserText(prompt);
       const memory = getToolResultSinceLastUser<{ message: string }>(prompt, "update_memory");
       if (memory) return createTextStep(memory.message);
-      if (userText === "Show saved preferences") return createTextStep(inspectMemory(prompt));
-      const preference = userText.match(/^Remember my preference: (.+)$/);
+      const inspection = inspectMemory(prompt, userText);
+      if (inspection) return createTextStep(inspection);
+      const preference = userText.match(/^Remember my preference: ([\s\S]+)$/);
       if (preference) {
         return createToolStep("memory", "update_memory", {
           action: "replace", content: preference[1],

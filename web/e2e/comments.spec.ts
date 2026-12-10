@@ -55,6 +55,7 @@ test.describe("Inline Comments", () => {
   test("shares author memory across drafts and comments, undoes and clears it", async ({ page }) => {
     const sql = getSql();
     const first = await seedDocument();
+    const preferences = "Short paragraphs\nBritish spelling";
     const second = await seedDocument([{ id: "b1", type: "p", children: [{ text: "New draft." }] }]);
     const send = async (message: string, reply: string) => {
       const composer = page.getByLabel("Message input");
@@ -68,12 +69,12 @@ test.describe("Inline Comments", () => {
         select 'Preference ' || n from generate_series(1, 10) n`;
       await page.goto(`/d/${first.id}`);
       await page.waitForFunction(() => !!window.waleEditor);
-      await send("Remember my preference: Short paragraphs", "Updated memory.");
+      await send(`Remember my preference: ${preferences}`, "Updated memory.");
       await expect(page.getByTestId("tool-status-update_memory")).toContainText("Memory update");
       const rows = await sql`select content from memory_revisions order by id`;
       expect(rows).toHaveLength(10);
       expect(rows[0].content).toBe("Preference 2");
-      expect(rows.at(-1)?.content).toBe("Short paragraphs");
+      expect(rows.at(-1)?.content).toBe(preferences);
       await expect.poll(async () => JSON.stringify(await readStoredChatSession(first.id)))
         .toContain("tool-update_memory");
       const saved = await readStoredChatSession(first.id);
@@ -81,7 +82,14 @@ test.describe("Inline Comments", () => {
       expect(JSON.stringify(replies)).not.toContain("Short paragraphs");
     });
 
-    await test.step("Read the preference from another draft's margin", async () => {
+    await test.step("Inspect a topic and a missing topic without changing memory", async () => {
+      const before = await sql`select id, content from memory_revisions order by id`;
+      await send("Show saved preferences about spelling", "British spelling");
+      await send("Show saved preferences about punctuation", "Nothing saved about punctuation.");
+      expect(await sql`select id, content from memory_revisions order by id`).toEqual(before);
+    });
+
+    await test.step("Read all preferences from another draft's margin", async () => {
       await page.goto(`/d/${second.id}`);
       await page.waitForFunction(() => !!window.waleEditor);
       await selectSubstring(page, "New draft");
@@ -90,7 +98,7 @@ test.describe("Inline Comments", () => {
       await draft.getByLabel("New comment").fill("Show saved preferences");
       await draft.getByRole("button", { name: "Comment", exact: true }).click();
       await page.getByRole("button", { name: "Ask Wale" }).click();
-      await expect(page.getByTestId("comment-rail")).toContainText("Saved preferences: Short paragraphs");
+      await expect(page.getByTestId("comment-rail")).toContainText(`Saved preferences: ${preferences}`);
     });
 
     await test.step("Undo across drafts and erase all revisions", async () => {

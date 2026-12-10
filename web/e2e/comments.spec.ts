@@ -746,7 +746,7 @@ test.describe("Inline Comments", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
 
     // Measure the actual glyphs since the line breaks depend on the browser's font.
-    const { end, start, nobody, things } = await page.evaluate(() => {
+    const { end, start, nobody, things, boring } = await page.evaluate(() => {
       const span = document.querySelector("[data-comment-id]")!;
       const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
       const textNode = walker.nextNode() as Text;
@@ -763,10 +763,10 @@ test.describe("Inline Comments", () => {
         start: rangeOf(0),
         nobody: rangeOf(text.indexOf("Nobody")),
         things: rangeOf(text.indexOf("things")),
+        boring: rangeOf(text.indexOf("boring")),
       };
     });
 
-    const dragSteps = 15;
     const pastEnd = end.right + 10;
     const selection = () =>
       page.evaluate(() => {
@@ -787,7 +787,13 @@ test.describe("Inline Comments", () => {
       await expect.poll(selection).toEqual({ browser: "", editor: "" });
       await page.mouse.move(fromX, end.y);
       await page.mouse.down();
-      await page.mouse.move(toX, toY, { steps: dragSteps });
+
+      // During a burst of moves Slate can restore the previous selection.
+      // Establish a live drag on the last word before extending it to the target.
+      await page.mouse.move(boring.left, boring.y);
+      const lastWord = expect.stringMatching(/^boring\.?$/);
+      await expect.poll(selection).toEqual({ browser: lastWord, editor: lastWord });
+      await page.mouse.move(toX, toY);
 
       // The final pointer event can precede Slate's selection update. Verify
       // both endpoints of the gesture, including the result after release.

@@ -88,7 +88,7 @@ Generate a personal API token in **Settings** and paste the snippet beside it in
 
 Tokens start with download access. Enable **Allow this token to import new Hugo articles** in Settings to let an agent create articles. Rotating the token revokes the old one and resets import access.
 
-Send one Markdown file or leaf bundle ZIP per `POST /api/import/hugo` using multipart fields `file`, `sourcePath` (such as `content/blog/article.md` or `content/blog/article/index.md`), and optionally `modifiedAt` from Git. Start with `dryRun=true`. Wale rejects files that change when converted back to Markdown, skips identical retries, and reports conflicts for existing articles. Download standalone posts with `GET /api/export/hugo/{id}?format=markdown`. Posts with uploaded images use the default ZIP export.
+Send one Markdown file or leaf bundle ZIP per `POST /api/import/hugo` using multipart fields `file`, `sourcePath` (such as `content/blog/article.md` or `content/blog/article/index.md`), and optionally `modifiedAt` from Git. Start with `dryRun=true`. Wale rejects files that change when converted back to Markdown, skips identical retries, and reports conflicts for existing articles. Download standalone posts with `GET /api/export/hugo/{id}?format=markdown`. Posts with uploaded images use the default ZIP export. Hugo imports preserve original image bytes, including any embedded EXIF or GPS metadata. Editor uploads continue to strip metadata.
 
 ---
 

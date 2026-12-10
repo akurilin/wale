@@ -201,16 +201,17 @@ draft: true
 categories: ["illustration"]
 ---
 
-![A diagram](diagram.png)
+![A diagram](diagram.jpg)
 `);
   const image = await sharp({
     create: { width: 32, height: 16, channels: 3, background: "red" },
   })
-    .png()
+    .withMetadata({ orientation: 6 })
+    .jpeg({ quality: 98 })
     .toBuffer();
   const bundle = zipSync({
     "picture/index.md": source,
-    "picture/diagram.png": image,
+    "picture/diagram.jpg": image,
   });
   const response = await request.post(endpoint, {
     headers: { Authorization: "Bearer " + token },
@@ -230,7 +231,9 @@ categories: ["illustration"]
   );
   const files = unzipSync(await (await request.get(path)).body());
   expect(Buffer.from(files["picture/index.md"])).toEqual(source);
-  expect(await sharp(files["picture/diagram.png"]).metadata()).toMatchObject({
+  expect(Buffer.from(files["picture/diagram.jpg"]).equals(image)).toBe(true);
+  expect(await sharp(files["picture/diagram.jpg"]).metadata()).toMatchObject({
+    orientation: 6,
     width: 32,
     height: 16,
   });

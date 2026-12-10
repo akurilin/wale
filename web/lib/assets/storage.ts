@@ -108,8 +108,12 @@ export async function createImageAsset({
 }
 
 // Bundles validate and serialize with the final asset IDs before writing any rows.
-export async function prepareImageAsset(rawBytes: Uint8Array, originalFilename?: string | null) {
-  const processed = await processUploadedImage(rawBytes);
+export async function prepareImageAsset(
+  rawBytes: Uint8Array,
+  originalFilename?: string | null,
+  mode: "editor" | "hugo" = "editor",
+) {
+  const processed = await processUploadedImage(rawBytes, mode);
   const filename = sanitizeAssetFilename(originalFilename, processed.extension);
 
   return { id: generateAssetId(), filename, processed };

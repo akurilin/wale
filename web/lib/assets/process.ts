@@ -129,11 +129,11 @@ export function sanitizeAssetFilename(
 
 /**
  * Validates raw uploaded image bytes, verifies the actual raster format,
- * auto-orients using EXIF orientation, strips all EXIF/GPS metadata, and
- * returns the clean re-encoded buffer with post-rotation dimensions and SHA-256.
+ * and strips metadata on editor uploads. Hugo bundles retain original bytes.
  */
 export async function processUploadedImage(
   rawBytes: Uint8Array,
+  mode: "editor" | "hugo" = "editor",
 ): Promise<ProcessedImage> {
   if (rawBytes.byteLength === 0) {
     throw new ImageUploadError("Image file is empty.", 400);
@@ -148,7 +148,8 @@ export async function processUploadedImage(
   const detected = detectImageFormatFromBytes(rawBytes);
 
   try {
-    const basePipeline = sharp(Buffer.from(rawBytes), {
+    const original = Buffer.from(rawBytes);
+    const basePipeline = sharp(original, {
       limitInputPixels: MAX_IMAGE_PIXELS,
       failOn: "error",
     });
@@ -159,6 +160,21 @@ export async function processUploadedImage(
         "Image content does not match a valid PNG, JPEG, or WebP file.",
         415,
       );
+    }
+
+    // Metadata alone only checks the header. Decode the pixels for validation
+    // while keeping the exact published file, including EXIF orientation.
+    if (mode === "hugo") {
+      await basePipeline.stats();
+      return {
+        data: original,
+        mimeType: `image/${detected}`,
+        extension: detected === "jpeg" ? "jpg" : detected,
+        width: meta.autoOrient.width,
+        height: meta.autoOrient.height,
+        byteSize: original.byteLength,
+        sha256: createHash("sha256").update(original).digest("hex"),
+      };
     }
 
     // `.rotate()` applies EXIF orientation before stripping all EXIF/GPS metadata

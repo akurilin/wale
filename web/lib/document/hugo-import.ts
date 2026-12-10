@@ -94,7 +94,7 @@ async function readSource(file: File, sourcePath: string) {
   const images = [];
   for (const name of Object.keys(entries ?? {}).sort()) {
     if (!entries || name === index) continue;
-    const image = await prepareImageAsset(entries[name], name);
+    const image = await prepareImageAsset(entries[name], name, "hugo");
     if (name !== slug + "/" + image.filename) {
       throw new HugoImportError(
         "Use the image filename " + image.filename + " for " + name,

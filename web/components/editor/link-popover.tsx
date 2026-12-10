@@ -7,6 +7,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useMemo,
   useRef,
   useState,
@@ -35,6 +36,8 @@ import {
   unwrapLink,
   upsertLink,
 } from "@/lib/document/link-utils";
+import { getHugoReference, parseHugoReference } from "@/lib/document/hugo-reference";
+import { useArticleLink, useLinkableArticles } from "../document-list";
 import { rangeTouchesPendingHunk } from "@/lib/document/review-hunks";
 
 type LinkPopoverContextValue = {
@@ -122,7 +125,7 @@ export function LinkPopoverProvider({ children }: { children: ReactNode }) {
     };
 
     const existing = getLinkAbove(editor, clonedRange);
-    const initialUrl = existing ? existing[0].url : "";
+    const initialUrl = existing ? getHugoReference(existing[0])?.shortcode ?? existing[0].url : "";
     const initialText = existing
       ? editor.api.string(existing[1])
       : RangeApi.isCollapsed(clonedRange)
@@ -226,6 +229,8 @@ function LinkEditPopover({
   onClose: (restoreSelection: boolean) => void;
 }) {
   const editor = useEditorRef();
+  const articles = useLinkableArticles();
+  const suggestionsId = useId();
   const [urlInput, setUrlInput] = useState(session.initialUrl);
   const [textInput, setTextInput] = useState(session.initialText);
   const [error, setError] = useState<string | null>(null);
@@ -289,15 +294,17 @@ function LinkEditPopover({
       return;
     }
 
-    const normalized = normalizeLinkUrl(trimmedUrl);
+    const reference = parseHugoReference(trimmedUrl);
+    const normalized = reference?.url ?? normalizeLinkUrl(trimmedUrl);
     if (!normalized) {
-      setError("Enter a valid URL (e.g. https://example.com)");
+      setError("Choose an article or enter a valid URL.");
       return;
     }
 
     const applied = upsertLink(editor, {
       url: normalized,
-      text: textInput,
+      hugoReference: reference && { url: reference.url, shortcode: reference.shortcode },
+      text: textInput || (reference && articles.find(doc => doc.hugoSlug === reference.slug)?.title) || undefined,
       at: session.range,
     });
 
@@ -341,10 +348,16 @@ function LinkEditPopover({
                 setUrlInput(e.target.value);
                 if (error) setError(null);
               }}
-              placeholder="Paste or type a link..."
+              list={suggestionsId}
+              placeholder="Search articles or paste a link…"
               data-testid="link-url-input"
               className="h-8 w-full rounded-lg border border-[#D6E4F0] bg-[#F8FBFE] pr-2.5 pl-8 text-xs text-[#1B2838] outline-none placeholder:text-[#98ABC0] focus:border-[#129472] focus:bg-white focus:ring-2 focus:ring-[#129472]/15"
             />
+            <datalist id={suggestionsId}>
+              {articles.map(doc => (
+                <option key={doc.id} value={`{{< ref "${doc.hugoSlug}" >}}`} label={doc.title} />
+              ))}
+            </datalist>
           </div>
         </label>
 
@@ -421,6 +434,7 @@ function LinkPreviewBar({ onEdit }: { onEdit: () => void }) {
     return { node: entry[0], path: entry[1], url: entry[0].url };
   }, []);
 
+  const article = useArticleLink(activeLink?.node ?? null);
   const isVisible = Boolean(focused && activeLink);
 
   const floating = useVirtualFloating({
@@ -467,14 +481,14 @@ function LinkPreviewBar({ onEdit }: { onEdit: () => void }) {
       className="z-50 flex max-w-sm items-center gap-1 rounded-lg border border-[#D8E6F2] bg-white/95 px-2 py-1 shadow-md backdrop-blur"
     >
       <a
-        href={activeLink.url}
+        href={article?.href ?? activeLink.url}
         target="_blank"
         rel="noopener noreferrer"
-        title={activeLink.url}
+        title={article?.warning ?? activeLink.url}
         className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 text-xs font-medium text-[#0E7A5E] transition-colors hover:bg-[#EEF7F4]"
       >
-        <span className="truncate max-w-[200px]">
-          {formatDisplayUrl(activeLink.url)}
+        <span className={article?.warning ? "text-[#B8334F]" : "truncate max-w-[200px]"}>
+          {article?.label ?? formatDisplayUrl(activeLink.url)}
         </span>
         <ExternalLink className="size-3 shrink-0 opacity-75" />
       </a>

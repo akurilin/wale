@@ -1,13 +1,13 @@
 "use client";
 
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
   type KeyboardEvent,
 } from "react";
 import { ArrowDownWideNarrow, Download, Pencil, Plus, Trash2 } from "lucide-react";
+import { useDocumentList } from "./document-list";
 import type { DocumentSummary, ListedDocument } from "@/lib/document/storage";
 
 const SORT_KEY = "wale:documentSort";
@@ -44,7 +44,6 @@ function sortDocuments(docs: ListedDocument[], order: SortOrder) {
  */
 export function FileExplorer({
   activeDocId,
-  saved = true,
   publicationDate,
   onSelectDoc,
   onRenameActive,
@@ -52,14 +51,14 @@ export function FileExplorer({
   onDeletedActive,
 }: {
   activeDocId: string | null;
-  saved?: boolean;
   publicationDate?: string;
   onSelectDoc: (docId: string | null) => void;
   onRenameActive?: (newTitle: string) => void;
   onBeforeDeleteActive?: () => Promise<void>;
   onDeletedActive?: (nextDocId: string | null) => void;
 }) {
-  const [docs, setDocs] = useState<ListedDocument[]>([]);
+  const { docs: files, setDocs, fetchDocs } = useDocumentList();
+  const docs = files ?? [];
   const [order, setOrder] = useState<SortOrder>("modified");
   const sortedDocs = sortDocuments(
     docs.map(doc => doc.id === activeDocId ? { ...doc, publicationDate: publicationDate ?? null } : doc),
@@ -74,25 +73,6 @@ export function FileExplorer({
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const renameInputRef = useRef<HTMLInputElement>(null);
-
-  const fetchDocs = useCallback(async () => {
-    try {
-      const res = await fetch("/api/files");
-      if (res.ok) {
-        const body = (await res.json()) as { files: ListedDocument[] };
-        setDocs(body.files);
-      }
-    } catch {
-      // Silently skip failed fetches
-    }
-  }, []);
-
-  // Refresh after a save and when returning from an external import.
-  useEffect(() => {
-    if (saved) void fetchDocs();
-    window.addEventListener("focus", fetchDocs);
-    return () => window.removeEventListener("focus", fetchDocs);
-  }, [activeDocId, saved, fetchDocs]);
 
   useEffect(() => {
     if (renamingId && renameInputRef.current) {
@@ -169,7 +149,7 @@ export function FileExplorer({
     const targetId = renamingId;
     // Optimistically update the title right away; URL and editor stay untouched.
     setDocs((prev) =>
-      prev.map((d) => (d.id === targetId ? { ...d, title: trimmed } : d)),
+      prev && prev.map((d) => (d.id === targetId ? { ...d, title: trimmed } : d)),
     );
     if (targetId === activeDocId) {
       onRenameActive?.(trimmed);

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppTopBar } from "@/components/app-top-bar";
+import { DocumentListProvider } from "@/components/document-list";
 import { FileExplorer } from "@/components/file-explorer";
 import type { DocumentSummary } from "@/lib/document/storage";
 import { docPath } from "@/lib/routes";
@@ -82,10 +83,9 @@ export function NoFileSelected({
       <div className="flex min-h-0 flex-1">
         {leftOpen && (
           <div className="w-[220px] max-lg:w-full shrink-0 border-r border-border bg-sidebar">
-            <FileExplorer
-              activeDocId={null}
-              onSelectDoc={handleSelectDoc}
-            />
+            <DocumentListProvider>
+              <FileExplorer activeDocId={null} onSelectDoc={handleSelectDoc} />
+            </DocumentListProvider>
           </div>
         )}
         <div className="wale-canvas min-w-0 grow shrink basis-0 lg:basis-[800px]" />

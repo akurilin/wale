@@ -149,3 +149,94 @@ categories: ["illustration"]
     height: 16,
   });
 });
+
+test("missing Hugo references remain exportable and resolve when the target arrives", async ({
+  page,
+  request,
+}) => {
+  const { token } = await createApiToken();
+  await setImportAccess(true);
+  const upload = async (slug: string, title: string, body: string) => {
+    const markdown = `+++
+title = "${title}"
+date = "2026-03-26"
+draft = true
++++
+
+${body}
+`;
+    const response = await request.post(endpoint, {
+      headers: { Authorization: "Bearer " + token },
+      multipart: {
+        sourcePath: "content/blog/" + slug + ".md",
+        file: {
+          name: slug + ".md",
+          mimeType: "text/markdown",
+          buffer: Buffer.from(markdown),
+        },
+      },
+    });
+    expect(response.status(), await response.text()).toBe(CREATED);
+    return { id: (await response.json()).documentId, markdown };
+  };
+  const source = await upload(
+    "writing",
+    "Writing with links",
+    'Read [the earlier essay]({{< relref "blog/earlier.md#notes" >}}) and [this website](https://example.org/).',
+  );
+  const editor = page.getByTestId("plate-editor");
+  const link = editor.getByRole("link", { name: "the earlier essay" });
+  const preview = page.getByTestId("link-preview-bar");
+  const verifyExport = async () => {
+    const response = await request.get(
+      "/api/export/hugo/" + source.id + "?format=markdown",
+    );
+    expect(await response.text()).toBe(source.markdown);
+  };
+  await test.step("warn only for a missing internal reference", async () => {
+    await page.goto("/d/" + source.id);
+    await expect(link).toHaveCSS("text-decoration-style", "wavy");
+    await expect(link).toHaveAttribute("title", /may still exist on your blog/);
+    await expect(link).toHaveAttribute(
+      "href",
+      "https://www.kuril.in/blog/earlier/#notes",
+    );
+    await expect(editor.getByRole("link", { name: "this website" })).toHaveCSS(
+      "text-decoration-style",
+      "solid",
+    );
+    await link.click();
+    await expect(preview).toContainText("Missing in Wale");
+    await verifyExport();
+  });
+  await test.step("resolve a later import on focus without rewriting the source", async () => {
+    const target = await upload("earlier", "An earlier essay", "## Notes");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await expect(link).toHaveAttribute("href", "/d/" + target.id + "#notes");
+    await expect(link).toHaveCSS("text-decoration-style", "solid");
+    await expect(preview.locator("a")).toHaveAttribute(
+      "href",
+      "/d/" + target.id + "#notes",
+    );
+    await verifyExport();
+  });
+  await test.step("allow a missing target entered in the link editor", async () => {
+    await preview.getByRole("button", { name: "Edit link" }).click();
+    const input = page.getByTestId("link-url-input");
+    await expect(input).toHaveValue('{{< relref "blog/earlier.md#notes" >}}');
+    await input.fill('{{< ref "future-post" >}}');
+    const save = page.waitForResponse(
+      (r) =>
+        r.request().method() === "PUT" && r.url().includes("/api/document"),
+    );
+    await page.getByTestId("link-apply-button").click();
+    await expect(link).toHaveCSS("text-decoration-style", "wavy");
+    await save;
+    const response = await request.get(
+      "/api/export/hugo/" + source.id + "?format=markdown",
+    );
+    expect(await response.text()).toContain(
+      '[the earlier essay]({{< ref "future-post" >}})',
+    );
+  });
+});

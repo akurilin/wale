@@ -19,6 +19,7 @@ import {
   useSelected,
 } from "platejs/react";
 import { getFootnotes, isFootnoteParagraph } from "@/lib/document/footnotes";
+import { useArticleLink } from "../document-list";
 import { cn } from "@/lib/utils";
 import { useCommentInteraction } from "./comment-context";
 import { useIsFeedbackSnapshot } from "./feedback-highlight-context";
@@ -148,7 +149,9 @@ export function CodeLeaf(props: PlateLeafProps) {
 export function LinkElement(props: PlateElementProps) {
   const isSnapshot = useIsFeedbackSnapshot();
   const rawUrl = (props.element as Record<string, unknown>).url;
-  const url = typeof rawUrl === "string" ? rawUrl : "";
+  const article = useArticleLink(isSnapshot ? null : props.element);
+  const url = article?.href ?? (typeof rawUrl === "string" ? rawUrl : "");
+  const hint = isSnapshot ? url : `${url} (⌘+Click to open)`;
 
   return (
     <PlateElement
@@ -160,11 +163,8 @@ export function LinkElement(props: PlateElementProps) {
         target: "_blank",
         rel: "noopener noreferrer",
         "data-link-url": url,
-        title: url
-          ? isSnapshot
-            ? url
-            : `${url} (⌘+Click to open)`
-          : undefined,
+        "aria-description": article?.warning ?? undefined,
+        title: article?.warning ?? (url ? hint : undefined),
         onClick: (e: React.MouseEvent<HTMLAnchorElement>) => {
           if (isSnapshot) {
             // In frozen snapshot views, allow plain clicks to follow links
@@ -187,7 +187,12 @@ export function LinkElement(props: PlateElementProps) {
           e.preventDefault();
         },
       }}
-      className="cursor-pointer text-[#0E7A5E] underline decoration-[#129472]/45 underline-offset-[3px] transition-colors hover:text-[#095C47] hover:decoration-[#129472]"
+      className={cn(
+        "cursor-pointer text-[#0E7A5E] underline underline-offset-[3px] transition-colors hover:text-[#095C47]",
+        article?.warning
+          ? "decoration-wavy decoration-[#D44466]"
+          : "decoration-[#129472]/45 hover:decoration-[#129472]",
+      )}
     >
       {props.children}
     </PlateElement>

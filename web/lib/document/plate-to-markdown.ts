@@ -1,3 +1,4 @@
+import { getHugoReference } from "./hugo-reference";
 import { isValidAssetId } from "@/lib/assets/types";
 import type { PlateBlock, PlateLeaf, PlateNode, PlateValue } from "./plate-doc";
 import { getNodeText, isTextLeaf } from "./plate-text";
@@ -186,11 +187,7 @@ function renderInline(nodes: PlateNode[] | undefined): string {
             label.length - trailing.length,
           );
           if (!trimmed) return label;
-          // Editing a link target supersedes its imported Hugo reference.
-          const ref = node.hugoReference;
-          const destination = ref && typeof ref === "object" &&
-            "url" in ref && ref.url === rawUrl && "shortcode" in ref &&
-            typeof ref.shortcode === "string" ? ref.shortcode : rawUrl;
+          const destination = getHugoReference(node)?.shortcode ?? rawUrl;
           return `${leading}[${trimmed}](${destination})${trailing}`;
         }
       }

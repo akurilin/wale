@@ -9,13 +9,13 @@ import { MAX_IMAGE_UPLOAD_BYTES } from "@/lib/assets/types";
 import { getSql } from "@/lib/db/client";
 import { renderHugoMarkdown } from "./hugo-export";
 import { HugoImportError, parseHugoSource } from "./hugo-front-matter";
+import { parseHugoReference } from "./hugo-reference";
 import { parseMarkdownToPlate } from "./markdown-to-plate";
 import { isValidPlateDocumentInput, normalizeDocument } from "./plate-doc";
 import { generateDocumentId } from "./storage";
 
 const MAX_BUNDLE_BYTES = 32 * 1024 * 1024;
 const MAX_MARKDOWN_BYTES = 2 * 1024 * 1024;
-const BLOG_URL = "https://www.kuril.in/blog/";
 const SOURCE_PATH = /^content\/blog\/([a-z0-9]+(?:-[a-z0-9]+)*)(\/index)?\.md$/;
 
 function unpackBundle(bytes: Uint8Array, slug: string) {
@@ -53,11 +53,12 @@ function unpackBundle(bytes: Uint8Array, slug: string) {
 // Give the editor a clickable URL and keep the original syntax on the link.
 function parseArticleBody(body: string, imageIds: Map<string, string>) {
   const references = new Map<string, { url: string; shortcode: string }>();
-  const pattern =
-    /\]\((\{\{< (?:ref|relref) "(?:blog\/)?([a-z0-9-]+)(?:\.md)?(#[\w-]+)?" >\}\})\)/g;
-  const markdown = body.replace(pattern, (_, shortcode, slug, anchor = "") => {
+  const pattern = /\]\((\{\{< [^{}\n]+ >\}\})\)/g;
+  const markdown = body.replace(pattern, (original, shortcode) => {
+    const reference = parseHugoReference(shortcode);
+    if (!reference) return original;
     const key = "#wale-hugo-ref-" + references.size;
-    references.set(key, { url: BLOG_URL + slug + "/" + anchor, shortcode });
+    references.set(key, { url: reference.url, shortcode });
     return "](" + key + ")";
   });
   return normalizeDocument(

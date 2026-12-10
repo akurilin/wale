@@ -192,12 +192,18 @@ export function upsertLink(
   editor: SlateEditor,
   options: {
     url: string;
+    hugoReference?: { url: string; shortcode: string } | null;
     text?: string;
     at?: TRange | null;
   },
 ): boolean {
   const normalizedUrl = normalizeLinkUrl(options.url);
   if (!normalizedUrl) return false;
+
+  const linkProps = {
+    url: normalizedUrl,
+    ...(options.hugoReference && { hugoReference: options.hugoReference }),
+  };
 
   const targetRange = options.at ?? editor.selection;
   if (!targetRange) return false;
@@ -233,13 +239,16 @@ export function upsertLink(
           {
             ...existingNode,
             type: KEYS.link,
-            url: normalizedUrl,
+            ...linkProps,
             children: [{ ...preservedMarks, text: nextText }],
           },
           { at: linkPath },
         );
       } else {
-        editor.tf.setNodes({ url: normalizedUrl }, { at: linkPath });
+        editor.tf.setNodes(linkProps, { at: linkPath });
+      }
+      if (existingNode.hugoReference && !options.hugoReference) {
+        editor.tf.unsetNodes("hugoReference", { at: linkPath });
       }
       selectAfterLink(editor, linkPath);
       return;
@@ -265,14 +274,14 @@ export function upsertLink(
         editor.tf.delete();
         editor.tf.insertNodes({
           type: KEYS.link,
-          url: normalizedUrl,
+          ...linkProps,
           children: [{ text: desiredText }],
         });
       } else {
         editor.tf.wrapNodes(
           {
             type: KEYS.link,
-            url: normalizedUrl,
+            ...linkProps,
             children: [],
           },
           { split: true },
@@ -282,7 +291,7 @@ export function upsertLink(
       const label = desiredText && desiredText.length > 0 ? desiredText : normalizedUrl;
       editor.tf.insertNodes({
         type: KEYS.link,
-        url: normalizedUrl,
+        ...linkProps,
         children: [{ text: label }],
       });
     }

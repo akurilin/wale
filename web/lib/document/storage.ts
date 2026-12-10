@@ -61,6 +61,7 @@ export type ListedDocument = DocumentSummary & {
   modifiedAt: string;
   createdAt: string;
   publicationDate: string | null;
+  hugoSlug: string | null;
 };
 
 type DocumentRow = {
@@ -570,9 +571,11 @@ export async function listDocuments(): Promise<ListedDocument[]> {
     modifiedAt: Date;
     createdAt: Date;
     publicationDate: string | null;
+    hugoSlug: string | null;
   })[]>`
     select id, title, content_modified_at as "modifiedAt", created_at as "createdAt",
-           meta #>> '{hugo,date}' as "publicationDate"
+           meta #>> '{hugo,date}' as "publicationDate",
+           meta #>> '{hugo,slug}' as "hugoSlug"
     from documents
     where deleted_at is null
     order by created_at asc, id asc

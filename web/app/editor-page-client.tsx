@@ -63,6 +63,7 @@ import {
   HIDDEN_COMMENTS_INTERACTION,
   WaleDocumentPaper,
 } from "@/components/editor/wale-editor";
+import { DocumentListProvider } from "@/components/document-list";
 import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
 import type { PersistedChatSessions } from "@/lib/assistant/chat-session";
@@ -1339,6 +1340,7 @@ export function EditorPageClient({
   }, [presenting, resumeScrollMemory]);
 
   return (
+    <DocumentListProvider saved={saveStatus === "saved"}>
     <div className="flex h-dvh flex-col">
       {!presenting && <AppTopBar
         title={title}
@@ -1402,7 +1404,6 @@ export function EditorPageClient({
           >
             <FileExplorer
               activeDocId={docId}
-              saved={saveStatus === "saved"}
               publicationDate={hugo.value.date}
               onSelectDoc={handleSelectDoc}
               onRenameActive={setTitle}
@@ -1617,5 +1618,6 @@ export function EditorPageClient({
         />
       )}
     </div>
+    </DocumentListProvider>
   );
 }

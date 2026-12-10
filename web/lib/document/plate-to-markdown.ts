@@ -32,7 +32,10 @@ export type PlateToMarkdownOptions = {
 };
 
 function escapeMarkdownAlt(alt: string): string {
-  return alt.replace(/\r?\n+/g, " ").replace(/([\\[\]])/g, "\\$1").trim();
+  return alt
+    .replace(/\r?\n+/g, " ")
+    .replace(/([\\[\]])/g, "\\$1")
+    .trim();
 }
 
 function escapeMarkdownTitle(title: string): string {
@@ -72,10 +75,7 @@ export function formatMarkdownImage({
 function defaultResolveImage(img: ImageBlockContext): string {
   const parts: string[] = [];
   if (img.alt.trim().length > 0) parts.push(img.alt.trim());
-  if (
-    img.caption.trim().length > 0 &&
-    img.caption.trim() !== img.alt.trim()
-  ) {
+  if (img.caption.trim().length > 0 && img.caption.trim() !== img.alt.trim()) {
     parts.push(img.caption.trim());
   }
   return parts.length > 0 ? `[Image: ${parts.join(" — ")}]` : "[Image]";
@@ -138,7 +138,10 @@ function escapeBlockMarkers(inline: string): string {
  * inside it (CommonMark has no escapes inside code spans), e.g. a`b → ``a`b``.
  */
 function renderCodeSpan(text: string): string {
-  const longestRun = Math.max(0, ...(text.match(/`+/g) ?? []).map((r) => r.length));
+  const longestRun = Math.max(
+    0,
+    ...(text.match(/`+/g) ?? []).map((r) => r.length),
+  );
   const fence = "`".repeat(longestRun + 1);
   // A space keeps a leading/trailing backtick from merging into the fence
   const pad = text.startsWith("`") || text.endsWith("`") ? " " : "";
@@ -149,16 +152,24 @@ function renderLeaf(leaf: PlateLeaf): string {
   if (!leaf.text) return "";
   // Delimiters must hug non-space text (`**a** `, not `**a **`) or CommonMark
   // won't treat them as emphasis, so edge whitespace goes outside the marks.
-  const [, leading, core, trailing] = leaf.text.match(/^(\s*)([\s\S]*?)(\s*)$/)!;
+  const [, leading, core, trailing] = leaf.text.match(
+    /^(\s*)([\s\S]*?)(\s*)$/,
+  )!;
   if (!core) return leaf.text;
 
-  let out = leaf.code ? renderCodeSpan(core) : escapeInlineText(core);
+  let out = leaf.code
+    ? renderCodeSpan(core)
+    : leaf.markdownLiteral
+      ? core
+      : escapeInlineText(core);
+  if (leaf.escapedPunctuation) out = core.replace(/[!-/:-@[-`{-~]/g, "\\$&");
   if (leaf.bold && leaf.italic) {
     out = `***${out}***`;
   } else if (leaf.bold) {
     out = `**${out}**`;
   } else if (leaf.italic) {
-    out = `*${out}*`;
+    const marker = leaf.markdownItalic === "_" ? "_" : "*";
+    out = marker + out + marker;
   }
   if (leaf.strikethrough) {
     out = `~~${out}~~`;
@@ -168,35 +179,84 @@ function renderLeaf(leaf: PlateLeaf): string {
 
 function renderInline(nodes: PlateNode[] | undefined): string {
   if (!Array.isArray(nodes)) return "";
-  return nodes
-    .map((node) => {
-      if (isTextLeaf(node)) return renderLeaf(node);
-      if (
-        "type" in node &&
-        node.type === "a" &&
-        "children" in node &&
-        Array.isArray(node.children)
-      ) {
-        const rawUrl = (node as Record<string, unknown>).url;
-        if (typeof rawUrl === "string") {
-          const label = renderInline(node.children as PlateNode[]);
-          const leading = label.match(/^\s+/)?.[0] ?? "";
-          const trailing = label.match(/\s+$/)?.[0] ?? "";
-          const trimmed = label.slice(
-            leading.length,
-            label.length - trailing.length,
-          );
-          if (!trimmed) return label;
-          const destination = getHugoReference(node)?.shortcode ?? rawUrl;
-          return `${leading}[${trimmed}](${destination})${trailing}`;
-        }
-      }
-      if ("children" in node && Array.isArray(node.children)) {
-        return renderInline(node.children as PlateNode[]);
-      }
-      return "";
-    })
-    .join("");
+  // A single emphasis span can cross links and nested marks. Peel off
+  // the common mark first so spaces inside that span stay inside it.
+  const visible = nodes.filter((node) => !isTextLeaf(node) || node.text);
+  const parts: string[] = [];
+  for (let i = 0; i < visible.length; ) {
+    const first = visible[i];
+    let end = i + 1;
+    for (const mark of ["italic", "bold"] as const) {
+      const marked = (node: PlateNode) =>
+        isTextLeaf(node)
+          ? node[mark]
+          : node.type === "a" &&
+            node.children.length > 0 &&
+            node.children.every((child) => child[mark]);
+      if (!marked(first)) continue;
+      while (end < visible.length && marked(visible[end])) end++;
+      if (end === i + 1) continue;
+      const inner = visible
+        .slice(i, end)
+        .map((node) =>
+          isTextLeaf(node)
+            ? { ...node, [mark]: false }
+            : {
+                ...node,
+                children: node.children.map((child) => ({
+                  ...child,
+                  [mark]: false,
+                })),
+              },
+        );
+      const marker =
+        mark === "bold" ? "**" : first.markdownItalic === "_" ? "_" : "*";
+      const text = renderInline(inner);
+      parts.push(
+        text.replace(
+          /^(\s*)([\s\S]*?)(\s*)$/,
+          (_, before, core, after) => before + marker + core + marker + after,
+        ),
+      );
+      break;
+    }
+    if (end === i + 1) parts.push(renderInlineNode(first));
+    i = end;
+  }
+  return parts.join("");
+}
+
+function renderInlineNode(node: PlateNode): string {
+  if (isTextLeaf(node)) return renderLeaf(node);
+  if (
+    "type" in node &&
+    node.type === "a" &&
+    "children" in node &&
+    Array.isArray(node.children)
+  ) {
+    const rawUrl = (node as Record<string, unknown>).url;
+    if (typeof rawUrl === "string") {
+      const label = renderInline(node.children as PlateNode[]);
+      const leading = label.match(/^\s+/)?.[0] ?? "";
+      const trailing = label.match(/\s+$/)?.[0] ?? "";
+      const trimmed = label.slice(
+        leading.length,
+        label.length - trailing.length,
+      );
+      if (!trimmed) return label;
+      if (node.markdownBare && label === rawUrl && !node.title) return rawUrl;
+      const title =
+        typeof node.title === "string"
+          ? ' "' + escapeMarkdownTitle(node.title) + '"'
+          : "";
+      const destination = getHugoReference(node)?.shortcode ?? rawUrl;
+      return `${leading}[${trimmed}](${destination}${title})${trailing}`;
+    }
+  }
+  if ("children" in node && Array.isArray(node.children)) {
+    return renderInline(node.children as PlateNode[]);
+  }
+  return "";
 }
 
 /**
@@ -216,7 +276,10 @@ function quoteParagraphs(children: PlateNode[] | undefined): string[] {
   };
   for (const child of children ?? []) {
     const isNestedBlock =
-      !isTextLeaf(child) && "type" in child && child.type !== "a" && "children" in child;
+      !isTextLeaf(child) &&
+      "type" in child &&
+      child.type !== "a" &&
+      "children" in child;
     if (!isNestedBlock) {
       inlines.push(child);
       continue;
@@ -255,6 +318,15 @@ function renderBlock(
   block: PlateBlock,
   resolveImage: (img: ImageBlockContext) => ResolvedMarkdownImage,
 ): string | null {
+  if (block.type === "p" && block.markdownLiteral) {
+    // Literal syntax is the editable text itself. Keep newly applied marks
+    // and links when the author formats part of a table or comment.
+    return renderInline(
+      block.children.map((child) =>
+        isTextLeaf(child) ? { ...child, markdownLiteral: true } : child,
+      ),
+    );
+  }
   if (block.type === "hr") {
     return "---";
   }
@@ -272,6 +344,17 @@ function renderBlock(
   const inline = escapeBlockMarkers(renderInline(block.children));
 
   if (block.listStyleType) {
+    const marker = block.markdownMarker;
+    if (
+      typeof marker === "string" &&
+      block.indent === 1 &&
+      (block.listStyleType === "decimal"
+        ? /^ *\d+[.)] +$/
+        : /^ *[-*+] +$/
+      ).test(marker)
+    ) {
+      return marker + inline;
+    }
     const depth = Math.max(0, (block.indent ?? 1) - 1);
     const pad = "  ".repeat(depth);
     if (block.listStyleType === "decimal") {
@@ -359,7 +442,14 @@ export function plateDocToMarkdown(
 
     const currIsList = Boolean(block.listStyleType);
     if (parts.length > 0) {
-      parts.push(prevWasList && currIsList ? "\n" : "\n\n");
+      const gap = block.markdownGap;
+      parts.push(
+        typeof gap === "string" && /^\s+$/.test(gap)
+          ? gap
+          : prevWasList && currIsList
+            ? "\n"
+            : "\n\n",
+      );
     }
     parts.push(rendered);
     prevWasList = currIsList;

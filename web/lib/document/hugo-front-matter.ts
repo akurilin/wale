@@ -14,7 +14,8 @@ export class HugoImportError extends Error {}
 type Field = keyof HugoMeta | "title";
 export type HugoLayout = {
   delimiter: "+++" | "---";
-  lines: Array<string | { field: Field }>;
+  lines: Array<string | { field: Field; multiline?: boolean }>;
+  trailingWhitespace?: string;
   finalNewline: boolean;
 };
 
@@ -75,13 +76,30 @@ export function parseHugoSource(source: string, pathSlug: string) {
   const { title, slug, date, ...rest } = result.data;
   const hugo = { ...normalizeHugoMeta(rest), date, slug };
   const seen = new Set<Field>();
-  const lines = header.split("\n").map((line) => {
+  const lines: HugoLayout["lines"] = [];
+  const headerLines = header.split("\n");
+  for (let i = 0; i < headerLines.length; i++) {
+    const line = headerLines[i];
     const key = (toml ? /^(\w+)\s*=/ : /^(\w+):/).exec(line)?.[1];
     const field = fields.find((name) => name === key);
-    if (!field) return line;
+    if (!field) {
+      lines.push(line);
+      continue;
+    }
     seen.add(field);
-    return { field };
-  });
+    // A triple-quoted value occupies one editable field, including its closing line.
+    if (toml && line.endsWith('= """')) {
+      const end = headerLines.indexOf('"""', i + 1);
+      if (end < 0)
+        throw new HugoImportError(
+          "Expected a closing triple quote for " + field,
+        );
+      lines.push({ field, multiline: true });
+      i = end;
+    } else {
+      lines.push({ field });
+    }
+  }
   for (const field of fields) {
     if (Object.hasOwn(data, field) && !seen.has(field)) {
       throw new HugoImportError("Use a top-level field for " + field);
@@ -90,6 +108,7 @@ export function parseHugoSource(source: string, pathSlug: string) {
   const layout: HugoLayout = {
     delimiter,
     lines,
+    trailingWhitespace: body.slice(body.trimEnd().length),
     finalNewline: source.endsWith("\n"),
   };
   return { title, hugo, layout, body };
@@ -105,10 +124,17 @@ export function renderImportedHeader(
   const pending = new Set<Field>(fields);
   // A path-derived slug belongs in the filename only.
   pending.delete("slug");
-  function render(field: Field): string[] {
+  function render(field: Field, multiline = false): string[] {
     pending.delete(field);
     const value = values[field];
     if (value === undefined) return [];
+    if (multiline && typeof value === "string") {
+      const text = JSON.stringify(value)
+        .slice(1, -1)
+        .replace(/\\"/g, '"')
+        .replace(/"""/g, '\\"\\"\\"');
+      return [field + ' = """', text, '"""'];
+    }
     const encoded = Array.isArray(value)
       ? "[" + value.map((tag) => JSON.stringify(tag)).join(", ") + "]"
       : field === "date" && !toml
@@ -117,12 +143,12 @@ export function renderImportedHeader(
     return [field + (toml ? " = " : ": ") + encoded];
   }
   const lines = layout.lines.flatMap((line) =>
-    typeof line === "string" ? [line] : render(line.field),
+    typeof line === "string" ? [line] : render(line.field, line.multiline),
   );
   return [
     layout.delimiter,
     ...lines,
-    ...Array.from(pending).flatMap(render),
+    ...Array.from(pending).flatMap((field) => render(field)),
     layout.delimiter,
   ].join("\n");
 }

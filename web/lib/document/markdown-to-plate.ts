@@ -14,6 +14,8 @@ import { unified } from "unified";
 import { normalizeLinkUrl } from "./link-utils";
 
 type LeafMarks = {
+  markdownItalic?: "_";
+  escapedPunctuation?: true;
   bold?: true;
   italic?: true;
   underline?: true;
@@ -93,6 +95,8 @@ function isMarkdownLeaf(node: InlineNode): node is MarkdownLeaf {
 
 function sameMarks(a: MarkdownLeaf, b: MarkdownLeaf): boolean {
   return (
+    a.markdownItalic === b.markdownItalic &&
+    a.escapedPunctuation === b.escapedPunctuation &&
     Boolean(a.bold) === Boolean(b.bold) &&
     Boolean(a.italic) === Boolean(b.italic) &&
     Boolean(a.underline) === Boolean(b.underline) &&
@@ -147,14 +151,7 @@ function extractLeaves(nodes: InlineNode[]): MarkdownLeaf[] {
 }
 
 function makeLeaf(text: string, marks: LeafMarks): MarkdownLeaf {
-  const leaf: MarkdownLeaf = { text };
-  if (marks.bold) leaf.bold = true;
-  if (marks.italic) leaf.italic = true;
-  if (marks.underline) leaf.underline = true;
-  if (marks.strikethrough) leaf.strikethrough = true;
-  if (marks.code) leaf.code = true;
-  if (marks.highlight) leaf.highlight = true;
-  return leaf;
+  return { text, ...marks };
 }
 
 function hasClosingInlineTag(
@@ -182,14 +179,20 @@ function maskEscapedEquals(value: string, raw: string | undefined): string {
   let masked = "";
   for (let i = 0; i < raw.length; i++) {
     const next = raw[i + 1];
-    if (raw[i] === "\\" && next !== undefined && ASCII_PUNCTUATION_RE.test(next)) {
+    if (
+      raw[i] === "\\" &&
+      next !== undefined &&
+      ASCII_PUNCTUATION_RE.test(next)
+    ) {
       masked += next === "=" ? ESCAPED_EQUALS_SENTINEL : next;
       i++;
     } else {
       masked += raw[i];
     }
   }
-  return masked.replace(ESCAPED_EQUALS_SENTINEL_RE, "=") === value ? masked : value;
+  return masked.replace(ESCAPED_EQUALS_SENTINEL_RE, "=") === value
+    ? masked
+    : value;
 }
 
 function unmaskEscapedEquals(leaves: MarkdownLeaf[]): MarkdownLeaf[] {
@@ -209,7 +212,11 @@ function splitTextWithHighlights(
     return [makeLeaf(value, marks)];
   }
   return unmaskEscapedEquals(
-    splitUnescapedHighlights(maskEscapedEquals(value, raw), marks, markFormatted),
+    splitUnescapedHighlights(
+      maskEscapedEquals(value, raw),
+      marks,
+      markFormatted,
+    ),
   );
 }
 
@@ -218,7 +225,6 @@ function splitUnescapedHighlights(
   marks: LeafMarks,
   markFormatted: () => void,
 ): MarkdownLeaf[] {
-
   const leaves: MarkdownLeaf[] = [];
   let lastIndex = 0;
   HIGHLIGHT_RE.lastIndex = 0;
@@ -291,14 +297,33 @@ export function parseMarkdownToPlate(
     hasFormatting = true;
   };
 
+  // Positions refer to the normalized input. Keep only formatting where the
+  // editor has a native representation for the content.
+  function sourceOf(node: { position?: Root["position"] }) {
+    return node.position
+      ? normalized.slice(node.position.start.offset, node.position.end.offset)
+      : "";
+  }
+
+  function paragraphChildren(
+    node: Extract<BlockContent, { type: "paragraph" | "heading" }>,
+  ) {
+    const children = convertPhrasing(node.children);
+    const spaces = bundle && sourceOf(node).match(/[ \t]+$/)?.[0];
+    if (spaces) children.push({ text: spaces });
+    return children;
+  }
+
   function buildLinkOrFallback(
     rawUrl: string | undefined,
     childrenNodes: PhrasingContent[],
     marks: LeafMarks,
+    link?: Extract<PhrasingContent, { type: "link" }>,
   ): InlineNode[] {
     const childInline = convertPhrasing(childrenNodes, marks);
     const reference = rawUrl ? bundle?.references.get(rawUrl) : undefined;
-    const safeUrl = reference?.url ?? (rawUrl ? normalizeLinkUrl(rawUrl) : null);
+    const safeUrl =
+      reference?.url ?? (rawUrl ? normalizeLinkUrl(rawUrl) : null);
 
     if (!safeUrl) {
       return childInline;
@@ -311,6 +336,10 @@ export function parseMarkdownToPlate(
       {
         type: KEYS.link,
         url: safeUrl,
+        ...(link?.title && { title: link.title }),
+        ...(bundle &&
+          link &&
+          sourceOf(link) === safeUrl && { markdownBare: true }),
         ...(reference && { hugoReference: reference }),
         children: hasLabel ? linkLeaves : [makeLeaf(safeUrl, marks)],
       },
@@ -343,6 +372,24 @@ export function parseMarkdownToPlate(
             start !== undefined && end !== undefined
               ? normalized.slice(start, end)
               : undefined;
+          // Preserve intentional escapes such as 2025\. without exposing
+          // backslashes in the editor. Entities still use remark's decoded text.
+          if (bundle && raw?.includes("\\")) {
+            const pieces = raw.split(/\\([!-/:-@[-`{-~])/);
+            if (pieces.join("") === node.value) {
+              pieces.forEach((part, index) => {
+                if (index % 2)
+                  out.push(
+                    makeLeaf(part, { ...marks, escapedPunctuation: true }),
+                  );
+                else if (part)
+                  out.push(
+                    ...splitTextWithHighlights(part, marks, markFormatted),
+                  );
+              });
+              break;
+            }
+          }
           out.push(
             ...splitTextWithHighlights(node.value, marks, markFormatted, raw),
           );
@@ -356,7 +403,14 @@ export function parseMarkdownToPlate(
         case "emphasis": {
           markFormatted();
           out.push(
-            ...convertPhrasing(node.children, { ...marks, italic: true }),
+            ...convertPhrasing(node.children, {
+              ...marks,
+              italic: true,
+              ...(bundle &&
+                sourceOf(node).startsWith("_") && {
+                  markdownItalic: "_" as const,
+                }),
+            }),
           );
           break;
         }
@@ -376,11 +430,13 @@ export function parseMarkdownToPlate(
           break;
         }
         case "break": {
-          out.push(makeLeaf("\n", marks));
+          out.push(makeLeaf(bundle ? "  \n" : "\n", marks));
           break;
         }
         case "link": {
-          out.push(...buildLinkOrFallback(node.url, node.children, marks));
+          out.push(
+            ...buildLinkOrFallback(node.url, node.children, marks, node),
+          );
           break;
         }
         case "linkReference": {
@@ -564,6 +620,18 @@ export function parseMarkdownToPlate(
           children: inlineChildren,
         };
 
+        if (bundle && depth === 1) {
+          const offset = item.position?.start.offset ?? 0;
+          const lineStart = normalized.lastIndexOf("\n", offset - 1) + 1;
+          const marker = normalized
+            .slice(lineStart, item.position?.end.offset)
+            .match(/^ *(?:[-*+]|\d+[.)]) +/)?.[0];
+          if (marker) el.markdownMarker = marker;
+          // Keep the blank line between loose items or consecutive lists.
+          if (normalized.slice(lineStart - 2, lineStart) === "\n\n") {
+            el.markdownGap = "\n\n";
+          }
+        }
         if (ordered && itemIndex === 0 && start > 1) {
           el.listStart = start;
           el.listRestart = start;
@@ -575,7 +643,7 @@ export function parseMarkdownToPlate(
 
       for (const child of item.children) {
         if (child.type === "paragraph" || child.type === "heading") {
-          const inlineChildren = convertPhrasing(child.children);
+          const inlineChildren = paragraphChildren(child);
           if (!emittedLeadItem) {
             blocks.push(makeListItemElement(inlineChildren));
           } else {
@@ -601,9 +669,7 @@ export function parseMarkdownToPlate(
           const quoted = convertBlockquoteParagraphs(child.children);
           for (const para of quoted) {
             if (!emittedLeadItem) {
-              blocks.push(
-                makeListItemElement(para.children as InlineNode[]),
-              );
+              blocks.push(makeListItemElement(para.children as InlineNode[]));
             } else {
               blocks.push({
                 type: KEYS.p,
@@ -682,7 +748,30 @@ export function parseMarkdownToPlate(
   ): TElement[] {
     const blocks: TElement[] = [];
 
-    for (const node of nodes) {
+    for (const [index, node] of nodes.entries()) {
+      // Tables, indented code and HTML comment blocks have no equivalent
+      // rich block in Wale. Edit their syntax directly in a single paragraph.
+      if (
+        bundle &&
+        (node.type === "table" ||
+          node.type === "html" ||
+          (node.type === "code" && !FENCE_OPEN_RE.test(sourceOf(node))))
+      ) {
+        const gap = normalized.slice(
+          nodes[index - 1]?.position?.end.offset ?? 0,
+          node.position?.start.offset,
+        );
+        blocks.push({
+          type: KEYS.p,
+          markdownLiteral: true,
+          ...(index &&
+            gap !== "\n\n" &&
+            /^\s+$/.test(gap) && { markdownGap: gap }),
+          children: [{ text: sourceOf(node) }],
+        });
+        markFormatted();
+        continue;
+      }
       switch (node.type) {
         case "heading": {
           markFormatted();
@@ -697,7 +786,11 @@ export function parseMarkdownToPlate(
         case "paragraph": {
           // Imported page bundles supply persisted images for standalone blocks.
           const first = node.children[0];
-          if (first?.type === "image" && node.children.length === 1 && bundle?.imageIds.has(first.url)) {
+          if (
+            first?.type === "image" &&
+            node.children.length === 1 &&
+            bundle?.imageIds.has(first.url)
+          ) {
             blocks.push({
               type: "img",
               assetId: bundle.imageIds.get(first.url),
@@ -710,7 +803,7 @@ export function parseMarkdownToPlate(
           }
           blocks.push({
             type: KEYS.p,
-            children: convertPhrasing(node.children),
+            children: paragraphChildren(node),
           });
           break;
         }

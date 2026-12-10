@@ -173,7 +173,8 @@ export function renderHugoMarkdown(
   article: HugoExportDoc,
   filenameByAssetId = new Map<string, string>(),
 ): string {
-  const bodyDoc = prepareHugoFootnotes(
+  // Imported headings and footnote dividers are part of the authored Markdown.
+  const bodyDoc = article.layout ? article.doc : prepareHugoFootnotes(
     stripDuplicateLeadingTitle(article.doc, article.title),
   );
   const markdownBody = plateDocToMarkdown(bodyDoc, {
@@ -194,6 +195,9 @@ export function renderHugoMarkdown(
   const markdown = markdownBody.trim().length > 0
     ? frontMatter + "\n\n" + markdownBody
     : frontMatter + "\n";
+  if (article.layout?.trailingWhitespace !== undefined && markdownBody.trim()) {
+    return markdown.trimEnd() + article.layout.trailingWhitespace;
+  }
   return article.layout?.finalNewline === false ? markdown.trimEnd() : markdown;
 }
 

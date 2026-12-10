@@ -103,6 +103,92 @@ Read **this** [link](https://example.com/) and [previous post]({{< relref "blog/
   }
 });
 
+test("preserve imported Markdown through an editor save and metadata change", async ({
+  page,
+  request,
+}) => {
+  const { token } = await createApiToken();
+  await setImportAccess(true);
+  const source = [
+    "+++",
+    'title = """',
+    'An "example" article',
+    '"""',
+    'description = """',
+    'Old "description"',
+    '"""',
+    'date = "2025-02-03"',
+    "draft = false",
+    "+++",
+    "",
+    "*Keep **nested** emphasis* and **two [linked](https://example.org/) [words](https://example.org/two)**.  ",
+    '_Tip_ 2025\\. See https://example.org/ and [more](https://example.org/ "Link title").',
+    "",
+    "  * First",
+    "  * Second",
+    "",
+    "1. One",
+    "2. Two",
+    "",
+    "Code example",
+    "",
+    "    values = [1, 2]",
+    "",
+    "<!-- comment -->Keep **this**.<!-- end -->",
+    "",
+    "| Role | Count |",
+    "| :---- | :---- |",
+    "| **Editor** | 45 |",
+    "",
+    "A note.[^1]",
+    "",
+    "## Notes",
+    "",
+    "[^1]: Footnote.",
+    "",
+    "",
+  ].join("\n");
+  const id =
+    await test.step("import the article with its original syntax", async () => {
+      const response = await request.post(endpoint, {
+        headers: { Authorization: "Bearer " + token },
+        multipart: {
+          sourcePath: "content/blog/formats.md",
+          file: {
+            name: "formats.md",
+            mimeType: "text/markdown",
+            buffer: Buffer.from(source),
+          },
+        },
+      });
+      expect(response.status(), await response.text()).toBe(CREATED);
+      return (await response.json()).documentId;
+    });
+  await test.step("edit a table cell and a multiline field", async () => {
+    await updateHugoMeta(id, { description: 'New "description"' });
+    await page.goto("/d/" + id);
+    const table = page.getByTestId("plate-editor").getByText(/Role \| Count/);
+    await expect(table).toBeVisible();
+    await table.evaluate((el) => {
+      const text = el.firstChild!;
+      const start = text.textContent!.indexOf("45");
+      window.getSelection()!.setBaseAndExtent(text, start, text, start + 2);
+    });
+    const save = page.waitForResponse(
+      (r) =>
+        r.request().method() === "PUT" && r.url().includes("/api/document"),
+    );
+    await page.keyboard.type("6");
+    expect((await save).ok()).toBeTruthy();
+  });
+  const exported = await request.get(
+    "/api/export/hugo/" + id + "?format=markdown",
+  );
+  expect(await exported.text()).toBe(
+    source.replace('Old "description"', 'New "description"').replace("45", "6"),
+  );
+});
+
 test("YAML leaf bundle preserves Markdown and ships its image", async ({
   request,
 }) => {

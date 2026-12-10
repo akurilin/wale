@@ -46,15 +46,6 @@ async function getEditorValue(page: Page): Promise<PlateValue> {
   );
 }
 
-/** Returns the editor's selected text ("" when the caret is collapsed). */
-async function getSelectedEditorText(page: Page): Promise<string> {
-  return page.evaluate(() =>
-    window.waleEditor?.selection
-      ? window.waleEditor.api.string(window.waleEditor.selection)
-      : "",
-  );
-}
-
 test.describe("Inline Comments", () => {
   test.afterEach(async () => {
     await resetTestDatabase();
@@ -674,29 +665,16 @@ test.describe("Inline Comments", () => {
   test("allows drag-selecting commented text starting from the trailing edge of the highlight", async ({
     page,
   }) => {
+    const ending = "Nobody gets hired for keeping things boring.";
+    const paragraph = `Interviewers will even ask you outright about the most complex system you've ever built. ${ending}`;
     const doc = await seedDocument(
-      [
-        {
-          id: "p-1",
-          type: "p",
-          children: [
-            {
-              text: "Interviewers will even ask you outright about the most complex system you've ever built. Nobody gets hired for keeping things boring.",
-            },
-          ],
-        },
-      ],
+      [{ id: "p-1", type: "p", children: [{ text: paragraph }] }],
       "Comment Selection Drag Test",
     );
 
     await page.goto(`/d/${doc.id}`);
     await page.waitForFunction(() => !!window.waleEditor);
-
-    // Comment the entire paragraph just like the screenshot
-    await selectSubstring(
-      page,
-      "Interviewers will even ask you outright about the most complex system you've ever built. Nobody gets hired for keeping things boring.",
-    );
+    await selectSubstring(page, paragraph);
     await page
       .getByTestId("floating-toolbar")
       .getByRole("button", { name: "Comment" })
@@ -708,70 +686,69 @@ test.describe("Inline Comments", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
 
-    // Measure exact coordinates matching the user's 2-line screenshot
-    const info = await page.evaluate(() => {
-      const span = document.querySelector("[data-comment-id]") as HTMLElement;
+    // Measure the actual glyphs since the line breaks depend on the browser's font.
+    const { end, start, nobody, things } = await page.evaluate(() => {
+      const span = document.querySelector("[data-comment-id]")!;
       const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
       const textNode = walker.nextNode() as Text;
-      const text = textNode.textContent ?? "";
-      const rects = Array.from(span.getClientRects()).map((r) => ({
-        left: Math.round(r.left),
-        right: Math.round(r.right),
-        top: Math.round(r.top),
-        bottom: Math.round(r.bottom),
-      }));
-      const rangeOf = (idx: number) => {
-        const r = document.createRange();
-        r.setStart(textNode, idx);
-        r.setEnd(textNode, Math.min(text.length, idx + 1));
-        const b = r.getBoundingClientRect();
-        return { left: b.left, right: b.right, y: (b.top + b.bottom) / 2 };
+      const text = textNode.data;
+      const rangeOf = (index: number) => {
+        const range = document.createRange();
+        range.setStart(textNode, index);
+        range.setEnd(textNode, index + 1);
+        const rect = range.getBoundingClientRect();
+        return { left: rect.left, right: rect.right, y: (rect.top + rect.bottom) / 2 };
       };
       return {
-        rects,
-        endChar: rangeOf(text.length - 1),
-        startChar: rangeOf(0),
-        midLine1: rangeOf(text.indexOf("Nobody")),
-        thingsWord: rangeOf(text.indexOf("things")),
+        end: rangeOf(text.length - 1),
+        start: rangeOf(0),
+        nobody: rangeOf(text.indexOf("Nobody")),
+        things: rangeOf(text.indexOf("things")),
       };
     });
 
-    // Test A: With caret at the very end of the commented text, drag UP-LEFT across all lines to "Interviewers"
-    await page.mouse.click(info.endChar.right + 10, info.endChar.y);
-    await expect.poll(() => getSelectedEditorText(page)).toBe("");
-    await page.mouse.move(info.endChar.right, info.endChar.y);
-    await page.mouse.down();
-    await page.mouse.move(info.startChar.left, info.startChar.y, { steps: 15 });
-    await page.mouse.up();
-    await expect
-      .poll(() => getSelectedEditorText(page))
-      .toBe(
-        "Interviewers will even ask you outright about the most complex system you've ever built. Nobody gets hired for keeping things boring.",
-      );
+    const dragSteps = 15;
+    const pastEnd = end.right + 10;
+    const selection = () =>
+      page.evaluate(() => {
+        const editor = window.waleEditor!;
+        return {
+          browser: window.getSelection()?.toString(),
+          editor: editor.selection && editor.api.string(editor.selection),
+        };
+      });
 
-    // Test B: Drag from the trailing edge UP-RIGHT to "Nobody" on the preceding line
-    await page.mouse.click(info.endChar.right + 10, info.endChar.y);
-    await expect.poll(() => getSelectedEditorText(page)).toBe("");
-    await page.mouse.move(info.endChar.right, info.endChar.y);
-    await page.mouse.down();
-    await page.mouse.move(info.midLine1.left, info.midLine1.y, { steps: 15 });
-    await page.mouse.up();
-    await expect
-      .poll(() => getSelectedEditorText(page))
-      .toBe("Nobody gets hired for keeping things boring.");
+    async function dragBack(
+      fromX: number,
+      toX: number,
+      toY: number,
+      expected: string | RegExp,
+    ) {
+      await page.mouse.click(pastEnd, end.y);
+      await expect.poll(selection).toEqual({ browser: "", editor: "" });
+      await page.mouse.move(fromX, end.y);
+      await page.mouse.down();
+      await page.mouse.move(toX, toY, { steps: dragSteps });
 
-    // Test C: Drag LEFT along the final line of the commented text
-    await page.mouse.click(info.endChar.right + 10, info.endChar.y);
-    await expect.poll(() => getSelectedEditorText(page)).toBe("");
-    await page.mouse.move(info.endChar.right - 2, info.endChar.y);
-    await page.mouse.down();
-    await page.mouse.move(info.thingsWord.left - 2, info.thingsWord.y, {
-      steps: 15,
+      // The final pointer event can precede Slate's selection update. Verify
+      // both endpoints of the gesture, including the result after release.
+      const text = typeof expected === "string" ? expected : expect.stringMatching(expected);
+      const target = { browser: text, editor: text };
+      await expect.poll(selection).toEqual(target);
+      await page.mouse.up();
+      await expect.poll(selection).toEqual(target);
+    }
+
+    await test.step("Drag back to the start of the paragraph", () =>
+      dragBack(end.right, start.left, start.y, paragraph),
+    );
+    await test.step("Drag up to the start of the last sentence", () =>
+      dragBack(end.right, nobody.left, nobody.y, ending),
+    );
+    await test.step("Drag inside the highlight along the final line", () => {
+      const inset = 2;
+      return dragBack(end.right - inset, things.left - inset, things.y, /things boring/);
     });
-    await page.mouse.up();
-    await expect
-      .poll(() => getSelectedEditorText(page))
-      .toContain("things boring");
   });
 });
 

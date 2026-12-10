@@ -1404,7 +1404,7 @@ export function EditorPageClient({
           >
             <FileExplorer
               activeDocId={docId}
-              publicationDate={hugo.value.date}
+              publicationDate={hugo.value.date ?? undefined}
               onSelectDoc={handleSelectDoc}
               onRenameActive={setTitle}
               onBeforeDeleteActive={saveArticle}

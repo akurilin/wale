@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { SessionExpiredError } from "./api";
-import type { HugoMeta, HugoMetaPatch } from "./hugo-meta-schema";
+import { applyHugoMetaPatch, EMPTY_HUGO_META, type HugoMeta, type HugoMetaPatch } from "./hugo-meta-schema";
 
 const UNAUTHORIZED = 401;
 
@@ -12,7 +12,7 @@ const UNAUTHORIZED = 401;
  * overwrites a field the assistant filled in meanwhile. Saves run one at a
  * time; fields committed during a save ride along in the next request.
  */
-export function useHugoMeta(docId: string, initial: HugoMeta = {}) {
+export function useHugoMeta(docId: string, initial: HugoMeta = EMPTY_HUGO_META) {
   const [value, setValue] = useState(initial);
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<HugoMetaPatch>({});
@@ -62,7 +62,7 @@ export function useHugoMeta(docId: string, initial: HugoMeta = {}) {
   const update = useCallback(
     (patch: HugoMetaPatch) => {
       pending.current = { ...pending.current, ...patch };
-      setValue((local) => applyLocal(local, patch));
+      setValue((local) => applyHugoMetaPatch(local, patch));
       void save().catch(() => {
         // Shown inline in the Hugo panel.
       });
@@ -82,19 +82,8 @@ export function useHugoMeta(docId: string, initial: HugoMeta = {}) {
   return { value, update, save, refresh, error };
 }
 
-/** Mirrors the server's patch rules closely enough for display until the save returns. */
-function applyLocal(current: HugoMeta, patch: HugoMetaPatch): HugoMeta {
-  const next: Record<string, unknown> = { ...current };
-  for (const [key, raw] of Object.entries(patch)) {
-    const empty = raw === null || raw === "" || (Array.isArray(raw) && raw.length === 0);
-    if (empty) delete next[key];
-    else next[key] = raw;
-  }
-  return next as HugoMeta;
-}
-
-function pick(value: HugoMeta, keys: HugoMetaPatch): HugoMeta {
+function pick(value: HugoMeta, keys: HugoMetaPatch): Partial<HugoMeta> {
   return Object.fromEntries(
     Object.keys(keys).map((key) => [key, value[key as keyof HugoMeta]]),
-  ) as HugoMeta;
+  ) as Partial<HugoMeta>;
 }

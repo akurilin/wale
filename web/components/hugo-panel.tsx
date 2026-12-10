@@ -134,7 +134,7 @@ export function HugoPanel({
           <input
             type="checkbox"
             name="draft"
-            checked={value.draft ?? true}
+            checked={value.draft}
             onChange={(event) => onUpdate({ draft: event.target.checked })}
             className="size-4 cursor-pointer accent-[#129472]"
           />
@@ -184,7 +184,7 @@ function TextField({
   name: TextFieldName;
   label: string;
   hint: string;
-  value: string | undefined;
+  value: string | null | undefined;
   placeholder?: string;
   maxLength?: number;
   multiline?: boolean;

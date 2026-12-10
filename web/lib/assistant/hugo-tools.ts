@@ -19,7 +19,7 @@ import type { AssistantDocumentHandle } from "./types";
  */
 
 const HUGO_TOOLS_INSTRUCTIONS = [
-  "This article is published to the writer's Hugo blog. Its front matter (description, subtitle, tagline, tags, slug, date, draft) is stored with the article and written into the export; the title comes from the article title. Use read_hugo_metadata to see it and update_hugo_metadata to change it.",
+  "This article is published to the writer's Hugo blog. Its front matter (description, subtitle, tagline, tags, categories, popular, slug, date, draft) is stored with the article and written into the export; the title comes from the article title. Use read_hugo_metadata to see it and update_hugo_metadata to change it.",
   "When asked to fill it in, read the document first and write in the writer's voice: plain, specific, no hype. Follow each field's hint exactly, especially the tagline length. Leave fields the writer already filled alone unless asked to rewrite them. Match the style of existing tags if the writer mentions any.",
   "Do not change slug or date once they are set unless the writer asks: they fix the post's URL and publish date. Only set draft to false when the writer says to publish.",
   "Do not claim a change unless the tool returned ok: true.",
@@ -29,13 +29,7 @@ const HUGO_TOOLS_INSTRUCTIONS = [
 function view(hugo: HugoMeta, title: string, docId: string) {
   return {
     title,
-    description: hugo.description ?? null,
-    subtitle: hugo.subtitle ?? null,
-    tagline: hugo.tagline ?? null,
-    tags: hugo.tags ?? [],
-    draft: hugo.draft ?? true,
-    slug: hugo.slug ?? null,
-    date: hugo.date ?? null,
+    ...hugo,
     exportDefaults: {
       slug: hugo.slug ? undefined : `${slugifyForHugo(title, docId)} (pinned on first export)`,
       date: hugo.date ? undefined : "the time of first export (then pinned)",
@@ -61,7 +55,7 @@ export function buildHugoCapabilities(document: AssistantDocumentHandle) {
   const tools = {
     read_hugo_metadata: tool({
       description:
-        "Read the article's Hugo front matter: description, subtitle, tagline, tags, draft, slug and date, with each field's writing hint.",
+        "Read the article's Hugo front matter: description, subtitle, tagline, tags, categories, popular, draft, slug and date, with each field's writing hint.",
       inputSchema: z.object({}),
       execute: async () =>
         withTitle(document.id, async (title) => ({

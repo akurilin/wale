@@ -1,3 +1,4 @@
+import { updateHugoMeta } from "../lib/document/hugo-meta";
 import fs from "node:fs";
 import path from "node:path";
 import sharp from "sharp";
@@ -882,17 +883,15 @@ test.describe("README Demo Screenshots", () => {
       content: buildHugoArticleDoc(asset.id),
     });
     // Short enough that every field shows in full in the panel.
-    await updateDocumentMeta(doc.id, (meta) => {
-      meta.hugo = {
-        slug: "waxwing-windowpane",
-        date: "2026-12-07",
-        draft: false,
-        description:
-          "How Pale Fire’s first image, a bird fooled by reflected sky, sets up the whole novel.",
-        subtitle: "A close reading of Pale Fire’s first image.",
-        tagline: "One dead bird, a theory of reading",
-        tags: ["nabokov", "pale-fire", "close-reading"],
-      };
+    await updateHugoMeta(doc.id, {
+      slug: "waxwing-windowpane",
+      date: "2026-12-07",
+      draft: false,
+      description:
+        "How Pale Fire’s first image, a bird fooled by reflected sky, sets up the whole novel.",
+      subtitle: "A close reading of Pale Fire’s first image.",
+      tagline: "One dead bird, a theory of reading",
+      tags: ["nabokov", "pale-fire", "close-reading"],
     });
 
     await openDocument(page, doc.id);

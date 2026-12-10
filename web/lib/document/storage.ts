@@ -10,6 +10,8 @@ import {
 } from "@/lib/assistant/chat-session";
 import { getSql } from "@/lib/db/client";
 import { canonicalJsonString } from "./canonical-json";
+import { hugoProjection } from "./hugo-meta";
+import type { HugoMeta } from "./hugo-meta-schema";
 import type { HugoLayout } from "./hugo-front-matter";
 import { type DocumentMeta } from "./envelope";
 import { DocumentNotFoundError } from "./errors";
@@ -357,14 +359,15 @@ export async function readDocumentRecord(id: string): Promise<{
   value: PlateValue;
   revision: string;
   meta: DocumentMeta;
+  hugo: HugoMeta;
   chatSession: PersistedChatSession;
   chatSessions: PersistedChatSessions;
 } | null> {
   const sql = getSql();
   const [row] = await sql<
-    Pick<DocumentRow, "id" | "title" | "doc" | "meta" | "messages">[]
+    (Pick<DocumentRow, "id" | "title" | "doc" | "meta" | "messages"> & { hugo: HugoMeta })[]
   >`
-    select id, title, doc, meta, messages from documents
+    select id, title, doc, meta, messages, ${hugoProjection()} as hugo from documents
     where id = ${id} and deleted_at is null
     limit 1
   `;
@@ -377,6 +380,7 @@ export async function readDocumentRecord(id: string): Promise<{
     value,
     revision: getDocumentRevision(value),
     meta: row.meta,
+    hugo: row.hugo,
     chatSession: getActiveChatSession(chatSessions),
     chatSessions,
   };
@@ -574,8 +578,8 @@ export async function listDocuments(): Promise<ListedDocument[]> {
     hugoSlug: string | null;
   })[]>`
     select id, title, content_modified_at as "modifiedAt", created_at as "createdAt",
-           meta #>> '{hugo,date}' as "publicationDate",
-           meta #>> '{hugo,slug}' as "hugoSlug"
+           hugo_date as "publicationDate",
+           hugo_slug as "hugoSlug"
     from documents
     where deleted_at is null
     order by created_at asc, id asc
@@ -731,6 +735,14 @@ export async function restoreDocumentRevision(
   );
 }
 
+// Preserve the raw backup envelope for existing readers.
+function backupMetadata() {
+  const sql = getSql();
+  return sql`meta || jsonb_build_object('hugo', ${hugoProjection()}) ||
+    case when hugo_layout is null then '{}'::jsonb
+         else jsonb_build_object('hugoLayout', hugo_layout) end`;
+}
+
 export type ExportableDocument = {
   id: string;
   title: string;
@@ -756,7 +768,7 @@ export async function listDocumentsForExport(): Promise<ExportableDocument[]> {
   const docRows = await sql<
     (DocumentRow & { created_at: Date | string; updated_at: Date | string })[]
   >`
-    select id, title, doc, meta, messages, created_at, updated_at
+    select id, title, doc, ${backupMetadata()} as meta, messages, created_at, updated_at
     from documents
     where deleted_at is null
     order by created_at asc, id asc
@@ -828,7 +840,7 @@ export async function readDocumentForBackupExport(
   const [row] = await sql<
     (DocumentRow & { created_at: Date | string; updated_at: Date | string })[]
   >`
-    select id, title, doc, meta, messages, created_at, updated_at
+    select id, title, doc, ${backupMetadata()} as meta, messages, created_at, updated_at
     from documents
     where id = ${id} and deleted_at is null
     limit 1
@@ -890,7 +902,7 @@ export async function readDocumentForHugoExport(id: string): Promise<{
       updated_at: Date | string;
     }[]
   >`
-    select id, title, doc, meta -> 'hugoLayout' as layout, created_at, updated_at
+    select id, title, doc, hugo_layout as layout, created_at, updated_at
     from documents
     where id = ${id} and deleted_at is null
     limit 1
@@ -927,7 +939,7 @@ export async function listArticlesForApi(): Promise<ArticleListing[]> {
       updated_at: Date | string;
     }[]
   >`
-    select id, title, meta #>> '{hugo,slug}' as hugo_slug, updated_at
+    select id, title, hugo_slug, updated_at
     from documents
     where deleted_at is null
     order by updated_at desc, id asc

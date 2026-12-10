@@ -4,7 +4,7 @@ import { expect, test } from "./helpers/test";
 import { E2E_APP_URL } from "./global-setup";
 import { resetTestDatabase } from "./helpers/storage";
 import { createApiToken, rotateApiToken } from "../lib/auth/api-token";
-import { updateHugoMeta } from "../lib/document/hugo-meta";
+import { readHugoMeta, updateHugoMeta } from "../lib/document/hugo-meta";
 
 const CREATED = 201;
 const UNAUTHORIZED = 401;
@@ -88,7 +88,14 @@ Read **this** [link](https://example.com/) and [previous post]({{< relref "blog/
         return documentId;
       });
     await test.step("retain local edits on retry and reject changed sources", async () => {
-      await updateHugoMeta(id, { tags: ["revised"] });
+      expect(await readHugoMeta(id)).toMatchObject({
+        description: null,
+        tags: [],
+        draft: false,
+        popular: false,
+        categories: ["essays"],
+      });
+      await updateHugoMeta(id, { tags: ["revised"], categories: [], popular: null });
       expect(await (await upload(original)).json()).toEqual({
         status: "skipped",
         documentId: id,
@@ -98,7 +105,10 @@ Read **this** [link](https://example.com/) and [previous post]({{< relref "blog/
         "/api/export/hugo/" + id + "?format=markdown",
       );
       expect(await exported.text()).toBe(
-        original.replace("tags = []", 'tags = ["revised"]'),
+        original
+          .replace("tags = []", 'tags = ["revised"]')
+          .replace("popular = false\n", "")
+          .replace('categories = ["essays"]', "categories = []"),
       );
     });
   } finally {

@@ -1,47 +1,76 @@
+import { getSql } from "@/lib/db/client";
+import { DocumentNotFoundError } from "./errors";
 import {
   applyHugoMetaPatch,
   formatHugoDate,
-  normalizeHugoMeta,
   slugifyForHugo,
   type HugoMeta,
   type HugoMetaPatch,
 } from "./hugo-meta-schema";
-import { readDocumentMeta, updateDocumentMeta } from "./storage";
 
 export type FrozenHugoMeta = HugoMeta & { slug: string; date: string };
 
-/** Server-side reads and row-locked edits of an article's Hugo front matter. */
+// Build the same complete object for the editor, API and backup JSON.
+export function hugoProjection() {
+  const sql = getSql();
+  return sql`jsonb_build_object(
+    'slug', hugo_slug, 'date', hugo_date, 'draft', hugo_draft,
+    'description', hugo_description, 'subtitle', hugo_subtitle,
+    'tagline', hugo_tagline, 'tags', hugo_tags,
+    'categories', hugo_categories, 'popular', hugo_popular
+  )`;
+}
+
+export function hugoColumns(hugo: HugoMeta) {
+  return {
+    hugo_slug: hugo.slug,
+    hugo_date: hugo.date,
+    hugo_draft: hugo.draft,
+    hugo_description: hugo.description,
+    hugo_subtitle: hugo.subtitle,
+    hugo_tagline: hugo.tagline,
+    hugo_tags: hugo.tags,
+    hugo_categories: hugo.categories,
+    hugo_popular: hugo.popular,
+  };
+}
 
 export async function readHugoMeta(docId: string): Promise<HugoMeta> {
-  return normalizeHugoMeta((await readDocumentMeta(docId)).hugo);
+  const sql = getSql();
+  const [row] = await sql<{ hugo: HugoMeta }[]>`
+    select ${hugoProjection()} as hugo from documents
+    where id = ${docId} and deleted_at is null
+  `;
+  if (!row) throw new DocumentNotFoundError(docId);
+  return row.hugo;
 }
 
-/**
- * Merges a validated patch under the document's row lock, so the writer
- * editing one field never drops a field the assistant just filled in.
- */
-export async function updateHugoMeta(
+// Read under the row lock so panel edits, assistant patches and first exports
+// all merge with the latest version of the article.
+async function editHugoMeta<T extends HugoMeta>(
   docId: string,
-  patch: HugoMetaPatch,
-): Promise<HugoMeta> {
-  let saved: HugoMeta = {};
-  await updateDocumentMeta(docId, (meta) => {
-    saved = applyHugoMetaPatch(normalizeHugoMeta(meta.hugo), patch);
-    meta.hugo = saved;
+  edit: (current: HugoMeta) => T,
+): Promise<T> {
+  return getSql().begin(async (tx) => {
+    const [row] = await tx<{ hugo: HugoMeta }[]>`
+      select ${hugoProjection()} as hugo from documents
+      where id = ${docId} and deleted_at is null for update
+    `;
+    if (!row) throw new DocumentNotFoundError(docId);
+    const saved = edit(row.hugo);
+    await tx`
+      update documents set ${tx(hugoColumns(saved))}, updated_at = now()
+      where id = ${docId}
+    `;
+    return saved;
   });
-  return saved;
 }
 
-/**
- * Pins the slug and date the first time an article is exported, so later
- * exports overwrite the same `content/blog/<slug>/` folder with the same
- * date even after the title changes. Returns the meta the export should use.
- *
- * Slugs are not checked for uniqueness across articles, on purpose: two
- * articles only collide if their titles slugify the same (e.g. "What's
- * Next?" and "Whats Next"), and article titles are deliberately never
- * repeated. We discussed it and accept that risk rather than add a check.
- */
+export function updateHugoMeta(docId: string, patch: HugoMetaPatch) {
+  return editHugoMeta(docId, (current) => applyHugoMetaPatch(current, patch));
+}
+
+/** Pin the slug and date once so repeated exports keep the same URL and date. */
 export async function freezeHugoIdentity(
   docId: string,
   { title, timeZone }: { title: string; timeZone: string | undefined },
@@ -50,15 +79,9 @@ export async function freezeHugoIdentity(
   if (current.slug && current.date) {
     return { ...current, slug: current.slug, date: current.date };
   }
-  let saved!: FrozenHugoMeta;
-  await updateDocumentMeta(docId, (meta) => {
-    const hugo = normalizeHugoMeta(meta.hugo);
-    saved = {
-      ...hugo,
-      slug: hugo.slug ?? slugifyForHugo(title, docId),
-      date: hugo.date ?? formatHugoDate(new Date(), timeZone),
-    };
-    meta.hugo = saved;
-  });
-  return saved;
+  return editHugoMeta(docId, (hugo) => ({
+    ...hugo,
+    slug: hugo.slug ?? slugifyForHugo(title, docId),
+    date: hugo.date ?? formatHugoDate(new Date(), timeZone),
+  }));
 }

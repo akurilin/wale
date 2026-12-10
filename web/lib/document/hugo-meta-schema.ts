@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /**
  * Client-safe shape, limits and helpers for an article's Hugo front matter,
- * stored as `documents.meta.hugo`. Field hints mirror the comments in
+ * stored in the article columns on `documents`. Field hints mirror the comments in
  * `~/code/hugosite/archetypes/blog.md` so the UI, the assistant and the
  * export all describe the same thing.
  *
@@ -11,15 +11,27 @@ import { z } from "zod";
  * bump its publish date.
  */
 export type HugoMeta = {
-  slug?: string;
-  /** Hugo date: `YYYY-MM-DD` or ISO 8601 with offset, e.g. `2026-12-08T21:30:00-05:00`. */
-  date?: string;
-  /** Unset means draft, like the archetype. */
-  draft?: boolean;
-  description?: string;
-  subtitle?: string;
-  tagline?: string;
-  tags?: string[];
+  slug: string | null;
+  date: string | null;
+  draft: boolean;
+  description: string | null;
+  subtitle: string | null;
+  tagline: string | null;
+  tags: string[] | null;
+  categories: string[] | null;
+  popular: boolean | null;
+};
+
+export const EMPTY_HUGO_META: HugoMeta = {
+  slug: null,
+  date: null,
+  draft: true,
+  description: null,
+  subtitle: null,
+  tagline: null,
+  tags: null,
+  categories: null,
+  popular: null,
 };
 
 export const HUGO_TAGLINE_MAX = 40;
@@ -34,6 +46,8 @@ export const HUGO_FIELD_HINTS = {
   subtitle: "Blog list and post page. One sentence saying what the post covers.",
   tagline: `Homepage grid. ${HUGO_TAGLINE_MAX} characters max, one line. Add detail; don't repeat the title.`,
   tags: "Lowercase topic tags.",
+  categories: "Hugo categories in display order.",
+  popular: "Whether the article is featured as popular.",
   slug: "Folder and URL path under /blog/. Lowercase letters, digits and dashes.",
   date: "Publish date, e.g. 2026-12-08 or 2026-12-08T09:00:00-05:00.",
 } as const;
@@ -81,6 +95,8 @@ export const hugoMetaPatchSchema = z
       .nullable()
       .optional()
       .describe(HUGO_FIELD_HINTS.tagline),
+    categories: z.array(z.string().trim().min(1)).nullable().optional().describe(HUGO_FIELD_HINTS.categories),
+    popular: z.boolean().nullable().optional().describe(HUGO_FIELD_HINTS.popular),
     tags: z
       .array(z.string().trim().min(1).max(HUGO_TAG_MAX))
       .nullable()
@@ -91,34 +107,19 @@ export const hugoMetaPatchSchema = z
 
 export type HugoMetaPatch = z.input<typeof hugoMetaPatchSchema>;
 
-/** Applies a validated patch: empty values delete the field. Tags are deduplicated. */
+/** Omitted keys keep their value. Explicit null clears a field and [] is an empty list. */
 export function applyHugoMetaPatch(current: HugoMeta, patch: HugoMetaPatch): HugoMeta {
-  const next: HugoMeta = { ...current };
-  const textKeys = ["slug", "date", "description", "subtitle", "tagline"] as const;
-  for (const key of textKeys) {
-    if (!(key in patch)) continue;
-    const value = patch[key]?.trim();
-    if (value) next[key] = value;
-    else delete next[key];
+  const next = { ...current };
+  for (const key of ["slug", "date", "description", "subtitle", "tagline"] as const) {
+    if (patch[key] !== undefined) next[key] = patch[key]?.trim() || null;
   }
   if (patch.draft !== undefined) next.draft = patch.draft;
-  if ("tags" in patch) {
-    const tags = [...new Set((patch.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
-    if (patch.tags) next.tags = tags;
-    else delete next.tags;
+  if (patch.popular !== undefined) next.popular = patch.popular;
+  if (patch.categories !== undefined) next.categories = patch.categories;
+  if (patch.tags !== undefined) {
+    next.tags = patch.tags === null ? null : [...new Set(patch.tags)];
   }
   return next;
-}
-
-/** Drops anything that isn't a well-formed field (older or hand-edited rows). */
-export function normalizeHugoMeta(value: unknown): HugoMeta {
-  if (!value || typeof value !== "object") return {};
-  const parsed = hugoMetaPatchSchema.safeParse(
-    Object.fromEntries(
-      Object.entries(value).filter(([key]) => key in hugoMetaPatchSchema.shape),
-    ),
-  );
-  return parsed.success ? applyHugoMetaPatch({}, parsed.data) : {};
 }
 
 /**

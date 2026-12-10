@@ -34,17 +34,19 @@ export function buildHugoFrontMatter({
   title: string;
   hugo: HugoMeta & { date: string };
 }): string {
-  const str = (value: string | undefined) => `"${escapeTomlString(value ?? "")}"`;
+  const str = (value: string | null) => `"${escapeTomlString(value ?? "")}"`;
   const tags = (hugo.tags ?? []).map(str).join(", ");
   return [
     "+++",
     `title = ${str(title.trim() || "Untitled")}`,
     `date = ${str(hugo.date)}`,
-    `draft = ${hugo.draft ?? true}`,
+    `draft = ${hugo.draft}`,
     `description = ${str(hugo.description)}`,
     `subtitle = ${str(hugo.subtitle)}`,
     `tagline = ${str(hugo.tagline)}`,
     `tags = [${tags}]`,
+    ...(hugo.categories === null ? [] : [`categories = [${hugo.categories.map(str).join(", ")}]`]),
+    ...(hugo.popular === null ? [] : [`popular = ${hugo.popular}`]),
     "+++",
   ].join("\n");
 }

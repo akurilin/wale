@@ -9,6 +9,7 @@ import { MAX_IMAGE_UPLOAD_BYTES } from "@/lib/assets/types";
 import { getSql } from "@/lib/db/client";
 import { renderHugoMarkdown } from "./hugo-export";
 import { HugoImportError, parseHugoSource } from "./hugo-front-matter";
+import { hugoColumns } from "./hugo-meta";
 import { parseHugoReference } from "./hugo-reference";
 import { parseMarkdownToPlate } from "./markdown-to-plate";
 import { isValidPlateDocumentInput, normalizeDocument } from "./plate-doc";
@@ -145,7 +146,7 @@ export async function importHugo(
       { id: string; source_path: string; source_hash: string }[]
     >`
       select id, source_path, source_hash from documents
-      where deleted_at is null and (source_path = ${sourcePath} or meta #>> '{hugo,slug}' = ${hugo.slug})
+      where deleted_at is null and (source_path = ${sourcePath} or hugo_slug = ${hugo.slug})
       order by source_path = ${sourcePath} desc nulls last limit 1
     `;
     if (existing) {
@@ -156,12 +157,19 @@ export async function importHugo(
     if (dryRun) return { status: "would_create", documentId: null };
 
     // A failed image insert rolls back the article and its other assets too.
-    const meta = { usage: {}, hugo, hugoLayout: layout };
+    const timestamp = tx`coalesce(${modifiedAt}::timestamptz, now())`;
     const [created] = await tx`
-      insert into documents (id, title, doc, meta, source_path, source_hash, updated_at, content_modified_at)
-      values (${id}, ${title}, ${tx.json(doc as never)}, ${tx.json(meta as never)},
-              ${sourcePath}, ${hash}, coalesce(${modifiedAt}::timestamptz, now()),
-              coalesce(${modifiedAt}::timestamptz, now()))
+      insert into documents ${tx({
+        id,
+        title,
+        doc: tx.json(doc as never),
+        ...hugoColumns(hugo),
+        hugo_layout: tx.json(layout),
+        source_path: sourcePath,
+        source_hash: hash,
+        updated_at: timestamp,
+        content_modified_at: timestamp,
+      })}
       on conflict (source_path) where deleted_at is null do nothing returning id
     `;
     if (!created) return { status: "conflict", documentId: null };

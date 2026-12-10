@@ -1,3 +1,4 @@
+import { readHugoMeta } from "../lib/document/hugo-meta";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -7,7 +8,6 @@ import { E2E_APP_URL } from "./global-setup";
 import {
   createParagraphDocument,
   readStoredDocument,
-  readStoredDocumentMeta,
   resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
@@ -536,7 +536,7 @@ test.describe("Images & Hugo Export", () => {
       await panel.getByLabel("Subtitle").fill("Written by hand.");
       await panel.getByLabel("Subtitle").press("Enter");
       await expect
-        .poll(async () => (await readStoredDocumentMeta(doc.id)).hugo?.subtitle)
+        .poll(async () => (await readHugoMeta(doc.id)).subtitle)
         .toBe("Written by hand.");
     });
 

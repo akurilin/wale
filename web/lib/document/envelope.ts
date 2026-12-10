@@ -1,5 +1,4 @@
 import type { AssistantModelTier } from "@/lib/assistant/model-ids";
-import type { HugoMeta } from "./hugo-meta-schema";
 
 /**
  * Per-model usage accumulator stored with each document. `costUsd` is the
@@ -50,7 +49,7 @@ export type Checklist = {
 
 /**
  * Metadata stored beside the Plate document in the `documents.meta` column:
- * assistant settings, usage, the article checklist and Hugo front matter.
+ * assistant settings, usage and the article checklist.
  */
 export type DocumentMeta = {
   usage: Record<string, ModelUsage>;
@@ -58,5 +57,4 @@ export type DocumentMeta = {
   selectedModel?: string;
   selectedModelTier?: AssistantModelTier;
   checklist?: Checklist;
-  hugo?: HugoMeta;
 };

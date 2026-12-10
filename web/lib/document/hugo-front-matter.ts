@@ -3,7 +3,8 @@ import { parse as parseYaml } from "yaml";
 import { z } from "zod";
 import {
   hugoMetaPatchSchema,
-  normalizeHugoMeta,
+  applyHugoMetaPatch,
+  EMPTY_HUGO_META,
   type HugoMeta,
 } from "./hugo-meta-schema";
 
@@ -27,6 +28,8 @@ const fields = [
   "subtitle",
   "tagline",
   "tags",
+  "categories",
+  "popular",
   "slug",
 ] as const;
 const importSchema = hugoMetaPatchSchema.extend({
@@ -74,7 +77,7 @@ export function parseHugoSource(source: string, pathSlug: string) {
     );
   }
   const { title, slug, date, ...rest } = result.data;
-  const hugo = { ...normalizeHugoMeta(rest), date, slug };
+  const hugo = { ...applyHugoMetaPatch(EMPTY_HUGO_META, rest), date, slug };
   const seen = new Set<Field>();
   const lines: HugoLayout["lines"] = [];
   const headerLines = header.split("\n");
@@ -127,7 +130,7 @@ export function renderImportedHeader(
   function render(field: Field, multiline = false): string[] {
     pending.delete(field);
     const value = values[field];
-    if (value === undefined) return [];
+    if (value === null) return [];
     if (multiline && typeof value === "string") {
       const text = JSON.stringify(value)
         .slice(1, -1)

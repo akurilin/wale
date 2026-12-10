@@ -1,12 +1,16 @@
 import { NextResponse } from "next/server";
 import { withReadAuth } from "@/lib/auth/server";
 import { createStreamingZipStream } from "@/lib/document/export-zip";
-import { generateHugoBundleZipEntries } from "@/lib/document/hugo-export";
+import { extractAssetIdsFromDoc } from "@/lib/assets/storage";
+import { generateHugoBundleZipEntries, renderHugoMarkdown } from "@/lib/document/hugo-export";
 import { freezeHugoIdentity } from "@/lib/document/hugo-meta";
 import {
   isValidDocumentId,
   readDocumentForHugoExport,
 } from "@/lib/document/storage";
+
+const BAD_REQUEST = 400;
+const CONFLICT = 409;
 
 export const runtime = "nodejs";
 
@@ -41,19 +45,30 @@ export const GET = withReadAuth(async (req: Request, context: RouteContext) => {
       );
     }
 
-    const timeZone = new URL(req.url).searchParams.get("tz") ?? undefined;
+    const params = new URL(req.url).searchParams;
+    const format = params.get("format") ?? "bundle";
+    if (format !== "bundle" && format !== "markdown") {
+      return NextResponse.json({ error: "Expected bundle or markdown." }, { status: BAD_REQUEST });
+    }
+    if (format === "markdown" && extractAssetIdsFromDoc(article.doc).size) {
+      return NextResponse.json({ error: "Download the bundle to include images." }, { status: CONFLICT });
+    }
+    const timeZone = params.get("tz") ?? undefined;
     const hugo = await freezeHugoIdentity(docId, {
       title: article.title,
       timeZone,
     });
-    const stream = createStreamingZipStream(
-      generateHugoBundleZipEntries({
-        id: article.id,
-        title: article.title,
-        doc: article.doc,
-        hugo,
-      }),
-    );
+    const document = { ...article, hugo };
+    if (format === "markdown") {
+      return new Response(renderHugoMarkdown(document), {
+        headers: {
+          "Content-Type": "text/markdown; charset=utf-8",
+          "Content-Disposition": `attachment; filename="${hugo.slug}.md"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+    const stream = createStreamingZipStream(generateHugoBundleZipEntries(document));
 
     return new Response(stream, {
       status: 200,

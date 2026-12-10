@@ -28,8 +28,8 @@ const TOKEN_ENV_VAR = "WALE_API_TOKEN";
 function buildAgentInstructions(appUrl: string): string {
   return `## Wale (where articles are written)
 
-Articles are drafted in Wale. To pull the latest version of one, use its
-download API with \`Authorization: Bearer $${TOKEN_ENV_VAR}\`. The token is
+Articles are drafted in Wale. To download or import an article, use its
+article API with \`Authorization: Bearer $${TOKEN_ENV_VAR}\`. The token is
 in this repo's \`.env\`, which shells don't load on their own, so load it in
 the same command. The OpenAPI spec lists every call and how to unpack the
 result:
@@ -86,10 +86,16 @@ export function ApiTokenSection({
   const hydrated = useSyncExternalStore(noopSubscribe, () => true, () => false);
 
   // POST creates the first token (or returns the existing one); PUT rotates.
-  const saveToken = async (method: "POST" | "PUT") => {
+  const saveToken = async (method: "POST" | "PUT" | "PATCH") => {
     setState("working");
     try {
-      const res = await fetch(API_TOKEN_ENDPOINT, { method });
+      const res = await fetch(API_TOKEN_ENDPOINT, {
+        method,
+        ...(method === "PATCH" && {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ allowImport: !apiToken?.allowImport }),
+        }),
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = (await res.json()) as { apiToken: ApiTokenInfo };
       setApiToken(body.apiToken);
@@ -213,6 +219,16 @@ export function ApiTokenSection({
                 copy it by hand.
               </p>
             )}
+
+            <label className="mt-4 flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={apiToken.allowImport}
+                disabled={state === "working"}
+                onChange={() => void saveToken("PATCH")}
+              />
+              Allow this token to import new Hugo articles
+            </label>
 
             {/* Empty line box before hydration keeps the card from jumping. */}
             <p className="mt-3 min-h-[1lh] text-[11px] text-muted-foreground">

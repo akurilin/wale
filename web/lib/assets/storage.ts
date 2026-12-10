@@ -1,3 +1,4 @@
+import type { TransactionSql } from "postgres";
 import { randomBytes } from "node:crypto";
 import { getSql } from "@/lib/db/client";
 import {
@@ -50,8 +51,14 @@ function generateAssetId(): string {
  * Content-addressed by `sha256` so duplicate uploads share one blob row.
  */
 class PostgresAssetStorage implements AssetStorage {
+  constructor(private readonly transaction?: TransactionSql) {}
+
+  private get sql() {
+    return this.transaction ?? getSql();
+  }
+
   async put(sha256: string, data: Uint8Array): Promise<void> {
-    const sql = getSql();
+    const sql = this.sql;
     const buf = Buffer.from(data);
     await sql`
       insert into asset_blobs (sha256, data, byte_size)
@@ -61,7 +68,7 @@ class PostgresAssetStorage implements AssetStorage {
   }
 
   async get(sha256: string): Promise<Uint8Array | null> {
-    const sql = getSql();
+    const sql = this.sql;
     const [row] = await sql<{ data: Buffer | Uint8Array }[]>`
       select data from asset_blobs where sha256 = ${sha256} limit 1
     `;
@@ -70,12 +77,12 @@ class PostgresAssetStorage implements AssetStorage {
   }
 
   async delete(sha256: string): Promise<void> {
-    const sql = getSql();
+    const sql = this.sql;
     await sql`delete from asset_blobs where sha256 = ${sha256}`;
   }
 
   async getTotalBytes(): Promise<number> {
-    const sql = getSql();
+    const sql = this.sql;
     const [row] = await sql<{ total: string | number | null }[]>`
       select coalesce(sum(byte_size), 0) as total from asset_blobs
     `;
@@ -96,26 +103,38 @@ export async function createImageAsset({
   rawBytes: Uint8Array;
   originalFilename?: string | null;
 }): Promise<AssetMetadata> {
+  const image = await prepareImageAsset(rawBytes, originalFilename);
+  return getSql().begin(tx => saveImageAsset(tx, image));
+}
+
+// Bundles validate and serialize with the final asset IDs before writing any rows.
+export async function prepareImageAsset(rawBytes: Uint8Array, originalFilename?: string | null) {
   const processed = await processUploadedImage(rawBytes);
   const filename = sanitizeAssetFilename(originalFilename, processed.extension);
 
-  const sql = getSql();
+  return { id: generateAssetId(), filename, processed };
+}
+
+export async function saveImageAsset(
+  sql: TransactionSql,
+  { id, filename, processed }: Awaited<ReturnType<typeof prepareImageAsset>>,
+): Promise<AssetMetadata> {
+  const storage = new PostgresAssetStorage(sql);
   const [existingBlob] = await sql<{ sha256: string }[]>`
     select sha256 from asset_blobs where sha256 = ${processed.sha256} limit 1
   `;
 
   if (!existingBlob) {
-    const totalBytes = await assetStorage.getTotalBytes();
+    const totalBytes = await storage.getTotalBytes();
     if (totalBytes + processed.byteSize > MAX_WORKSPACE_ASSET_BYTES) {
       throw new ImageUploadError(
         "Workspace image storage limit reached. Please contact your administrator or upgrade storage.",
         507,
       );
     }
-    await assetStorage.put(processed.sha256, processed.data);
+    await storage.put(processed.sha256, processed.data);
   }
 
-  const id = generateAssetId();
   const [row] = await sql<AssetRow[]>`
     insert into assets (id, filename, mime_type, byte_size, width, height, sha256)
     values (

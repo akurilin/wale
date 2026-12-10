@@ -52,7 +52,10 @@ function isApiTokenRead(request: NextRequest): boolean {
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
-  if (!isAllowedMutationOrigin(request)) {
+  // CLI imports use bearer auth exclusively. Cookie writes still require Origin.
+  const tokenImport = pathname === "/api/import/hugo" &&
+    request.method === "POST" && readBearerApiToken(request) !== null;
+  if (!tokenImport && !isAllowedMutationOrigin(request)) {
     return NextResponse.json(
       { error: "Forbidden origin." },
       { status: 403, headers: { "cache-control": "no-store" } },
@@ -78,10 +81,8 @@ export function proxy(request: NextRequest) {
     return response;
   }
 
-  // Agents holding the personal API token reach the read-only download
-  // routes without a cookie. Only the token's shape is checked here; the
-  // route's `withReadAuth` checks it against Postgres.
-  if (isApiTokenRead(request)) {
+  // The route verifies the token and its permissions against Postgres.
+  if (tokenImport || isApiTokenRead(request)) {
     const response = NextResponse.next();
     response.headers.set("cache-control", "private, no-store");
     return response;

@@ -267,7 +267,13 @@ function collectDefinitions(
  * syntax, and reports whether any actual Markdown formatting was detected so
  * plain-text pastes without Markdown syntax preserve native editor behavior.
  */
-export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
+export function parseMarkdownToPlate(
+  markdown: string,
+  bundle?: {
+    imageIds: ReadonlyMap<string, string>;
+    references: ReadonlyMap<string, { url: string; shortcode: string }>;
+  },
+): MarkdownParseResult {
   const normalized = markdown.replace(/\r\n?/g, "\n");
   if (normalized.trim().length === 0) {
     return { nodes: [], hasFormatting: false };
@@ -291,7 +297,8 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
     marks: LeafMarks,
   ): InlineNode[] {
     const childInline = convertPhrasing(childrenNodes, marks);
-    const safeUrl = rawUrl ? normalizeLinkUrl(rawUrl) : null;
+    const reference = rawUrl ? bundle?.references.get(rawUrl) : undefined;
+    const safeUrl = reference?.url ?? (rawUrl ? normalizeLinkUrl(rawUrl) : null);
 
     if (!safeUrl) {
       return childInline;
@@ -304,6 +311,7 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
       {
         type: KEYS.link,
         url: safeUrl,
+        ...(reference && { hugoReference: reference }),
         children: hasLabel ? linkLeaves : [makeLeaf(safeUrl, marks)],
       },
     ];
@@ -687,6 +695,19 @@ export function parseMarkdownToPlate(markdown: string): MarkdownParseResult {
           break;
         }
         case "paragraph": {
+          // Imported page bundles supply persisted images for standalone blocks.
+          const first = node.children[0];
+          if (first?.type === "image" && node.children.length === 1 && bundle?.imageIds.has(first.url)) {
+            blocks.push({
+              type: "img",
+              assetId: bundle.imageIds.get(first.url),
+              alt: first.alt ?? "",
+              caption: first.title ?? "",
+              children: [{ text: "" }],
+            });
+            markFormatted();
+            break;
+          }
           blocks.push({
             type: KEYS.p,
             children: convertPhrasing(node.children),

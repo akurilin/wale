@@ -10,6 +10,7 @@ import {
 } from "@/lib/assistant/chat-session";
 import { getSql } from "@/lib/db/client";
 import { canonicalJsonString } from "./canonical-json";
+import type { HugoLayout } from "./hugo-front-matter";
 import { type DocumentMeta } from "./envelope";
 import { DocumentNotFoundError } from "./errors";
 import {
@@ -852,6 +853,7 @@ export async function readDocumentForBackupExport(
 
 /** Loads only the publishing fields of a single active document for Hugo export. */
 export async function readDocumentForHugoExport(id: string): Promise<{
+  layout: HugoLayout | null;
   id: string;
   title: string;
   doc: PlateValue;
@@ -864,11 +866,12 @@ export async function readDocumentForHugoExport(id: string): Promise<{
       id: string;
       title: string;
       doc: unknown;
+      layout: HugoLayout | null;
       created_at: Date | string;
       updated_at: Date | string;
     }[]
   >`
-    select id, title, doc, created_at, updated_at
+    select id, title, doc, meta -> 'hugoLayout' as layout, created_at, updated_at
     from documents
     where id = ${id} and deleted_at is null
     limit 1
@@ -879,6 +882,7 @@ export async function readDocumentForHugoExport(id: string): Promise<{
     id: row.id,
     title: row.title,
     doc: normalizeDocument(row.doc),
+    layout: row.layout,
     createdAt: toIsoString(row.created_at),
     updatedAt: toIsoString(row.updated_at),
   };

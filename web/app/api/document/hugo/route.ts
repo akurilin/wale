@@ -26,7 +26,7 @@ export const GET = withAuth(async (req: NextRequest) => {
   }
 });
 
-/** Saves only the fields in the body; `""`, `[]` or `null` clears one. */
+/** Saves only the fields in the body; `""` or `null` clears one. */
 export const PATCH = withAuth(async (req: NextRequest) => {
   const id = req.nextUrl.searchParams.get("id");
   const patch = hugoMetaPatchSchema.safeParse(await req.json().catch(() => null));

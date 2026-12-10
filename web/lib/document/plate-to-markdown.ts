@@ -186,7 +186,12 @@ function renderInline(nodes: PlateNode[] | undefined): string {
             label.length - trailing.length,
           );
           if (!trimmed) return label;
-          return `${leading}[${trimmed}](${rawUrl})${trailing}`;
+          // Editing a link target supersedes its imported Hugo reference.
+          const ref = node.hugoReference;
+          const destination = ref && typeof ref === "object" &&
+            "url" in ref && ref.url === rawUrl && "shortcode" in ref &&
+            typeof ref.shortcode === "string" ? ref.shortcode : rawUrl;
+          return `${leading}[${trimmed}](${destination})${trailing}`;
         }
       }
       if ("children" in node && Array.isArray(node.children)) {

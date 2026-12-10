@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { createApiToken, rotateApiToken } from "@/lib/auth/api-token";
+import {
+  createApiToken,
+  rotateApiToken,
+  setImportAccess,
+} from "@/lib/auth/api-token";
 import { withAuth } from "@/lib/auth/server";
 
 /**
@@ -32,4 +36,25 @@ export const PUT = withAuth(async () => {
       { status: 500 },
     );
   }
+});
+
+const BAD_REQUEST = 400;
+const NOT_FOUND = 404;
+
+export const PATCH = withAuth(async (req) => {
+  const body = await req.json().catch(() => null);
+  if (typeof body?.allowImport !== "boolean") {
+    return NextResponse.json(
+      { error: "Expected allowImport." },
+      { status: BAD_REQUEST },
+    );
+  }
+  const apiToken = await setImportAccess(body.allowImport);
+  if (!apiToken) {
+    return NextResponse.json(
+      { error: "Generate a token first." },
+      { status: NOT_FOUND },
+    );
+  }
+  return NextResponse.json({ apiToken });
 });

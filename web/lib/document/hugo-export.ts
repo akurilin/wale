@@ -6,6 +6,7 @@ import {
 import type { AssetMetadata } from "@/lib/assets/types";
 import type { ZipEntryInput } from "./export-zip";
 import { getFootnotes, legacyFootnoteReplacements } from "./footnotes";
+import { renderImportedHeader, type HugoLayout } from "./hugo-front-matter";
 import type { FrozenHugoMeta } from "./hugo-meta";
 import type { HugoMeta } from "./hugo-meta-schema";
 import { getNodeText, isTextLeaf, type PlateValue } from "./plate-doc";
@@ -159,12 +160,42 @@ function prepareHugoFootnotes(doc: PlateValue): PlateValue {
 }
 
 export type HugoExportDoc = {
+  layout?: HugoLayout | null;
   id: string;
   title: string;
   doc: PlateValue;
   /** Stored front matter with `slug` and `date` already frozen by the caller. */
   hugo: FrozenHugoMeta;
 };
+
+/** Both download formats and import validation use this exact serializer. */
+export function renderHugoMarkdown(
+  article: HugoExportDoc,
+  filenameByAssetId = new Map<string, string>(),
+): string {
+  const bodyDoc = prepareHugoFootnotes(
+    stripDuplicateLeadingTitle(article.doc, article.title),
+  );
+  const markdownBody = plateDocToMarkdown(bodyDoc, {
+    resolveImage: (img) => {
+      const filename = filenameByAssetId.get(img.assetId);
+      if (!filename) return null;
+      return {
+        src: filename,
+        alt: img.alt,
+        title: img.caption.trim() || undefined,
+      };
+    },
+  });
+
+  const frontMatter = article.layout
+    ? renderImportedHeader(article.layout, article.title, article.hugo)
+    : buildHugoFrontMatter(article);
+  const markdown = markdownBody.trim().length > 0
+    ? frontMatter + "\n\n" + markdownBody
+    : frontMatter + "\n";
+  return article.layout?.finalNewline === false ? markdown.trimEnd() : markdown;
+}
 
 /**
  * Generates streaming ZIP entries for a self-contained Hugo Leaf Bundle:
@@ -185,30 +216,7 @@ export async function* generateHugoBundleZipEntries(
     metadataMap,
   );
 
-  const bodyDoc = prepareHugoFootnotes(
-    stripDuplicateLeadingTitle(article.doc, article.title),
-  );
-  const markdownBody = plateDocToMarkdown(bodyDoc, {
-    resolveImage: (img) => {
-      const filename = filenameByAssetId.get(img.assetId);
-      if (!filename) return null;
-      return {
-        src: filename,
-        alt: img.alt,
-        title: img.caption.trim() || undefined,
-      };
-    },
-  });
-
-  const frontMatter = buildHugoFrontMatter({
-    title: article.title,
-    hugo: article.hugo,
-  });
-  const indexMd =
-    markdownBody.trim().length > 0
-      ? `${frontMatter}\n\n${markdownBody}`
-      : `${frontMatter}\n`;
-
+  const indexMd = renderHugoMarkdown(article, filenameByAssetId);
   yield {
     name: `${slug}/index.md`,
     content: indexMd,

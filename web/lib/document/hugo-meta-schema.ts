@@ -25,7 +25,9 @@ export type HugoMeta = {
 export const HUGO_TAGLINE_MAX = 40;
 const HUGO_TEXT_MAX = 500;
 const HUGO_TAG_MAX = 40;
-const HUGO_SLUG_MAX = 60;
+// Keep generated names short, but accept longer existing blog paths.
+const GENERATED_SLUG_MAX = 60;
+const HUGO_SLUG_MAX = 255;
 
 export const HUGO_FIELD_HINTS = {
   description: "Search results and link previews. One or two sentences.",
@@ -48,7 +50,7 @@ export function isValidHugoDate(value: string): boolean {
 }
 
 /**
- * Partial update. A field set to `""`, `[]` or `null` is cleared (unset),
+ * Partial update. A field set to `""` or `null` is cleared (unset),
  * so the export falls back to its default for it.
  */
 export const hugoMetaPatchSchema = z
@@ -102,7 +104,7 @@ export function applyHugoMetaPatch(current: HugoMeta, patch: HugoMetaPatch): Hug
   if (patch.draft !== undefined) next.draft = patch.draft;
   if ("tags" in patch) {
     const tags = [...new Set((patch.tags ?? []).map((tag) => tag.trim()).filter(Boolean))];
-    if (tags.length) next.tags = tags;
+    if (patch.tags) next.tags = tags;
     else delete next.tags;
   }
   return next;
@@ -134,7 +136,7 @@ export function slugifyForHugo(title: string, fallbackId: string): string {
     .replace(APOSTROPHES_RE, "")
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, HUGO_SLUG_MAX)
+    .slice(0, GENERATED_SLUG_MAX)
     .replace(/-+$/, "");
   if (slug.length > 0) return slug;
   const safeFallback = fallbackId.replace(/[^a-zA-Z0-9]/g, "").toLowerCase();

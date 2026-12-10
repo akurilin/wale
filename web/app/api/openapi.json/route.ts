@@ -7,8 +7,7 @@ import { getAppUrl } from "@/lib/auth/session";
  * can reach, so an agent in another repo (say, the Hugo site) reads one spec
  * instead of guessing or digging through Wale's source.
  *
- * Keep it in step with `API_TOKEN_PATH_RE` in `lib/auth/session.ts`: every
- * path there is described here, and nothing else is.
+ * Keep this in step with the bearer routes in the proxy.
  */
 function buildSpec(appUrl: string) {
   const errorResponse = (description: string) => ({
@@ -18,24 +17,82 @@ function buildSpec(appUrl: string) {
     },
   });
 
+  const importResponse = {
+    "application/json": {
+      schema: {
+        type: "object",
+        required: ["status", "documentId"],
+        properties: {
+          status: { enum: ["would_create", "created", "skipped", "conflict"] },
+          documentId: { type: ["string", "null"] },
+        },
+      },
+    },
+  };
+
   return {
     openapi: "3.1.0",
     info: {
       title: "Wale article API",
       version: "1",
       description:
-        "Download access to articles written in Wale; nothing here edits " +
-        "an article. Typical flow: list articles, pick one by title or " +
-        "hugoSlug, download its Hugo leaf bundle ZIP, and unzip it into the " +
-        "Hugo site's content/blog/ folder (the ZIP's top-level folder is the " +
-        "slug, holding index.md and its images). To refresh an article, " +
-        "delete content/blog/<slug>/ first, so images removed in Wale don't " +
-        "linger. If two articles share a hugoSlug, stop and ask: their " +
-        "bundles would overwrite each other.",
+        "List articles and download Hugo files. The owner can enable create-only imports in Settings. " +
+        "Run a dry run per source file first. Fix validation failures in the source repo.",
     },
     servers: [{ url: appUrl }],
     security: [{ apiToken: [] }],
     paths: {
+      "/api/import/hugo": {
+        post: {
+          operationId: "importHugo",
+          summary: "Create one article from Markdown or a Hugo leaf bundle",
+          description:
+            "Requires import access. Use TOML or YAML with an explicit title, date and draft. " +
+            "Provide the path of the Markdown file even for ZIP uploads. A ZIP contains <slug>/index.md " +
+            "and its referenced images. Imports must reproduce the Markdown byte for byte. " +
+            "An identical retry skips the file. A changed source or existing slug returns a conflict.",
+          requestBody: {
+            required: true,
+            content: {
+              "multipart/form-data": {
+                schema: {
+                  type: "object",
+                  required: ["file", "sourcePath"],
+                  properties: {
+                    file: { type: "string", format: "binary" },
+                    sourcePath: {
+                      type: "string",
+                      description:
+                        "content/blog/<slug>.md or content/blog/<slug>/index.md",
+                    },
+                    modifiedAt: {
+                      type: "string",
+                      format: "date-time",
+                      description: "Last Git modification time",
+                    },
+                    dryRun: { type: "boolean", default: false },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            "200": {
+              description: "would_create or skipped",
+              content: importResponse,
+            },
+            "201": { description: "created", content: importResponse },
+            "400": errorResponse("Malformed upload"),
+            "401": errorResponse("Invalid token"),
+            "403": errorResponse("Imports disabled or missing bearer"),
+            "409": {
+              description: "Source or slug conflict",
+              content: importResponse,
+            },
+            "422": errorResponse("Invalid source or non-identical round trip"),
+          },
+        },
+      },
       "/api/articles": {
         get: {
           operationId: "listArticles",
@@ -65,9 +122,9 @@ function buildSpec(appUrl: string) {
       "/api/export/hugo/{id}": {
         get: {
           operationId: "downloadHugoBundle",
-          summary: "Download an article's latest version as a Hugo leaf bundle",
+          summary: "Download the latest Hugo bundle or Markdown file",
           description:
-            "Returns a ZIP containing `<slug>/index.md` (TOML front matter " +
+            "Returns a ZIP containing `<slug>/index.md` (front matter " +
             "plus Markdown) and the article's images. The first download pins " +
             "the slug and post date, so later downloads keep the same folder " +
             "and date even if the title changes.",
@@ -78,6 +135,17 @@ function buildSpec(appUrl: string) {
               required: true,
               description: "Article id from listArticles",
               schema: { type: "string" },
+            },
+            {
+              name: "format",
+              in: "query",
+              description:
+                "Use markdown for a standalone file, bundle for articles with images.",
+              schema: {
+                type: "string",
+                enum: ["bundle", "markdown"],
+                default: "bundle",
+              },
             },
             {
               name: "tz",
@@ -93,11 +161,12 @@ function buildSpec(appUrl: string) {
           responses: {
             "200": {
               description: "Hugo leaf bundle",
-              content: { "application/zip": {} },
+              content: { "application/zip": {}, "text/markdown": {} },
             },
             "400": errorResponse("Malformed article id"),
             "401": errorResponse("Missing or invalid token"),
             "404": errorResponse("No such article"),
+            "409": errorResponse("Images require a bundle"),
           },
         },
       },
@@ -148,4 +217,6 @@ function buildSpec(appUrl: string) {
   };
 }
 
-export const GET = withReadAuth(async () => NextResponse.json(buildSpec(getAppUrl())));
+export const GET = withReadAuth(async () =>
+  NextResponse.json(buildSpec(getAppUrl())),
+);

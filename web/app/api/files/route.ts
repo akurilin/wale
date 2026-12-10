@@ -9,7 +9,7 @@ import {
 import { DocumentNotFoundError } from "@/lib/document/errors";
 import { NextResponse } from "next/server";
 
-/** Returns all documents (`{ id, title }`). */
+/** Lists documents and the timestamps used by the sidebar. */
 export const GET = withAuth(async () => {
   try {
     const files = await listDocuments();

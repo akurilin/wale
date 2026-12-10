@@ -67,6 +67,33 @@ test.describe("File Explorer", () => {
     await expect(explorer.getByText("On Writing Well — Draft 2")).toBeVisible();
   });
 
+  test("orders by article edits and remembers the selected sort", async ({ page }) => {
+    const older = await seedDocument(createParagraphDocument("Original"), "Alpha");
+    await seedDocument(createParagraphDocument("Recent"), "Zulu");
+    await page.goto(`/d/${older.id}`);
+    const explorer = page.getByTestId("file-explorer");
+    const order = explorer.getByLabel("Sort documents");
+    const first = explorer.locator("[data-doc-id]").first();
+
+    await test.step("sort by title and persist across reload", async () => {
+      await expect(first).toContainText("Zulu");
+      await order.selectOption({ label: "Title A–Z" });
+      await expect(first).toContainText("Alpha");
+      await page.reload();
+      await expect(order).toHaveValue("title");
+      await expect(first).toContainText("Alpha");
+    });
+
+    await test.step("move a saved edit to the top", async () => {
+      await order.selectOption({ label: "Last modified" });
+      await expect(first).toContainText("Zulu");
+      await page.waitForFunction(() => !!window.waleEditor);
+      await page.getByTestId("plate-editor").click();
+      await page.keyboard.type("Updated");
+      await expect(first).toContainText("Alpha");
+    });
+  });
+
   test("reports failed deletes and lets the user retry", async ({ page }) => {
     const d1 = await seedDocument(createParagraphDocument("Keep"), "Keep Me");
     const d2 = await seedDocument(createParagraphDocument("Drop"), "Drop Me");

@@ -57,6 +57,12 @@ export type DocumentSummary = {
   title: string;
 };
 
+export type ListedDocument = DocumentSummary & {
+  modifiedAt: string;
+  createdAt: string;
+  publicationDate: string | null;
+};
+
 type DocumentRow = {
   id: string;
   title: string;
@@ -201,10 +207,6 @@ async function maybeRecordRevision(
     reason: RevisionReason;
   },
 ): Promise<void> {
-  if (canonicalJsonString(previousDoc) === canonicalJsonString(nextDoc)) {
-    return;
-  }
-
   const prevText = getNodeText(previousDoc);
   const nextText = getNodeText(nextDoc);
   const prevLen = prevText.length;
@@ -513,6 +515,8 @@ export async function withLockedDocument<T>(
 
     if (nextDoc) {
       const normalized = normalizeDocument(nextDoc);
+      // Re-saving the same content shouldn't change sidebar order.
+      if (canonicalJsonString(doc) === canonicalJsonString(normalized)) return result;
       await maybeRecordRevision(tx, {
         documentId: id,
         title: row.title,
@@ -522,7 +526,8 @@ export async function withLockedDocument<T>(
       });
       await tx`
         update documents
-        set doc = ${tx.json(normalized as never)}, updated_at = now()
+        set doc = ${tx.json(normalized as never)}, updated_at = now(),
+            content_modified_at = now()
         where id = ${id} and deleted_at is null
       `;
     }
@@ -559,13 +564,24 @@ export async function updateDocumentMeta(
 }
 
 /** Returns every active document's ID and title in creation order. */
-export async function listDocuments(): Promise<DocumentSummary[]> {
+export async function listDocuments(): Promise<ListedDocument[]> {
   const sql = getSql();
-  return sql<DocumentSummary[]>`
-    select id, title from documents
+  const rows = await sql<(DocumentSummary & {
+    modifiedAt: Date;
+    createdAt: Date;
+    publicationDate: string | null;
+  })[]>`
+    select id, title, content_modified_at as "modifiedAt", created_at as "createdAt",
+           meta #>> '{hugo,date}' as "publicationDate"
+    from documents
     where deleted_at is null
     order by created_at asc, id asc
   `;
+  return rows.map(row => ({
+    ...row,
+    modifiedAt: toIsoString(row.modifiedAt),
+    createdAt: toIsoString(row.createdAt),
+  }));
 }
 
 /** Updates a document's human-readable title without changing its ID. */
@@ -577,7 +593,7 @@ export async function renameDocument(
   const cleanTitle = normalizeTitle(newTitle);
   const [row] = await sql<DocumentSummary[]>`
     update documents
-    set title = ${cleanTitle}, updated_at = now()
+    set title = ${cleanTitle}, updated_at = now(), content_modified_at = now()
     where id = ${id} and deleted_at is null
     returning id, title
   `;

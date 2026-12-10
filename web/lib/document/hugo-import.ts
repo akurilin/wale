@@ -157,9 +157,10 @@ export async function importHugo(
     // A failed image insert rolls back the article and its other assets too.
     const meta = { usage: {}, hugo, hugoLayout: layout };
     const [created] = await tx`
-      insert into documents (id, title, doc, meta, source_path, source_hash, updated_at)
+      insert into documents (id, title, doc, meta, source_path, source_hash, updated_at, content_modified_at)
       values (${id}, ${title}, ${tx.json(doc as never)}, ${tx.json(meta as never)},
-              ${sourcePath}, ${hash}, coalesce(${modifiedAt}::timestamptz, now()))
+              ${sourcePath}, ${hash}, coalesce(${modifiedAt}::timestamptz, now()),
+              coalesce(${modifiedAt}::timestamptz, now()))
       on conflict (source_path) where deleted_at is null do nothing returning id
     `;
     if (!created) return { status: "conflict", documentId: null };

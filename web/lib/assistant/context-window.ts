@@ -559,11 +559,13 @@ function applyTier1PruningPass({
   oldTurnCutoffIndex,
   referencedUrls,
   pruneCurrentTurnEarlierSteps,
+  preserveEdits = false,
 }: {
   messages: ReadonlyArray<ModelMessage>;
   oldTurnCutoffIndex: number;
   referencedUrls: ReadonlySet<string>;
   pruneCurrentTurnEarlierSteps: boolean;
+  preserveEdits?: boolean;
 }): { messages: ModelMessage[]; prunedCount: number } {
   let latestReadDocument: ToolResultLocator | null = null;
   let latestReadComments: ToolResultLocator | null = null;
@@ -629,7 +631,7 @@ function applyTier1PruningPass({
       }
 
       let replacement: ToolResultPart | null = null;
-      if (part.toolName === "edit_document") {
+      if (!preserveEdits && part.toolName === "edit_document") {
         replacement = stubEditDocument(part, jsonValue);
       } else if (part.toolName === "read_webpage") {
         replacement = stubReadWebpage(part, jsonValue, referencedUrls);
@@ -658,6 +660,8 @@ function applyTier1PruningPass({
   return { messages: nextMessages, prunedCount };
 }
 
+export type PruningPolicy = "current" | "append-only" | "selective";
+
 export type PruneContextResult = {
   messages: ModelMessage[];
   prunedCount: number;
@@ -680,13 +684,28 @@ export function pruneModelMessagesForContext({
   tools,
   limits,
   aggressive = false,
+  policy = "current",
 }: {
   messages: ReadonlyArray<ModelMessage>;
   instructions?: string;
   tools?: ToolSet;
   limits: ModelContextLimits;
   aggressive?: boolean;
+  policy?: PruningPolicy;
 }): PruneContextResult {
+  // Compare retention policies only with headroom. Under pressure all arms
+  // use the same production safeguards, including mid-turn escalation.
+  if (!aggressive && policy !== "current") {
+    const estimatedPromptTokens = estimatePromptTokens({ messages, instructions, tools });
+    if (estimatedPromptTokens <= limits.usableInputTokens * PRESSURE_PRUNE_RATIO) {
+      if (policy === "append-only") {
+        return { messages: [...messages], prunedCount: 0, estimatedPromptTokens, changed: false };
+      }
+    } else {
+      policy = "current";
+    }
+  }
+
   const userTurnIndices: number[] = [];
   for (let i = 0; i < messages.length; i++) {
     if (messages[i].role === "user") {
@@ -714,6 +733,7 @@ export function pruneModelMessagesForContext({
     oldTurnCutoffIndex: initialCutoffIndex,
     referencedUrls,
     pruneCurrentTurnEarlierSteps: aggressive,
+    preserveEdits: !aggressive && policy === "selective",
   });
 
   let estimated = estimatePromptTokens({
@@ -771,11 +791,13 @@ export function createPrepareStepPruner<TOOLS extends ToolSet>({
   tools,
   initialInstructions,
   enableAnthropicCacheBreakpoints = false,
+  policy,
 }: {
   limits: ModelContextLimits;
   tools: TOOLS | undefined;
   initialInstructions: string;
   enableAnthropicCacheBreakpoints?: boolean;
+  policy?: PruningPolicy;
 }) {
   let previousEstimatedTokens = 0;
 
@@ -812,6 +834,7 @@ export function createPrepareStepPruner<TOOLS extends ToolSet>({
       tools,
       limits,
       aggressive: false,
+      policy,
     });
 
     let calibratedTokens = Math.ceil(

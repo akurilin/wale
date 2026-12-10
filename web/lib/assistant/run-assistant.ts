@@ -1,3 +1,4 @@
+import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
 import { convertToModelMessages, isStepCount, streamText } from "ai";
 import { readDocumentMeta } from "@/lib/document/storage";
 import { readAppSettings } from "@/lib/settings/storage";
@@ -12,10 +13,11 @@ import {
   createPrepareStepPruner,
   isAnthropicModelId,
   pruneModelMessagesForContext,
+  type PruningPolicy,
 } from "./context-window";
 import { buildDocumentCapabilities } from "./document-tools";
 import { resolveAssistantModel, resolveAssistantModelId } from "./model";
-import { getModelContextLimits } from "./model-catalog";
+import { getModelContextLimits, type ModelContextLimits } from "./model-catalog";
 import {
   type AssistantModelTier,
   DEFAULT_MODEL_TIER,
@@ -40,6 +42,20 @@ import type { AssistantRequest } from "./types";
  * usage ledger).
  */
 export async function runAssistant(request: AssistantRequest) {
+  return streamText(await prepareAssistantCall(request));
+}
+
+// Share the exact prompt and tool loop with the benchmark. Policy and limits
+// are internal options, never fields in the public assistant request.
+export async function prepareAssistantCall(
+  request: AssistantRequest,
+  options: {
+    policy?: PruningPolicy;
+    limits?: ModelContextLimits;
+    provider?: OpenRouterProvider;
+  } = {},
+) {
+  const { policy } = options;
   const rawMessages = await convertToModelMessages(request.messages);
   const documentCapabilities = request.document
     ? buildDocumentCapabilities(request.document)
@@ -99,13 +115,14 @@ export async function runAssistant(request: AssistantRequest) {
     requestedModel: request.model,
     selectedModel,
   });
-  const limits = await getModelContextLimits(modelId);
+  const limits = options.limits ?? (await getModelContextLimits(modelId));
   const reasoningEffort = limits.supportsReasoningEffort
     ? getReasoningEffortForTier(tier)
     : undefined;
   const { model } = resolveAssistantModel({
     requestedModel: modelId,
     reasoningEffort,
+    provider: options.provider,
   });
   const instructionsText = buildChatSystemPrompt({
     modelId,
@@ -129,6 +146,7 @@ export async function runAssistant(request: AssistantRequest) {
   // projection while leaving persisted chat history untouched.
   const pruned = pruneModelMessagesForContext({
     messages: messagesWithRequestContext,
+    policy,
     instructions: instructionsText,
     tools,
     limits,
@@ -142,7 +160,7 @@ export async function runAssistant(request: AssistantRequest) {
     ? applyAnthropicCacheBreakpoints(pruned.messages)
     : pruned.messages;
 
-  return streamText({
+  return {
     model,
     messages: preparedMessages,
     instructions,
@@ -158,6 +176,7 @@ export async function runAssistant(request: AssistantRequest) {
           limits,
           tools,
           initialInstructions: instructionsText,
+          policy,
           enableAnthropicCacheBreakpoints: enableAnthropicCache,
         })
       : undefined,
@@ -165,5 +184,5 @@ export async function runAssistant(request: AssistantRequest) {
       document: request.document,
       modelId,
     }),
-  });
+  };
 }

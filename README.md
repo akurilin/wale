@@ -117,7 +117,32 @@ make dev            # Start local dev server (use NO_OPEN=1 to skip opening brow
 make stop           # Stop the local dev server
 make build          # Typecheck and build for production
 make test           # Run Playwright E2E smoke tests against isolated wale_test DB
+make bench-cache    # Check assistant prompt caching locally, free of charge
 make screenshots    # Regenerate README screenshots from deterministic demo data
 ```
 
 > **Note on tests & demo screenshots:** Create a disposable local database named `wale_test` once (`createdb -O wale wale_test`). Both `make test` and `make screenshots` run against `wale_test` (never your real workspace) and clean up after themselves.
+
+### Comparing assistant cache costs
+
+Run from the repo root with local `wale_test` available. The benchmark creates and migrates its own temporary schema, seeds a fresh synthetic essay for each session, and drops the schema when finished. The benchmark never connects to a deployed Wale server.
+
+```bash
+make bench-cache                            # Offline inspection only
+make bench-cache LIVE=1 RUNS=3                # Paid, back-to-back turns
+make bench-cache LIVE=1 RUNS=3 COLD=1         # Paid, fresh prefix each turn
+```
+
+Paid runs require `OPENROUTER_API_KEY` in `web/.env`. They use the Fast tier by default. `MODEL=deep` selects the more expensive Deep model. `BUDGET_USD=5` is the default per invocation. The runner checks cumulative reported spend before each request and stops on missing cost. The last request can take it over budget.
+
+All three policies share Wale's sidebar prompt, tool definitions, context limits and emergency pruning. Web research is disabled. **Current** uses the production policy in this checkout. **Append-only** retains all history until context pressure. **Selective** keeps edit results while still replacing older document and comment reads. These options are internal to the benchmark.
+
+The [scenario](web/scripts/cache/scenario.ts) makes six surgical replacements and asks a question about the edited text. Turn six exercises the first scheduled pruning of older edits. Each stage runs every policy, with a random starting order that rotates across repetitions.
+
+1. **Inspect** checks the SDK's outgoing cache markers and counts changes to previous messages. Scripted responses exercise the real database tools without contacting OpenRouter.
+2. **Replay** measures the cost of the same 19 requests per policy. It scripts a read and edit on every editing turn. Provider replies are capped at 16 tokens and discarded. Compare `inputUSD` to isolate prompt costs.
+3. **Edit** lets the model choose its own tools and generate full replies. Compare `perSuccessUSD` including failed attempts, reasoning and output. Every turn checks the full draft text, and the final answer must identify the updated key. A mismatch exits nonzero.
+
+Paid requests pin Anthropic via OpenRouter. A unique system prefix separates sessions. `COLD=1` changes that prefix between turns to mimic expiration while retaining within-turn reuse. Neither regime measures actual user pause frequency.
+
+The command prints the results directory under `/tmp/wale/cache-*`. Each stage has a JSON summary. `sessions.json` holds individual runs and `steps.jsonl` records request usage, provider, tool calls and the first changed message index (`-1` means the prior prefix survived). Rewrites exclude the artificial cold prefix. Costs and time to first text are averages, counts are totals, and cache percentage is cached input divided by total input. A negative delta means lower average billed cost than current. Check successful sessions and failed edits before interpreting savings.

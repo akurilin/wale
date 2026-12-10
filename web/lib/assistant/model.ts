@@ -54,10 +54,12 @@ export function resolveAssistantModel({
   requestedModel,
   selectedModel,
   reasoningEffort,
+  provider = openrouter,
 }: {
   requestedModel?: string;
   selectedModel?: string;
   reasoningEffort?: AssistantReasoningEffort;
+  provider?: typeof openrouter;
 } = {}) {
   const modelId = resolveAssistantModelId({ requestedModel, selectedModel });
   if (useMockAssistantModel) {
@@ -69,7 +71,7 @@ export function resolveAssistantModel({
 
   return {
     modelId,
-    model: openrouter(modelId, {
+    model: provider(modelId, {
       usage: { include: true },
       ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
     }),

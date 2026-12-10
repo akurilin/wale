@@ -59,3 +59,7 @@ test-ui: ## Open Playwright interactive test runner
 
 screenshots: ## Regenerate README demo screenshots using isolated wale_test data
 	$(WEB) npm run screenshots
+
+.PHONY: bench-cache
+bench-cache: ## Inspect cache prefixes locally, or compare billed sessions with LIVE=1
+	$(WEB) node --env-file-if-exists=.env scripts/bench-cache.mjs

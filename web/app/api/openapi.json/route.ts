@@ -36,7 +36,7 @@ function buildSpec(appUrl: string) {
       title: "Wale article API",
       version: "1",
       description:
-        "List articles and download Hugo files. The owner can enable create-only imports in Settings. " +
+        "List and download articles and import new Hugo articles without overwriting existing ones. " +
         "Run a dry run per source file first. Fix validation failures in the source repo.",
     },
     servers: [{ url: appUrl }],
@@ -47,7 +47,7 @@ function buildSpec(appUrl: string) {
           operationId: "importHugo",
           summary: "Create one article from Markdown or a Hugo leaf bundle",
           description:
-            "Requires import access. Use TOML or YAML with an explicit title, date and draft. " +
+            "Use TOML or YAML with an explicit title, date and draft. " +
             "Provide the path of the Markdown file even for ZIP uploads. A ZIP contains <slug>/index.md " +
             "and its referenced images. Imports must reproduce the Markdown byte for byte. " +
             "An identical retry skips the file. A changed source or existing slug returns a conflict.",
@@ -84,7 +84,7 @@ function buildSpec(appUrl: string) {
             "201": { description: "created", content: importResponse },
             "400": errorResponse("Malformed upload"),
             "401": errorResponse("Invalid token"),
-            "403": errorResponse("Imports disabled or missing bearer"),
+            "403": errorResponse("Missing bearer on a cross-origin request"),
             "409": {
               description: "Source or slug conflict",
               content: importResponse,

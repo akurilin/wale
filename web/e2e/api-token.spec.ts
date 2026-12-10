@@ -74,7 +74,7 @@ test.describe("Personal API token", () => {
         expect(bundle.status()).toBe(OK);
         expect(bundle.headers()["content-type"]).toContain("application/zip");
 
-        // The token is scoped to those downloads: nothing else in the app.
+        // The token is scoped to article downloads and imports.
         expect((await asAgent(firstToken, "/api/files")).status()).toBe(
           UNAUTHORIZED,
         );

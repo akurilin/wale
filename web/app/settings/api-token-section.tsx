@@ -60,7 +60,7 @@ function formatWhen(iso: string): string {
 
 /**
  * Settings card for the personal API token an agent uses to list articles and
- * download Hugo bundles. Generate, copy, rotate. Rotating asks once more
+ * download or import Hugo bundles. Generate, copy, rotate. Rotating asks once more
  * because it locks out whatever agent holds the current token.
  */
 export function ApiTokenSection({
@@ -86,16 +86,10 @@ export function ApiTokenSection({
   const hydrated = useSyncExternalStore(noopSubscribe, () => true, () => false);
 
   // POST creates the first token (or returns the existing one); PUT rotates.
-  const saveToken = async (method: "POST" | "PUT" | "PATCH") => {
+  const saveToken = async (method: "POST" | "PUT") => {
     setState("working");
     try {
-      const res = await fetch(API_TOKEN_ENDPOINT, {
-        method,
-        ...(method === "PATCH" && {
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ allowImport: !apiToken?.allowImport }),
-        }),
-      });
+      const res = await fetch(API_TOKEN_ENDPOINT, { method });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const body = (await res.json()) as { apiToken: ApiTokenInfo };
       setApiToken(body.apiToken);
@@ -134,10 +128,9 @@ export function ApiTokenSection({
         API Token
       </h2>
       <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-        Lets an agent list your articles and download their Hugo bundles,
-        e.g. from your Hugo site&apos;s repo. It can&apos;t edit articles,
-        though an article&apos;s first download pins its Hugo slug and date,
-        same as exporting it here.
+        Lets an agent list and download articles and import new Hugo articles.
+        It can’t overwrite existing articles. The first download pins the
+        article’s Hugo slug and date.
       </p>
 
       <div
@@ -219,16 +212,6 @@ export function ApiTokenSection({
                 copy it by hand.
               </p>
             )}
-
-            <label className="mt-4 flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={apiToken.allowImport}
-                disabled={state === "working"}
-                onChange={() => void saveToken("PATCH")}
-              />
-              Allow this token to import new Hugo articles
-            </label>
 
             {/* Empty line box before hydration keeps the card from jumping. */}
             <p className="mt-3 min-h-[1lh] text-[11px] text-muted-foreground">

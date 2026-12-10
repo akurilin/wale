@@ -8,14 +8,12 @@ import {
 
 /** What Settings shows about the personal API token. */
 export type ApiTokenInfo = {
-  allowImport: boolean;
   token: string;
   createdAt: string;
   lastUsedAt: string | null;
 };
 
 type ApiTokenRow = {
-  allow_import: boolean;
   token_salt: string;
   created_at: Date;
   last_used_at: Date | null;
@@ -23,7 +21,6 @@ type ApiTokenRow = {
 
 function toInfo(row: ApiTokenRow): ApiTokenInfo {
   return {
-    allowImport: row.allow_import,
     token: buildApiToken(row.token_salt),
     createdAt: row.created_at.toISOString(),
     lastUsedAt: row.last_used_at?.toISOString() ?? null,
@@ -34,7 +31,7 @@ function toInfo(row: ApiTokenRow): ApiTokenInfo {
 export async function readApiToken(): Promise<ApiTokenInfo | null> {
   const sql = getSql();
   const [row] = await sql<ApiTokenRow[]>`
-    select token_salt, allow_import, created_at, last_used_at from api_token
+    select token_salt, created_at, last_used_at from api_token
   `;
   return row ? toInfo(row) : null;
 }
@@ -68,9 +65,8 @@ export async function rotateApiToken(): Promise<ApiTokenInfo> {
     on conflict (singleton) do update
     set token_salt = excluded.token_salt,
         created_at = now(),
-        allow_import = false,
         last_used_at = null
-    returning token_salt, allow_import, created_at, last_used_at
+    returning token_salt, created_at, last_used_at
   `;
   return toInfo(row);
 }
@@ -81,19 +77,19 @@ export async function rotateApiToken(): Promise<ApiTokenInfo> {
  */
 export async function verifyApiTokenRequest(
   req: Request,
-): Promise<{ allowImport: boolean } | null> {
+): Promise<boolean> {
   const presented = readBearerApiToken(req);
-  if (!presented) return null;
+  if (!presented) return false;
 
   const sql = getSql();
-  const [row] = await sql<Pick<ApiTokenRow, "token_salt" | "allow_import">[]>`
-    select token_salt, allow_import from api_token
+  const [row] = await sql<Pick<ApiTokenRow, "token_salt">[]>`
+    select token_salt from api_token
   `;
   if (
     !row ||
     !timingSafeStringEqual(presented, buildApiToken(row.token_salt))
   ) {
-    return null;
+    return false;
   }
 
   // Match the salt, so a request racing a rotation can't mark the new,
@@ -102,14 +98,5 @@ export async function verifyApiTokenRequest(
     update api_token set last_used_at = now()
     where token_salt = ${row.token_salt}
   `;
-  return { allowImport: row.allow_import };
-}
-
-export async function setImportAccess(allowed: boolean) {
-  const sql = getSql();
-  const [row] = await sql<ApiTokenRow[]>`
-    update api_token set allow_import = ${allowed}
-    returning token_salt, allow_import, created_at, last_used_at
-  `;
-  return row ? toInfo(row) : null;
+  return true;
 }

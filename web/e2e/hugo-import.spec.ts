@@ -3,11 +3,11 @@ import sharp from "sharp";
 import { expect, test } from "./helpers/test";
 import { E2E_APP_URL } from "./global-setup";
 import { resetTestDatabase } from "./helpers/storage";
-import { createApiToken, setImportAccess } from "../lib/auth/api-token";
+import { createApiToken, rotateApiToken } from "../lib/auth/api-token";
 import { updateHugoMeta } from "../lib/document/hugo-meta";
 
 const CREATED = 201;
-const FORBIDDEN = 403;
+const UNAUTHORIZED = 401;
 const CONFLICT = 409;
 const INVALID = 422;
 const endpoint = "/api/import/hugo";
@@ -22,7 +22,8 @@ test.afterEach(async () => {
 test("agent imports editable Markdown once and exports identical bytes", async ({
   playwright,
 }) => {
-  const { token } = await createApiToken();
+  const { token: oldToken } = await createApiToken();
+  const { token } = await rotateApiToken();
   const agent = await playwright.request.newContext({
     baseURL: E2E_APP_URL,
     extraHTTPHeaders: { Authorization: "Bearer " + token },
@@ -56,9 +57,11 @@ Read **this** [link](https://example.com/) and [previous post]({{< relref "blog/
       },
     });
   try {
-    await test.step("require opt-in and reject lossy conversions before writing", async () => {
-      expect((await upload(original)).status()).toBe(FORBIDDEN);
-      await setImportAccess(true);
+    await test.step("reject invalid tokens and lossy conversions before writing", async () => {
+      const invalid = await agent.post(endpoint, {
+        headers: { Authorization: "Bearer " + oldToken },
+      });
+      expect(invalid.status()).toBe(UNAUTHORIZED);
       expect(
         (await upload(original.replace("draft = false", ""))).status(),
       ).toBe(INVALID);
@@ -108,7 +111,6 @@ test("preserve imported Markdown through an editor save and metadata change", as
   request,
 }) => {
   const { token } = await createApiToken();
-  await setImportAccess(true);
   const source = [
     "+++",
     'title = """',
@@ -193,7 +195,6 @@ test("YAML leaf bundle preserves Markdown and ships its image", async ({
   request,
 }) => {
   const { token } = await createApiToken();
-  await setImportAccess(true);
   const source = Buffer.from(`---
 title: "A picture"
 date: 2025-02-03
@@ -244,7 +245,6 @@ test("missing Hugo references remain exportable and resolve when the target arri
   request,
 }) => {
   const { token } = await createApiToken();
-  await setImportAccess(true);
   const upload = async (slug: string, title: string, body: string) => {
     const markdown = `+++
 title = "${title}"

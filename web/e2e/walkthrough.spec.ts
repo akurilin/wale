@@ -1,3 +1,4 @@
+import { waitForUiSettled } from "./helpers/ui";
 import { test, expect } from "./helpers/test";
 import { resetTestDatabase, seedDocument } from "./helpers/storage";
 
@@ -28,6 +29,14 @@ test("walk through a draft, ask about a step and replay after editing", async ({
   );
   const player = page.getByRole("complementary", { name: "Walkthrough" });
   const editor = page.getByTestId("plate-editor");
+  const canvas = page.getByTestId("editor-canvas");
+  const startingParagraph = editor.locator('[data-block-id="paragraph16"]');
+  const paragraphOffset = () =>
+    startingParagraph.evaluate((el) => {
+      const canvas = el.closest('[data-testid="editor-canvas"]')!;
+      return el.getBoundingClientRect().top - canvas.getBoundingClientRect().top;
+    });
+  let startOffset: number;
   const highlights = editor.locator("[data-walkthrough]");
   const button = (name: string) =>
     page.getByRole("button", { name, exact: true });
@@ -38,10 +47,17 @@ test("walk through a draft, ask about a step and replay after editing", async ({
       .getByLabel("Message input")
       .fill("Walk me through this argument");
     await page.getByLabel("Send message").click();
+    await expect(button("Step by step")).toBeEnabled();
+    await startingParagraph.evaluate((el) => el.scrollIntoView({ block: "start" }));
+    // Start partway through a paragraph to catch a jump to its first line.
+    await canvas.evaluate((el) => el.scrollBy(0, 12));
+    startOffset = await paragraphOffset();
+    expect(startOffset).toBeLessThan(0);
     await button("Step by step").click();
     await expect(player).toContainText("Step 1 of 3");
     await expect(editor).not.toHaveAttribute("contenteditable", "true");
     await expect(highlights).toHaveText(opening);
+    await expect(highlights).toBeInViewport();
     await button("Next step").click();
     await expect(highlights).toHaveText([opening, ending]);
     await expect(highlights.last()).toBeInViewport();
@@ -61,6 +77,9 @@ test("walk through a draft, ask about a step and replay after editing", async ({
     await button("Resume").click();
     await button("Pause").click();
     await button("Exit walkthrough").click();
+    await waitForUiSettled(page);
+    // The phone wraps lines differently. The paragraph should still be at the top.
+    expect(Math.abs((await paragraphOffset()) - startOffset)).toBeLessThanOrEqual(1);
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(highlights).toHaveCount(0);
     await expect(editor).toHaveAttribute("contenteditable", "true");
@@ -97,6 +116,7 @@ test("walk through a draft, ask about a step and replay after editing", async ({
     await expect(button("Autoplay")).toBeDisabled();
     await page.keyboard.press("ControlOrMeta+z");
     await expect(button("Autoplay")).toBeEnabled();
+    const start = await canvas.evaluate(el => el.scrollTop);
     await button("Autoplay").click();
     await expect(highlights).toHaveText(opening);
     await page.getByLabel("Playback speed").selectOption("1.5");
@@ -105,5 +125,7 @@ test("walk through a draft, ask about a step and replay after editing", async ({
     await button("Next step").click();
     await expect(highlights).toHaveCount(0);
     await button("Finish walkthrough").click();
+    await waitForUiSettled(page);
+    expect(await canvas.evaluate(el => el.scrollTop)).toBe(start);
   });
 });

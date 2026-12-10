@@ -108,9 +108,9 @@ function findBlockById(container: HTMLElement, blockId: string): HTMLElement | n
   return null;
 }
 
-function captureScrollPosition(container: HTMLElement): SavedScrollPosition | null {
+function captureScrollPosition(container: HTMLElement): SavedScrollPosition {
   const scrollTop = Math.round(container.scrollTop);
-  if (scrollTop <= 0) return null;
+  if (scrollTop <= 0) return { scrollTop: 0, updatedAt: Date.now() };
 
   const containerRect = container.getBoundingClientRect();
   const blocks = container.querySelectorAll<HTMLElement>("[data-block-id]");
@@ -176,6 +176,7 @@ export function useScrollMemory({
   const pendingRestoreRef = useRef<SavedScrollPosition | null | undefined>(
     undefined,
   );
+  const returnPositionRef = useRef<SavedScrollPosition | null>(null);
   const restoredRef = useRef(false);
   const dirtyRef = useRef(false);
   const clearedRef = useRef(false);
@@ -188,7 +189,7 @@ export function useScrollMemory({
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
       }
-      if (!restoredRef.current || clearedRef.current) return;
+      if (!restoredRef.current || clearedRef.current || returnPositionRef.current) return;
       if (!force && !dirtyRef.current) return;
       const container = containerRef.current;
       // Detached elements report scrollTop === 0; never overwrite saved scroll
@@ -199,6 +200,30 @@ export function useScrollMemory({
     },
     [containerRef, docId],
   );
+
+  // A walkthrough borrows the canvas. Keep its jumps out of scroll memory,
+  // including when the reader reloads or closes the tab during playback.
+  const suspendScrollMemory = useCallback(() => {
+    const container = containerRef.current;
+    if (!container || returnPositionRef.current) return;
+    const position = captureScrollPosition(container);
+    returnPositionRef.current = position;
+    saveScrollPosition(docId, position);
+  }, [containerRef, docId]);
+
+  const resumeScrollMemory = useCallback(() => {
+    const position = returnPositionRef.current;
+    const container = containerRef.current;
+    if (!position || !container) return;
+    returnPositionRef.current = null;
+    applySavedScrollPosition(container, position);
+    // Chromium can deliver one last smooth-scroll delta after the layout
+    // changes. Re-anchor on that frame to keep the original offset.
+    const frame = requestAnimationFrame(() => {
+      applySavedScrollPosition(container, position);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [containerRef]);
 
   const clear = useCallback(() => {
     clearedRef.current = true;
@@ -240,7 +265,7 @@ export function useScrollMemory({
     if (!container) return;
 
     const onScroll = () => {
-      if (!restoredRef.current || clearedRef.current) return;
+      if (!restoredRef.current || clearedRef.current || returnPositionRef.current) return;
 
       const currentTop = Math.round(container.scrollTop);
       if (
@@ -290,5 +315,10 @@ export function useScrollMemory({
     flush(true);
   }, [flush]);
 
-  return { clearScrollMemory: clear, flushScrollMemory };
+  return {
+    clearScrollMemory: clear,
+    flushScrollMemory,
+    suspendScrollMemory,
+    resumeScrollMemory,
+  };
 }

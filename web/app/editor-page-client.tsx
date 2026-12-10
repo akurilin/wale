@@ -236,7 +236,12 @@ export function EditorPageClient({
     setLayoutHydrated(true);
   }, []);
 
-  const { clearScrollMemory, flushScrollMemory } = useScrollMemory({
+  const {
+    clearScrollMemory,
+    flushScrollMemory,
+    suspendScrollMemory,
+    resumeScrollMemory,
+  } = useScrollMemory({
     containerRef: canvasRef,
     docId,
     layoutHydrated,
@@ -1327,6 +1332,12 @@ export function EditorPageClient({
     }
   }, [showRightRail, isReviewing]);
 
+  // Restore after the normal panels are back, before the reader sees reflow.
+  useLayoutEffect(() => {
+    if (presenting) return;
+    return resumeScrollMemory();
+  }, [presenting, resumeScrollMemory]);
+
   return (
     <div className="flex h-dvh flex-col">
       {!presenting && <AppTopBar
@@ -1535,6 +1546,7 @@ export function EditorPageClient({
             start: async next => {
               await waitForUploadsRef.current?.();
               if (next.sourceText === draftText(editor.children)) {
+                suspendScrollMemory();
                 setPresentation(next);
               }
             },

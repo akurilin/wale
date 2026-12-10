@@ -48,6 +48,7 @@ export async function prepareAssistantCall(
   request: AssistantRequest,
   options: {
     limits?: ModelContextLimits;
+    includeMemory?: boolean;
     provider?: OpenRouterProvider;
   } = {},
 ) {
@@ -55,10 +56,10 @@ export async function prepareAssistantCall(
   const documentCapabilities = request.document
     ? buildDocumentCapabilities(request.document)
     : undefined;
-  const sharedCapabilities = buildSharedCapabilities();
 
   // During playback only expose document reading, even for an explicit edit request.
   const discussing = request.walkthroughQuestion && documentCapabilities;
+  const sharedCapabilities = await buildSharedCapabilities(!discussing && options.includeMemory !== false);
   const mergedTools = discussing ? {
     read_document: documentCapabilities.tools.read_document,
   } : {

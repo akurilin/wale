@@ -129,6 +129,11 @@ function getLastUserText(prompt: LanguageModelV4Prompt): string {
     .join("\n");
 }
 
+function inspectMemory(prompt: LanguageModelV4Prompt) {
+  const saved = getSystemText(prompt).match(/<saved_memory>\n([\s\S]*?)\n<\/saved_memory>/);
+  return saved ? `Saved preferences: ${saved[1] || "empty"}` : "Memory unavailable";
+}
+
 function getLastUserRawText(prompt: LanguageModelV4Prompt): string {
   const userMessages = prompt.filter(
     (message): message is Extract<(typeof prompt)[number], { role: "user" }> =>
@@ -488,6 +493,14 @@ export function createMockAssistantModel() {
       }
 
       const userText = getLastUserText(prompt);
+      if (userText === "Show saved preferences") {
+        return {
+          content: [{ type: "text" as const, text: inspectMemory(prompt) }],
+          finishReason: { unified: "stop" as const, raw: "stop" },
+          usage: createUsage(),
+          warnings: [],
+        };
+      }
       if (/merge this into the paragraph above/i.test(userText)) {
         const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
           prompt,
@@ -631,6 +644,20 @@ export function createMockAssistantModel() {
     },
     doStream: async ({ prompt, tools }) => {
       const userText = getLastUserText(prompt);
+      const memory = getToolResultSinceLastUser<{ message: string }>(prompt, "update_memory");
+      if (memory) return createTextStep(memory.message);
+      if (userText === "Show saved preferences") return createTextStep(inspectMemory(prompt));
+      const preference = userText.match(/^Remember my preference: (.+)$/);
+      if (preference) {
+        return createToolStep("memory", "update_memory", {
+          action: "replace", content: preference[1],
+        });
+      }
+      if (userText === "Undo memory" || userText === "Forget everything") {
+        return createToolStep("memory", "update_memory", {
+          action: userText === "Undo memory" ? "undo" : "clear",
+        });
+      }
       if (userText.startsWith("[Conversation checkpoint]") && userText.includes("Check my oversized draft")) {
         return createTextStep(`Resumed oversized task with ${tools?.length ?? 0} tools.`);
       }

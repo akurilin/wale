@@ -1,6 +1,7 @@
 import type { ProviderMetadata } from "ai";
 import { updateDocumentMeta } from "@/lib/document/storage";
 import type { AssistantDocumentHandle } from "./types";
+import { buildMemoryCapabilities } from "./memory";
 import { buildWebCapabilities } from "./web-tools";
 
 /**
@@ -14,13 +15,15 @@ export const MAX_ASSISTANT_TOOL_STEPS = 20;
  * instructions). Adding a global capability here wires it into both the
  * sidebar chat and inline comment assistants automatically.
  */
-export function buildSharedCapabilities() {
+export async function buildSharedCapabilities(includeMemory = true) {
+  const memory = includeMemory ? await buildMemoryCapabilities() : undefined;
   const web = buildWebCapabilities();
   return {
     tools: {
       ...web.tools,
+      ...memory?.tools,
     },
-    instructions: [...web.instructions],
+    instructions: [...web.instructions, ...(memory?.instructions ?? [])],
   };
 }
 

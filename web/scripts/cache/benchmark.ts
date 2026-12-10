@@ -89,7 +89,7 @@ async function session(stage: Stage, run: number) {
         model: modelId,
         modelTier: tier,
       },
-      { limits, provider: router },
+      { limits, provider: router, includeMemory: false },
     );
     const started = performance.now();
     let firstTextMs: number | undefined;

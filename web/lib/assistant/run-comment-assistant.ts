@@ -114,7 +114,7 @@ export async function runCommentAssistant({
     requestedModel: modelId,
     reasoningEffort,
   });
-  const sharedCapabilities = buildSharedCapabilities();
+  const sharedCapabilities = await buildSharedCapabilities();
 
   let appliedEdit: CommentEdit | undefined;
   let documentEdited = false;
@@ -264,8 +264,14 @@ export async function runCommentAssistant({
   });
 
   const effectiveAppliedEdit = documentEdited ? undefined : appliedEdit;
+  // Inline threads persist text only, including when a model stops after a save.
+  const memoryResult = result.steps.flatMap((step) => step.toolResults)
+    .findLast((call) => call.toolName === "update_memory")?.output;
   const replyText =
     result.text.trim() ||
+    (typeof memoryResult === "object" && memoryResult !== null &&
+      "message" in memoryResult && typeof memoryResult.message === "string" &&
+      memoryResult.message) ||
     (effectiveAppliedEdit
       ? effectiveAppliedEdit.summary || "Updated the highlighted passage."
       : documentEdited

@@ -1,3 +1,4 @@
+import { getSql } from "../lib/db/client";
 import { test, expect, type Page } from "./helpers/test";
 import { listComments } from "../lib/document/comments";
 import os from "os";
@@ -49,6 +50,56 @@ async function getEditorValue(page: Page): Promise<PlateValue> {
 test.describe("Inline Comments", () => {
   test.afterEach(async () => {
     await resetTestDatabase();
+  });
+
+  test("shares author memory across drafts and comments, undoes and clears it", async ({ page }) => {
+    const sql = getSql();
+    const first = await seedDocument();
+    const second = await seedDocument([{ id: "b1", type: "p", children: [{ text: "New draft." }] }]);
+    const send = async (message: string, reply: string) => {
+      const composer = page.getByLabel("Message input");
+      await composer.fill(message);
+      await composer.press("Meta+Enter");
+      await expect(page.getByText(reply, { exact: true })).toBeVisible();
+    };
+
+    await test.step("Save from the sidebar and bound revision history", async () => {
+      await sql`insert into memory_revisions (content)
+        select 'Preference ' || n from generate_series(1, 10) n`;
+      await page.goto(`/d/${first.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
+      await send("Remember my preference: Short paragraphs", "Updated memory.");
+      await expect(page.getByTestId("tool-status-update_memory")).toContainText("Memory update");
+      const rows = await sql`select content from memory_revisions order by id`;
+      expect(rows).toHaveLength(10);
+      expect(rows[0].content).toBe("Preference 2");
+      expect(rows.at(-1)?.content).toBe("Short paragraphs");
+      await expect.poll(async () => JSON.stringify(await readStoredChatSession(first.id)))
+        .toContain("tool-update_memory");
+      const saved = await readStoredChatSession(first.id);
+      const replies = saved.messages.filter(({ message }) => message.role === "assistant");
+      expect(JSON.stringify(replies)).not.toContain("Short paragraphs");
+    });
+
+    await test.step("Read the preference from another draft's margin", async () => {
+      await page.goto(`/d/${second.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
+      await selectSubstring(page, "New draft");
+      await page.getByTestId("floating-toolbar").getByRole("button", { name: "Comment" }).click();
+      const draft = page.getByTestId("draft-comment-bubble");
+      await draft.getByLabel("New comment").fill("Show saved preferences");
+      await draft.getByRole("button", { name: "Comment", exact: true }).click();
+      await page.getByRole("button", { name: "Ask Wale" }).click();
+      await expect(page.getByTestId("comment-rail")).toContainText("Saved preferences: Short paragraphs");
+    });
+
+    await test.step("Undo across drafts and erase all revisions", async () => {
+      await send("Undo memory", "Restored the previous memory.");
+      await send("Show saved preferences", "Saved preferences: Preference 10");
+      await send("Forget everything", "Cleared saved memory and its history.");
+      expect(await sql`select id from memory_revisions`).toHaveLength(0);
+      await send("Show saved preferences", "Saved preferences: empty");
+    });
   });
 
   test("retries a failed resolve with its highlight and never shows a closed thread on undo", async ({ page }) => {

@@ -735,7 +735,9 @@ function describeToolCall(
   let label = isRunning ? `Running ${toolName}…` : `Used ${toolName}`;
   let Icon = CheckIcon;
 
-  if (toolName === "web_search") {
+  if (toolName === "update_memory") {
+    label = isRunning ? "Updating memory…" : "Memory update";
+  } else if (toolName === "web_search") {
     Icon = SearchIcon;
     const query = typeof record.query === "string" ? record.query : "";
     label = isRunning

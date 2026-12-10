@@ -45,17 +45,19 @@ function isApiTokenRead(request: NextRequest): boolean {
  * Default-deny Next.js 16 Proxy gate.
  * - Rejects cross-origin mutations with 403.
  * - Allows only explicit public auth/health routes without a session, plus
- *   bearer-token reads of the API token download routes.
+ *   explicit bearer-token routes that verify credentials in the handler.
  * - Redirects unauthenticated page requests to `/login?next=...` and returns
  *   401 JSON for unauthenticated `/api/*` requests.
  */
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
 
-  // CLI imports use bearer auth exclusively. Cookie writes still require Origin.
-  const tokenImport = pathname === "/api/import/hugo" &&
-    request.method === "POST" && readBearerApiToken(request) !== null;
-  if (!tokenImport && !isAllowedMutationOrigin(request)) {
+  // Only bearer-only handlers can bypass the Origin check for CLI writes.
+  const tokenWrite =
+    ((pathname === "/api/import/hugo" && request.method === "POST") ||
+      (/^\/api\/articles\/[^/]+$/.test(pathname) && request.method === "DELETE")) &&
+    readBearerApiToken(request) !== null;
+  if (!tokenWrite && !isAllowedMutationOrigin(request)) {
     return NextResponse.json(
       { error: "Forbidden origin." },
       { status: 403, headers: { "cache-control": "no-store" } },
@@ -82,7 +84,7 @@ export function proxy(request: NextRequest) {
   }
 
   // The route verifies the token and its permissions against Postgres.
-  if (tokenImport || isApiTokenRead(request)) {
+  if (tokenWrite || isApiTokenRead(request)) {
     const response = NextResponse.next();
     response.headers.set("cache-control", "private, no-store");
     return response;

@@ -86,7 +86,9 @@ Generate a personal API token in **Settings** and paste the snippet beside it in
 
 ![API Token section of Settings with a masked personal token and the AGENTS.md snippet that points agents at the OpenAPI spec](docs/screenshots/wale-api-token.png)
 
-The same token can list and download articles and import new Hugo articles. It cannot overwrite existing articles. Rotating the token revokes the old one.
+The same token can list, download, and delete articles and import new Hugo articles. Imports cannot overwrite existing articles. Rotating the token revokes the old one.
+
+To soft-delete a Wale article, use its ID from `GET /api/articles` with `DELETE /api/articles/{id}`. Success returns `204`. A missing or already deleted article returns `404`. Wale hides the article and disables its share links while retaining the content, revisions, and comments in the database. There is no restore API. Deleting an article leaves files in your Hugo repo untouched.
 
 Send one Markdown file or leaf bundle ZIP per `POST /api/import/hugo` using multipart fields `file`, `sourcePath` (such as `content/blog/article.md` or `content/blog/article/index.md`), and optionally `modifiedAt` from Git. Start with `dryRun=true`. Wale rejects files that change when converted back to Markdown, skips identical retries, and reports conflicts for existing articles. Download standalone posts with `GET /api/export/hugo/{id}?format=markdown`. Posts with uploaded images use the default ZIP export. Hugo imports preserve original image bytes, including any embedded EXIF or GPS metadata. Editor uploads continue to strip metadata.
 

@@ -28,7 +28,7 @@ const TOKEN_ENV_VAR = "WALE_API_TOKEN";
 function buildAgentInstructions(appUrl: string): string {
   return `## Wale (where articles are written)
 
-Articles are drafted in Wale. To download or import an article, use its
+Articles are drafted in Wale. To download, import, or delete an article, use its
 article API with \`Authorization: Bearer $${TOKEN_ENV_VAR}\`. The token is
 in this repo's \`.env\`, which shells don't load on their own, so load it in
 the same command. The OpenAPI spec lists every call and how to unpack the
@@ -60,7 +60,7 @@ function formatWhen(iso: string): string {
 
 /**
  * Settings card for the personal API token an agent uses to list articles and
- * download or import Hugo bundles. Generate, copy, rotate. Rotating asks once more
+ * delete articles or transfer Hugo bundles. Generate, copy, rotate. Rotating asks once more
  * because it locks out whatever agent holds the current token.
  */
 export function ApiTokenSection({
@@ -128,8 +128,9 @@ export function ApiTokenSection({
         API Token
       </h2>
       <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
-        Lets an agent list and download articles and import new Hugo articles.
-        It can’t overwrite existing articles. The first download pins the
+        Agents can list, download, and delete articles. Wale keeps deleted
+        articles in the database. Agents can also import new Hugo articles
+        without overwriting existing ones. The first download pins the
         article’s Hugo slug and date.
       </p>
 

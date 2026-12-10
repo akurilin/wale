@@ -265,7 +265,7 @@ export const API_TOKEN_PREFIX = "wale_pat_";
 export const API_TOKEN_RE = /^wale_pat_[A-Za-z0-9_-]{43}$/;
 
 /**
- * Read routes for personal API tokens. POST /api/import/hugo checks its own permission.
+ * Read routes for personal API tokens. Import and deletion verify bearer tokens separately.
  * `/api/openapi.json` (spec), `/api/articles` (list) and
  * `/api/export/hugo/<docId>` (Hugo bundle ZIP). Their handlers must use
  * `withReadAuth`, which verifies the token itself, and the spec must

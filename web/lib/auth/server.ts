@@ -70,8 +70,8 @@ const METHOD_NOT_ALLOWED = 405;
 /**
  * Like `withAuth`, for the download routes an agent may call: also accepts
  * the personal API token (`Authorization: Bearer wale_pat_…`). GET only,
- * enforced here, so the token can never authorize a write by accident.
- * The proxy lets bearer requests through only for paths in
+ * enforced here, so this wrapper cannot authorize writes.
+ * The proxy lets bearer reads through only for paths in
  * `API_TOKEN_PATH_RE` (`lib/auth/session.ts`), so a route also needs adding
  * there and to `/api/openapi.json`.
  */

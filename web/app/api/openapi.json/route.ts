@@ -36,8 +36,8 @@ function buildSpec(appUrl: string) {
       title: "Wale article API",
       version: "1",
       description:
-        "List and download articles and import new Hugo articles without overwriting existing ones. " +
-        "Run a dry run per source file first. Fix validation failures in the source repo.",
+        "List, download, or soft-delete articles. Import new Hugo articles without overwriting existing ones. " +
+        "For imports, run a dry run per source file first. Fix validation failures in the source repo.",
     },
     servers: [{ url: appUrl }],
     security: [{ apiToken: [] }],
@@ -116,6 +116,31 @@ function buildSpec(appUrl: string) {
               },
             },
             "401": errorResponse("Missing or invalid token"),
+          },
+        },
+      },
+      "/api/articles/{id}": {
+        delete: {
+          operationId: "deleteArticle",
+          summary: "Soft-delete one Wale article",
+          description:
+            "Use the ID from listArticles. The article disappears from listings, downloads and shared links. " +
+            "Wale retains its content, revisions and comments. There is no restore API. " +
+            "Files in your Hugo repository are unaffected.",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "string" },
+            },
+          ],
+          responses: {
+            "204": { description: "Article soft-deleted" },
+            "400": errorResponse("Malformed article id"),
+            "401": errorResponse("Missing or invalid token"),
+            "403": errorResponse("Missing bearer on a cross-origin request"),
+            "404": errorResponse("Article missing or already deleted"),
           },
         },
       },

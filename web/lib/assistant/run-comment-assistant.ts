@@ -1,3 +1,4 @@
+import { createContextManager } from "./compaction";
 import { generateText, isStepCount, type ModelMessage, tool } from "ai";
 import { z } from "zod";
 import {
@@ -16,9 +17,7 @@ import {
 } from "@/lib/settings/types";
 import { getActiveSessionMessages } from "./chat-session";
 import {
-  applyAnthropicCacheBreakpoints,
   createAnthropicCachedSystemMessage,
-  createPrepareStepPruner,
   estimatePromptTokens,
   fitEssayMarkdownToBudget,
   isAnthropicModelId,
@@ -203,13 +202,19 @@ export async function runCommentAssistant({
   });
   const fixedOverheadTokens = estimatePromptTokens({
     instructions: fixedOverheadInstructions,
-    messages: promptMessages,
+    messages: [],
     tools: commentTools,
   });
   const toolLoopHeadroomTokens = Math.floor(limits.usableInputTokens * 0.25);
+  // A long thread will be summarized. Don't let its uncompressed size
+  // permanently crowd the highlighted manuscript out of later prompts.
+  const threadBudget = Math.min(
+    estimatePromptTokens({ messages: promptMessages }),
+    toolLoopHeadroomTokens,
+  );
   const essayBudgetTokens = Math.max(
     400,
-    limits.usableInputTokens - fixedOverheadTokens - toolLoopHeadroomTokens,
+    limits.usableInputTokens - fixedOverheadTokens - toolLoopHeadroomTokens - threadBudget,
   );
   const fittedEssay = fitEssayMarkdownToBudget({
     essayMarkdown,
@@ -234,23 +239,23 @@ export async function runCommentAssistant({
         { role: "system" as const, content: dynamicInstructions },
       ]
     : combinedInstructionsText;
-  const preparedMessages = enableAnthropicCache
-    ? applyAnthropicCacheBreakpoints(promptMessages)
-    : promptMessages;
-
   const result = await generateText({
     model,
     instructions,
-    messages: preparedMessages,
+    messages: promptMessages,
     tools: commentTools,
     // Same in-flight spend cap as the sidebar assistant (see runAssistant).
     maxOutputTokens: limits.outputReserveTokens,
     stopWhen: isStepCount(MAX_ASSISTANT_TOOL_STEPS),
-    prepareStep: createPrepareStepPruner({
+    prepareStep: createContextManager({
+      document: { id: comment.documentId },
+      conversation: `comment:${commentId}`,
+      // The inline prompt already contains the live manuscript.
+      includesDraft: true,
       limits,
       tools: commentTools,
-      initialInstructions: combinedInstructionsText,
-      enableAnthropicCacheBreakpoints: enableAnthropicCache,
+      instructions: combinedInstructionsText,
+      cache: enableAnthropicCache,
     }),
     onEnd: createUsageRecorder({
       document: { id: comment.documentId },

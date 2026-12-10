@@ -1,5 +1,5 @@
-// A short travel essay with unique edit targets. Turn six crosses the first
-// history compaction boundary. The last question checks the latest revision.
+// A short travel essay with unique edit targets. The final question
+// checks whether the model uses the latest revision.
 const paragraphs = [
   "We arrived at the little station well before sunrise. A line of yellow bulbs hung above the platform, and a porter was sweeping last night's leaves across the tiles.",
   "At the ticket window a woman in a green sweater unfolded a paper map. She traced the old coastal route with her finger, stopping where the track disappeared behind a fold.",

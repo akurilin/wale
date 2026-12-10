@@ -123,26 +123,20 @@ make screenshots    # Regenerate README screenshots from deterministic demo data
 
 > **Note on tests & demo screenshots:** Create a disposable local database named `wale_test` once (`createdb -O wale wale_test`). Both `make test` and `make screenshots` run against `wale_test` (never your real workspace) and clean up after themselves.
 
-### Comparing assistant cache costs
+### Assistant context and cache costs
 
-Run from the repo root with local `wale_test` available. The benchmark creates and migrates its own temporary schema, seeds a fresh synthetic essay for each session, and drops the schema when finished. The benchmark never connects to a deployed Wale server.
+Wale appends messages and tool results unchanged until the estimated prompt reaches 80% of the input window available after reserving the reply. Then the workspace Fast model summarizes earlier work. The sidebar starts from those notes, a fresh draft snapshot (excerpted for large manuscripts), and recent messages. The model can still read the live draft. Inline comments already include the manuscript in their instructions.
+
+The checkpoint stays fixed as the conversation grows. A changed branch must match its stored prefix to reuse it. The full chat remains visible in the database and UI. Compaction calls count toward document usage.
+
+Run the [seven-turn editing benchmark](web/scripts/cache/scenario.ts) from the repo root with local `wale_test` available. Each run uses an isolated temporary schema and synthetic prose with web research disabled.
 
 ```bash
-make bench-cache                            # Offline inspection only
-make bench-cache LIVE=1 RUNS=3                # Paid, back-to-back turns
-make bench-cache LIVE=1 RUNS=3 COLD=1         # Paid, fresh prefix each turn
+make bench-cache                         # Free check of cache markers and prefix stability
+make bench-cache LIVE=1 RUNS=3           # Paid replay and live editing
+make bench-cache LIVE=1 RUNS=3 COLD=1    # Paid, fresh cache prefix each turn
 ```
 
-Paid runs require `OPENROUTER_API_KEY` in `web/.env`. They use the Fast tier by default. `MODEL=deep` selects the more expensive Deep model. `BUDGET_USD=5` is the default per invocation. The runner checks cumulative reported spend before each request and stops on missing cost. The last request can take it over budget.
+The offline check requires all 19 short-session requests to preserve the previous prefix. Paid replay measures the same scripted reads and edits with replies capped at 16 tokens. Live editing lets the assistant choose tools, verifies the entire draft after each turn and checks a question about the edited text. Compare cost per successful session across runs. See `sessions.json` and `steps.jsonl` under the printed `/tmp/wale/cache-*` directory for individual charges, cache hits, writes and latency.
 
-All three policies share Wale's sidebar prompt, tool definitions, context limits and emergency pruning. Web research is disabled. **Current** uses the production policy in this checkout. **Append-only** retains all history until context pressure. **Selective** keeps edit results while still replacing older document and comment reads. These options are internal to the benchmark.
-
-The [scenario](web/scripts/cache/scenario.ts) makes six surgical replacements and asks a question about the edited text. Turn six exercises the first scheduled pruning of older edits. Each stage runs every policy, with a random starting order that rotates across repetitions.
-
-1. **Inspect** checks the SDK's outgoing cache markers and counts changes to previous messages. Scripted responses exercise the real database tools without contacting OpenRouter.
-2. **Replay** measures the cost of the same 19 requests per policy. It scripts a read and edit on every editing turn. Provider replies are capped at 16 tokens and discarded. Compare `inputUSD` to isolate prompt costs.
-3. **Edit** lets the model choose its own tools and generate full replies. Compare `perSuccessUSD` including failed attempts, reasoning and output. Every turn checks the full draft text, and the final answer must identify the updated key. A mismatch exits nonzero.
-
-Paid requests pin Anthropic via OpenRouter. A unique system prefix separates sessions. `COLD=1` changes that prefix between turns to mimic expiration while retaining within-turn reuse. Neither regime measures actual user pause frequency.
-
-The command prints the results directory under `/tmp/wale/cache-*`. Each stage has a JSON summary. `sessions.json` holds individual runs and `steps.jsonl` records request usage, provider, tool calls and the first changed message index (`-1` means the prior prefix survived). Rewrites exclude the artificial cold prefix. Costs and time to first text are averages, counts are totals, and cache percentage is cached input divided by total input. A negative delta means lower average billed cost than current. Check successful sessions and failed edits before interpreting savings.
+Paid runs require `OPENROUTER_API_KEY` in `web/.env` and pin Anthropic via OpenRouter. They default to Fast. Set `MODEL=deep` for Deep. `BUDGET_USD=5` is the default per invocation. The runner checks reported spend before each request, so the last request can take it over budget.

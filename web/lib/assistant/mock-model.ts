@@ -142,31 +142,6 @@ function getLastUserRawText(prompt: LanguageModelV4Prompt): string {
     .join("\n");
 }
 
-function countPrunedToolResults(
-  prompt: LanguageModelV4Prompt,
-  toolName: string,
-): { total: number; pruned: number } {
-  let total = 0;
-  let pruned = 0;
-  for (const message of prompt) {
-    if (!Array.isArray(message.content)) continue;
-    for (const part of message.content) {
-      if (part.type !== "tool-result" || part.toolName !== toolName) continue;
-      total++;
-      if (
-        part.output.type === "json" &&
-        typeof part.output.value === "object" &&
-        part.output.value !== null &&
-        !Array.isArray(part.output.value) &&
-        (part.output.value as Record<string, unknown>).pruned === true
-      ) {
-        pruned++;
-      }
-    }
-  }
-  return { total, pruned };
-}
-
 /**
  * Scans backwards through the prompt to find the most recent result for a
  * specific tool call. That mirrors how the real model would see tool outputs in
@@ -470,6 +445,14 @@ export function createMockAssistantModel() {
     provider: "mock",
     modelId: "mock-document-edit",
     doGenerate: async ({ prompt }) => {
+      if (getSystemText(prompt).startsWith("Summarize this writing conversation")) {
+        return {
+          content: [{ type: "text" as const, text: "Mock continuation notes" }],
+          finishReason: { unified: "stop" as const, raw: "stop" },
+          usage: createUsage(),
+          warnings: [],
+        };
+      }
       const hasEditDocResult = Boolean(
         getToolResultSinceLastUser(prompt, "edit_document"),
       );
@@ -646,8 +629,11 @@ export function createMockAssistantModel() {
         warnings: [],
       };
     },
-    doStream: async ({ prompt }) => {
+    doStream: async ({ prompt, tools }) => {
       const userText = getLastUserText(prompt);
+      if (userText.startsWith("[Conversation checkpoint]") && userText.includes("Check my oversized draft")) {
+        return createTextStep(`Resumed oversized task with ${tools?.length ?? 0} tools.`);
+      }
 
       if (/^report prompt diagnostics\b/i.test(userText)) {
         const systemText = getSystemText(prompt);
@@ -667,14 +653,15 @@ export function createMockAssistantModel() {
                 part.text.includes(REQUEST_CONTEXT_HEADER),
             ),
           );
-        const readDocStats = countPrunedToolResults(prompt, "read_document");
-        const editDocStats = countPrunedToolResults(prompt, "edit_document");
+        const reads = prompt.filter(m => m.role === "tool").flatMap(m => m.content)
+          .filter(part => part.type === "tool-result" && part.toolName === "read_document");
+        const transcript = JSON.stringify(prompt);
         const hasClockInSystem = systemText.includes("Current time:");
         const hasRequestContextInUser = lastUserRaw.includes(
           REQUEST_CONTEXT_HEADER,
         );
         return createTextStep(
-          `DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} allUsersHaveRequestContext=${allUsersHaveRequestContext} readDocTotal=${readDocStats.total} readDocPruned=${readDocStats.pruned} editDocTotal=${editDocStats.total} editDocPruned=${editDocStats.pruned}`,
+          `DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} allUsersHaveRequestContext=${allUsersHaveRequestContext} readDocTotal=${reads.length} compacted=${transcript.includes("Mock continuation notes")} priorReplies=${prompt.filter(m => m.role === "assistant").length}`,
         );
       }
 

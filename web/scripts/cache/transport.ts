@@ -57,7 +57,7 @@ export function createTransport(
       wire = { markers, divergence, bytes: Buffer.byteLength(JSON.stringify(outgoing)) };
       if (stage !== "inspect") {
         checkBudget();
-        // Isolate arms before any message breakpoint. Rotating per turn
+        // Isolate sessions before any message breakpoint. Rotating per turn
         // approximates expiry while preserving reuse inside a tool loop.
         const system = outgoing[0].content;
         assert(Array.isArray(system));

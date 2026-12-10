@@ -1,3 +1,5 @@
+import { E2E_APP_URL } from "./helpers/env";
+import { getSql } from "../lib/db/client";
 import { test, expect, type Page } from "./helpers/test";
 import type { PlateValue } from "../lib/document/plate-doc";
 import {
@@ -8,6 +10,7 @@ import {
   readStoredDocumentMeta,
   resetTestDatabase,
   seedDocument,
+  updateSeededDocument,
 } from "./helpers/storage";
 
 async function getEditorValue(page: Page): Promise<PlateValue> {
@@ -345,11 +348,58 @@ test.describe("Assistant Document Tools", () => {
     );
   });
 
-  test("prunes superseded document snapshots non-destructively, preserves prompt caching, records step usage, and budgets long margin essays", async ({
+  test("compacts a long chat once and reuses its frozen draft only on the matching branch", async ({ request }) => {
+    const doc = await seedDocument(createParagraphDocument("Draft at the checkpoint."));
+    const message = (id: string, role: string, text: string) => ({
+      id, role, parts: [{ type: "text", text }],
+    });
+    // Cross the mock model's input budget using a single completed exchange.
+    const history = [
+      message("opening", "user", "Remember the voice of this essay."),
+      message("long", "assistant", "Long earlier discussion. ".repeat(16_000)),
+      message("next", "user", "Report prompt diagnostics"),
+    ];
+    async function send(messages: typeof history) {
+      const response = await request.post("/api/chat", {
+        headers: { origin: E2E_APP_URL },
+        data: { document: { id: doc.id }, messages },
+      });
+      expect(response.ok()).toBe(true);
+      return response.text();
+    }
+    const checkpoint = async () => {
+      const [row] = await getSql()`select snapshot, message_count from assistant_checkpoints where document_id = ${doc.id}`;
+      return row;
+    };
+    await test.step("restart from notes and the current document", async () => {
+      const reply = await send(history);
+      expect(reply).toContain("compacted=true priorReplies=0");
+      expect((await checkpoint()).message_count).toBe(2);
+      expect((await checkpoint()).snapshot).toContain("Draft at the checkpoint.");
+    });
+    await test.step("append to the same checkpoint after the document changes", async () => {
+      await updateSeededDocument(doc.id, createParagraphDocument("Later revision."));
+      const reply = await send([...history, message("reply", "assistant", "OK"), message("more", "user", "Report prompt diagnostics")]);
+      expect(reply).toContain("compacted=true priorReplies=1");
+      expect((await checkpoint()).snapshot).toContain("Draft at the checkpoint.");
+    });
+    await test.step("finish an oversized tool read without saving a stale task", async () => {
+      await updateSeededDocument(doc.id, createParagraphDocument("Long manuscript. ".repeat(24_000)));
+      const reply = await send([...history, message("reply", "assistant", "OK"), message("oversized", "user", "Check my oversized draft")]);
+      expect(reply).toContain("Resumed oversized task with 0 tools.");
+      expect((await checkpoint()).snapshot).toContain("Draft at the checkpoint.");
+    });
+    await test.step("ignore the summary after regenerating the earlier answer", async () => {
+      const reply = await send([history[0], message("long", "assistant", "Short replacement"), history[2]]);
+      expect(reply).toContain("compacted=false");
+    });
+  });
+
+  test("retains both document snapshots, preserves prompt caching, records step usage, and budgets long margin essays", async ({
     page,
   }) => {
     const doc = await seedDocument(
-      createParagraphDocument("First draft sentence for pruning check."),
+      createParagraphDocument("First draft sentence for cache check."),
       "Context Hygiene Essay",
     );
 
@@ -373,22 +423,22 @@ test.describe("Assistant Document Tools", () => {
       page.getByText("Updated the document using the available tools."),
     ).toHaveCount(2, { timeout: 15_000 });
 
-    // Third turn inspects what the model actually received after Tier-1 pruning.
+    // Both reads must still reach the model on the third turn.
     await page.getByLabel("Message input").fill("Report prompt diagnostics");
     await page.getByLabel("Send message").click();
 
     await expect(
       page.getByText(
-        "DIAGNOSTICS: systemClock=false userRequestContext=true allUsersHaveRequestContext=true readDocTotal=2 readDocPruned=1",
+        "DIAGNOSTICS: systemClock=false userRequestContext=true allUsersHaveRequestContext=true readDocTotal=2 compacted=false",
       ),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Persisted Postgres session keeps the full unpruned transcript and records step + cache usage.
+    // Persisted Postgres session keeps the full transcript and records step + cache usage.
     await expect(async () => {
       const session = await readStoredChatSession(doc.id);
       const serialized = JSON.stringify(session);
-      expect(serialized).toContain("First draft sentence for pruning check.");
-      expect(serialized).not.toContain('"reason":"superseded"');
+      expect(serialized).toContain("First draft sentence for cache check.");
+      expect(serialized).toContain("Second draft sentence.");
       expect(Object.keys(session.requestContexts ?? {}).length).toBeGreaterThanOrEqual(3);
 
       const meta = await readStoredDocumentMeta(doc.id);

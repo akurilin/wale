@@ -1,3 +1,4 @@
+import { createContextManager } from "./compaction";
 import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
 import { convertToModelMessages, isStepCount, streamText } from "ai";
 import { readDocumentMeta } from "@/lib/document/storage";
@@ -8,12 +9,8 @@ import {
   resolveDocumentModelTier,
 } from "@/lib/settings/types";
 import {
-  applyAnthropicCacheBreakpoints,
   createAnthropicCachedSystemMessage,
-  createPrepareStepPruner,
   isAnthropicModelId,
-  pruneModelMessagesForContext,
-  type PruningPolicy,
 } from "./context-window";
 import { buildDocumentCapabilities } from "./document-tools";
 import { resolveAssistantModel, resolveAssistantModelId } from "./model";
@@ -38,24 +35,22 @@ import type { AssistantRequest } from "./types";
 /**
  * Converts a validated sidebar assistant request into a streaming model call.
  * Composes per-document editing capabilities with the shared cross-surface
- * assistant runtime (model resolution, web tools, prompt, context pruning, and
+ * assistant runtime (model resolution, web tools, prompt, context compaction, and
  * usage ledger).
  */
 export async function runAssistant(request: AssistantRequest) {
   return streamText(await prepareAssistantCall(request));
 }
 
-// Share the exact prompt and tool loop with the benchmark. Policy and limits
+// Share the exact prompt and tool loop with the benchmark. Provider and limits
 // are internal options, never fields in the public assistant request.
 export async function prepareAssistantCall(
   request: AssistantRequest,
   options: {
-    policy?: PruningPolicy;
     limits?: ModelContextLimits;
     provider?: OpenRouterProvider;
   } = {},
 ) {
-  const { policy } = options;
   const rawMessages = await convertToModelMessages(request.messages);
   const documentCapabilities = request.document
     ? buildDocumentCapabilities(request.document)
@@ -142,44 +137,30 @@ export async function prepareAssistantCall(
     }),
   });
 
-  // Deterministically prune superseded/aged tool outputs in the model-facing
-  // projection while leaving persisted chat history untouched.
-  const pruned = pruneModelMessagesForContext({
-    messages: messagesWithRequestContext,
-    policy,
-    instructions: instructionsText,
-    tools,
-    limits,
-  });
-
   const enableAnthropicCache = isAnthropicModelId(modelId);
   const instructions = enableAnthropicCache
     ? createAnthropicCachedSystemMessage(instructionsText)
     : instructionsText;
-  const preparedMessages = enableAnthropicCache
-    ? applyAnthropicCacheBreakpoints(pruned.messages)
-    : pruned.messages;
-
   return {
     model,
-    messages: preparedMessages,
+    messages: messagesWithRequestContext,
     instructions,
     tools,
-    // Cap each step's reply at the output budget the pruner already reserves.
+    // Cap each step's reply at the output budget reserved for generation.
     // Without it OpenRouter assumes a huge worst-case reply when sizing its
     // in-flight spend hold, and refuses requests with a 402 even when the
     // account has credits left.
     maxOutputTokens: limits.outputReserveTokens,
     stopWhen: tools ? isStepCount(MAX_ASSISTANT_TOOL_STEPS) : undefined,
-    prepareStep: tools
-      ? createPrepareStepPruner({
-          limits,
-          tools,
-          initialInstructions: instructionsText,
-          policy,
-          enableAnthropicCacheBreakpoints: enableAnthropicCache,
-        })
-      : undefined,
+    prepareStep: createContextManager({
+      document: request.document,
+      conversation: request.messages[0]?.id,
+      limits,
+      tools,
+      instructions: instructionsText,
+      cache: enableAnthropicCache,
+      provider: options.provider,
+    }),
     onEnd: createUsageRecorder({
       document: request.document,
       modelId,

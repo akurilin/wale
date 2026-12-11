@@ -759,6 +759,88 @@ export async function renameDocument(
   return row;
 }
 
+export type SearchableDocumentRecord = {
+  id: string;
+  title: string;
+  doc: PlateValue;
+  hugoSlug: string | null;
+  modifiedAt: string;
+  deletedAt: string | null;
+};
+
+/**
+ * Loads normalized documents for assistant full-text search. When `documentIds`
+ * is provided, restricts the query to those IDs; otherwise scans all active
+ * articles (or all articles when `includeDeleted` is true).
+ */
+export async function loadDocumentsForSearch({
+  documentIds,
+  includeDeleted = false,
+}: {
+  documentIds?: readonly string[];
+  includeDeleted?: boolean;
+} = {}): Promise<SearchableDocumentRecord[]> {
+  const sql = getSql();
+  const uniqueIds = documentIds ? [...new Set(documentIds)] : undefined;
+  if (uniqueIds && uniqueIds.length === 0) return [];
+
+  type Row = {
+    id: string;
+    title: string;
+    doc: unknown;
+    hugoSlug: string | null;
+    modifiedAt: Date | string;
+    deletedAt: Date | string | null;
+  };
+
+  let rows: Row[];
+  if (uniqueIds) {
+    rows = includeDeleted
+      ? await sql<Row[]>`
+          select id, title, doc, hugo_slug as "hugoSlug",
+                 content_modified_at as "modifiedAt",
+                 deleted_at as "deletedAt"
+          from documents
+          where id in ${sql(uniqueIds)}
+          order by content_modified_at desc, id asc
+        `
+      : await sql<Row[]>`
+          select id, title, doc, hugo_slug as "hugoSlug",
+                 content_modified_at as "modifiedAt",
+                 deleted_at as "deletedAt"
+          from documents
+          where id in ${sql(uniqueIds)} and deleted_at is null
+          order by content_modified_at desc, id asc
+        `;
+  } else {
+    rows = includeDeleted
+      ? await sql<Row[]>`
+          select id, title, doc, hugo_slug as "hugoSlug",
+                 content_modified_at as "modifiedAt",
+                 deleted_at as "deletedAt"
+          from documents
+          order by deleted_at is not null asc, content_modified_at desc, id asc
+        `
+      : await sql<Row[]>`
+          select id, title, doc, hugo_slug as "hugoSlug",
+                 content_modified_at as "modifiedAt",
+                 deleted_at as "deletedAt"
+          from documents
+          where deleted_at is null
+          order by content_modified_at desc, id asc
+        `;
+  }
+
+  return rows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    doc: normalizeDocument(row.doc),
+    hugoSlug: row.hugoSlug,
+    modifiedAt: toIsoString(row.modifiedAt),
+    deletedAt: row.deletedAt ? toIsoString(row.deletedAt) : null,
+  }));
+}
+
 /**
  * Lists articles for the assistant ordered by most recent content edit.
  * Excludes soft-deleted articles by default unless `includeDeleted` is true.

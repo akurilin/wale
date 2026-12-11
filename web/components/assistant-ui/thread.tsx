@@ -811,6 +811,27 @@ function describeToolCall(
   } else if (toolName === "list_articles") {
     Icon = FolderOpenIcon;
     label = isRunning ? "Listing articles…" : "Listed articles";
+  } else if (toolName === "search_articles") {
+    Icon = SearchIcon;
+    const query = typeof record.query === "string" ? record.query.trim() : "";
+    const scoped = Array.isArray(record.documentIds)
+      ? record.documentIds.length
+      : 0;
+    const scopeLabel =
+      scoped === 1
+        ? "1 article"
+        : scoped > 1
+          ? `${scoped} articles`
+          : "articles";
+    label = isRunning
+      ? query
+        ? `Searching ${scopeLabel} for “${query}”…`
+        : `Searching ${scopeLabel}…`
+      : failed
+        ? "Couldn’t search articles"
+        : query
+          ? `Searched ${scopeLabel} for “${query}”`
+          : `Searched ${scopeLabel}`;
   } else if (toolName === "create_article") {
     Icon = FilePlus2Icon;
     label = isRunning
@@ -950,6 +971,7 @@ const ACTIVITY_NOUNS: Record<ActivityKind, [singular: string, plural: string]> =
 };
 const TOOL_ACTIVITY_KIND: Record<string, ActivityKind> = {
   list_articles: "read",
+  search_articles: "search",
   create_article: "edit",
   rename_article: "edit",
   delete_article: "edit",

@@ -35,6 +35,7 @@ import {
 import {
   getDocumentRevision,
   isValidDocumentId,
+  loadDocumentsForSearch,
   readDocumentTitleAndValue,
   readDocumentValue,
   withLockedDocument,
@@ -1685,6 +1686,292 @@ function applyOperation(
       return { ok: true, touchedIds: pieces.map((piece) => piece.id) };
     }
   }
+}
+
+export type ArticleSearchBlockMatch = {
+  blockId: string;
+  blockType: string;
+  snippet: string;
+};
+
+export type ArticleSearchResultItem = {
+  documentId: string;
+  title: string;
+  hugoSlug: string | null;
+  modifiedAt: string;
+  isCurrent: boolean;
+  deleted?: true;
+  deletedAt?: string;
+  titleMatch: boolean;
+  matchCount: number;
+  matches: ArticleSearchBlockMatch[];
+};
+
+export type SearchDocumentsForAssistantResult =
+  | {
+      ok: true;
+      query: string;
+      searchedArticleCount: number;
+      totalMatchingArticles: number;
+      truncated: boolean;
+      missingDocumentIds?: string[];
+      results: ArticleSearchResultItem[];
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+const MAX_SNIPPET_CHARS = 180;
+const DEFAULT_SEARCH_ARTICLE_LIMIT = 20;
+const MAX_SEARCH_ARTICLE_LIMIT = 50;
+const DEFAULT_MATCHES_PER_ARTICLE = 5;
+const MAX_MATCHES_PER_ARTICLE = 15;
+
+function getBlockSearchText(block: PlateBlock): string {
+  if (block.type === "img") {
+    return [block.alt?.trim(), block.caption?.trim()]
+      .filter((part): part is string => Boolean(part))
+      .join(" — ");
+  }
+  return getEditableBlockText(block);
+}
+
+function buildMatchSnippet(text: string, matchStart: number, matchLen: number): string {
+  const collapsed = text.replace(/\s+/g, " ").trim();
+  if (collapsed.length <= MAX_SNIPPET_CHARS) return collapsed;
+
+  // Locate the matched substring inside collapsed text so offset stays accurate.
+  const rawMatch = text.slice(matchStart, matchStart + matchLen).replace(/\s+/g, " ");
+  const pos = rawMatch
+    ? collapsed.toLowerCase().indexOf(rawMatch.toLowerCase())
+    : -1;
+  const center = pos >= 0 ? pos + Math.floor(rawMatch.length / 2) : 0;
+  const half = Math.floor(MAX_SNIPPET_CHARS / 2);
+  let start = Math.max(0, center - half);
+  let end = Math.min(collapsed.length, start + MAX_SNIPPET_CHARS);
+  if (end - start < MAX_SNIPPET_CHARS) {
+    start = Math.max(0, end - MAX_SNIPPET_CHARS);
+  }
+
+  // Snap to word boundaries when nearby so snippets read cleanly.
+  if (start > 0) {
+    const space = collapsed.indexOf(" ", start);
+    if (space > start && space - start < 24) start = space + 1;
+  }
+  if (end < collapsed.length) {
+    const space = collapsed.lastIndexOf(" ", end);
+    if (space > start + 40 && end - space < 24) end = space;
+  }
+
+  const prefix = start > 0 ? "…" : "";
+  const suffix = end < collapsed.length ? "…" : "";
+  return `${prefix}${collapsed.slice(start, end).trim()}${suffix}`;
+}
+
+/**
+ * Full-text searches across all active articles (or a caller-selected subset
+ * of `documentIds`), matching across Plate inline formatting/link boundaries
+ * as well as titles, slugs, and image alt/caption metadata.
+ */
+export async function searchDocumentsForAssistant({
+  query,
+  documentIds,
+  includeDeleted = false,
+  exactPhrase = false,
+  limit = DEFAULT_SEARCH_ARTICLE_LIMIT,
+  matchesPerArticle = DEFAULT_MATCHES_PER_ARTICLE,
+  activeDocumentId,
+}: {
+  query: string;
+  documentIds?: readonly string[];
+  includeDeleted?: boolean;
+  exactPhrase?: boolean;
+  limit?: number;
+  matchesPerArticle?: number;
+  activeDocumentId?: string;
+}): Promise<SearchDocumentsForAssistantResult> {
+  const trimmed = query.trim();
+  if (!trimmed) {
+    return { ok: false, error: "Search query cannot be empty." };
+  }
+
+  let scopedIds: string[] | undefined;
+  if (documentIds !== undefined) {
+    if (documentIds.length === 0) {
+      return {
+        ok: false,
+        error: "Pass at least one documentId, or omit documentIds to search all articles.",
+      };
+    }
+    const invalid = documentIds.find((id) => !isValidDocumentId(id));
+    if (invalid !== undefined) {
+      return { ok: false, error: `Invalid documentId "${invalid}".` };
+    }
+    scopedIds = [...new Set(documentIds)];
+  }
+
+  const docs = await loadDocumentsForSearch({
+    documentIds: scopedIds,
+    includeDeleted,
+  });
+
+  const foundIds = new Set(docs.map((d) => d.id));
+  const missingDocumentIds = scopedIds
+    ? scopedIds.filter((id) => !foundIds.has(id))
+    : [];
+
+  const lowerQuery = trimmed.toLowerCase();
+  const terms = [...new Set(lowerQuery.split(/\s+/).filter(Boolean))];
+  const cappedArticles = Math.min(Math.max(limit, 1), MAX_SEARCH_ARTICLE_LIMIT);
+  const cappedMatches = Math.min(
+    Math.max(matchesPerArticle, 1),
+    MAX_MATCHES_PER_ARTICLE,
+  );
+
+  type ScoredItem = { score: number; modifiedMs: number; item: ArticleSearchResultItem };
+  const scored: ScoredItem[] = [];
+
+  for (const record of docs) {
+    const titleLower = record.title.toLowerCase();
+    const slugLower = (record.hugoSlug ?? "").toLowerCase();
+    const titleExact =
+      titleLower.includes(lowerQuery) || slugLower.includes(lowerQuery);
+    const titleAllTerms =
+      !exactPhrase &&
+      terms.length > 1 &&
+      terms.every((t) => titleLower.includes(t) || slugLower.includes(t));
+
+    const exactOrFullBlockMatches: Array<{
+      score: number;
+      match: ArticleSearchBlockMatch;
+    }> = [];
+    const partialTermBlockMatches: Array<{
+      score: number;
+      match: ArticleSearchBlockMatch;
+    }> = [];
+    const coveredTerms = new Set<string>();
+
+    for (const term of terms) {
+      if (titleLower.includes(term) || slugLower.includes(term)) {
+        coveredTerms.add(term);
+      }
+    }
+
+    for (const block of record.doc) {
+      const text = getBlockSearchText(block);
+      if (!text) continue;
+      const lowerText = text.toLowerCase();
+
+      const exactIdx = lowerText.indexOf(lowerQuery);
+      if (exactIdx !== -1) {
+        for (const term of terms) coveredTerms.add(term);
+        exactOrFullBlockMatches.push({
+          score: 20,
+          match: {
+            blockId: block.id,
+            blockType: block.type,
+            snippet: buildMatchSnippet(text, exactIdx, lowerQuery.length),
+          },
+        });
+        continue;
+      }
+
+      if (exactPhrase || terms.length <= 1) continue;
+
+      let matchedCount = 0;
+      let firstIdx = -1;
+      let firstLen = 0;
+      for (const term of terms) {
+        const idx = lowerText.indexOf(term);
+        if (idx !== -1) {
+          coveredTerms.add(term);
+          matchedCount += 1;
+          if (firstIdx === -1 || idx < firstIdx) {
+            firstIdx = idx;
+            firstLen = term.length;
+          }
+        }
+      }
+
+      if (matchedCount === terms.length) {
+        exactOrFullBlockMatches.push({
+          score: 10,
+          match: {
+            blockId: block.id,
+            blockType: block.type,
+            snippet: buildMatchSnippet(text, firstIdx, firstLen),
+          },
+        });
+      } else if (matchedCount > 0) {
+        partialTermBlockMatches.push({
+          score: matchedCount,
+          match: {
+            blockId: block.id,
+            blockType: block.type,
+            snippet: buildMatchSnippet(text, firstIdx, firstLen),
+          },
+        });
+      }
+    }
+
+    const articleAllTerms = !exactPhrase && coveredTerms.size === terms.length;
+    const isMatch =
+      titleExact ||
+      titleAllTerms ||
+      exactOrFullBlockMatches.length > 0 ||
+      articleAllTerms;
+
+    if (!isMatch) continue;
+
+    const combinedMatches =
+      exactOrFullBlockMatches.length > 0
+        ? exactOrFullBlockMatches
+        : partialTermBlockMatches.sort((a, b) => b.score - a.score);
+
+    const score =
+      (titleExact ? 50 : titleAllTerms ? 25 : 0) +
+      exactOrFullBlockMatches.reduce((sum, entry) => sum + entry.score, 0) +
+      (exactOrFullBlockMatches.length === 0 && articleAllTerms
+        ? 5 + Math.min(partialTermBlockMatches.length, 5)
+        : 0);
+
+    scored.push({
+      score,
+      modifiedMs: Date.parse(record.modifiedAt) || 0,
+      item: {
+        documentId: record.id,
+        title: record.title,
+        hugoSlug: record.hugoSlug,
+        modifiedAt: record.modifiedAt,
+        isCurrent: record.id === activeDocumentId,
+        ...(record.deletedAt
+          ? { deleted: true as const, deletedAt: record.deletedAt }
+          : {}),
+        titleMatch: titleExact || titleAllTerms,
+        matchCount: combinedMatches.length,
+        matches: combinedMatches.slice(0, cappedMatches).map((entry) => entry.match),
+      },
+    });
+  }
+
+  scored.sort(
+    (a, b) =>
+      b.score - a.score ||
+      b.modifiedMs - a.modifiedMs ||
+      a.item.documentId.localeCompare(b.item.documentId),
+  );
+
+  const truncated = scored.length > cappedArticles;
+  return {
+    ok: true,
+    query: trimmed,
+    searchedArticleCount: docs.length,
+    totalMatchingArticles: scored.length,
+    truncated,
+    ...(missingDocumentIds.length > 0 ? { missingDocumentIds } : {}),
+    results: scored.slice(0, cappedArticles).map((entry) => entry.item),
+  };
 }
 
 /** Exposes a revision token, title, and all top-level blocks with stable IDs. */

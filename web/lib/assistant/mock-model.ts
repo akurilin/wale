@@ -283,11 +283,77 @@ type CreateArticleResult = {
   emptyBlockId?: string;
 };
 
+type SearchArticlesResult = {
+  ok: boolean;
+  searchedArticleCount: number;
+  results: Array<{
+    documentId: string;
+    title: string;
+    matches: Array<{ blockId: string; snippet: string }>;
+  }>;
+};
+
 function mockMultiArticleStep(
   prompt: LanguageModelV4Prompt,
   userText: string,
   activeDocId: string,
 ) {
+  const scopedSearchMatch = userText.match(
+    /^search in "([^"]+)" for "([^"]+)"/i,
+  );
+  if (scopedSearchMatch) {
+    const targetTitles = scopedSearchMatch[1]
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const query = scopedSearchMatch[2];
+    const list = getToolResultSinceLastUser<ListArticlesResult>(
+      prompt,
+      "list_articles",
+    );
+    if (!list) {
+      return createToolStep("tool-list-articles", "list_articles", {});
+    }
+    const search = getToolResultSinceLastUser<SearchArticlesResult>(
+      prompt,
+      "search_articles",
+    );
+    if (!search) {
+      const ids = list.articles
+        .filter((a) => targetTitles.includes(a.title))
+        .map((a) => a.documentId);
+      return createToolStep("tool-search-articles", "search_articles", {
+        query,
+        documentIds: ids,
+      });
+    }
+    const summary = search.results
+      .map((r) => `${r.title} (${r.matches[0]?.snippet ?? "title match"})`)
+      .join(" | ");
+    return createTextStep(
+      `Scoped search (${search.searchedArticleCount} searched): ${summary || "no matches"}`,
+    );
+  }
+
+  const allSearchMatch = userText.match(/^search articles for "([^"]+)"/i);
+  if (allSearchMatch) {
+    const query = allSearchMatch[1];
+    const search = getToolResultSinceLastUser<SearchArticlesResult>(
+      prompt,
+      "search_articles",
+    );
+    if (!search) {
+      return createToolStep("tool-search-articles", "search_articles", {
+        query,
+      });
+    }
+    const summary = search.results
+      .map((r) => `${r.title} (${r.matches[0]?.snippet ?? "title match"})`)
+      .join(" | ");
+    return createTextStep(
+      `Found ${search.results.length} matching article(s): ${summary || "none"}`,
+    );
+  }
   const splitMatch = userText.match(/^split into "([^"]+)"/i);
   if (splitMatch) {
     const newTitle = splitMatch[1];

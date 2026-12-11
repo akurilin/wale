@@ -166,5 +166,64 @@ test.describe("Assistant Multi-Article Tools", () => {
         page.getByText(/Deleted article "Original Essay" contains:.*Opening thesis/i),
       ).toBeVisible();
     });
+
+    await test.step("Full-text search across all articles and within a selected subset", async () => {
+      await seedDocument(
+        [
+          {
+            id: "notes-1",
+            type: "p",
+            children: [
+              { text: "A separate field log about " },
+              { text: "important emphasis", italic: true },
+              { text: " and coastal weather." },
+            ],
+          },
+        ],
+        "Field Log",
+      );
+
+      // Workspace-wide search matches across bold/italic inline leaf boundaries in both articles.
+      await page
+        .getByLabel("Message input")
+        .fill('search articles for "with important emphasis"');
+      await page.getByLabel("Send message").click();
+      await expect(
+        page.getByText(/Found 1 matching article\(s\): Part Two Revised/i),
+      ).toBeVisible();
+      await expect(
+        page.getByTestId("tool-status-search_articles").last(),
+      ).toContainText('Searched articles for “with important emphasis”');
+
+      // Multi-article search matches both active articles (and excludes the deleted one).
+      await page
+        .getByLabel("Message input")
+        .fill('search articles for "important emphasis"');
+      await page.getByLabel("Send message").click();
+      await expect(
+        page.getByText(/Found 2 matching article\(s\):.*Part Two Revised.*Field Log|Found 2 matching article\(s\):.*Field Log.*Part Two Revised/i),
+      ).toBeVisible();
+
+      // Scoped search restricted to a caller-selected subset of documents.
+      await page
+        .getByLabel("Message input")
+        .fill('search in "Field Log" for "important emphasis"');
+      await page.getByLabel("Send message").click();
+      await expect(
+        page.getByText(/Scoped search \(1 searched\): Field Log/i),
+      ).toBeVisible();
+      await expect(
+        page.getByTestId("tool-status-search_articles").last(),
+      ).toContainText('Searched 1 article for “important emphasis”');
+
+      // Image caption search matches the moved image block in Part Two Revised.
+      await page
+        .getByLabel("Message input")
+        .fill('search articles for "Fog rolling in"');
+      await page.getByLabel("Send message").click();
+      await expect(
+        page.getByText(/Found 1 matching article\(s\): Part Two Revised \(Harbor lighthouse — Figure 1: Fog rolling in\)/i),
+      ).toBeVisible();
+    });
   });
 });

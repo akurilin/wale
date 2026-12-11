@@ -19,6 +19,7 @@ import {
   readDocumentForAssistant,
   replyToCommentForAssistant,
   resolveCommentForAssistant,
+  searchDocumentsForAssistant,
 } from "@/lib/document/agent-document";
 import { listFeedbackForAssistant } from "@/lib/share/storage";
 import { buildChecklistCapabilities } from "./checklist-tools";
@@ -219,6 +220,45 @@ const listArticlesInputSchema = z.object({
     ),
 });
 
+const searchArticlesInputSchema = z.object({
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .max(300)
+    .describe(
+      "Search phrase or keywords. Matches case-insensitively across titles, slugs, prose blocks (including across inline formatting/links), and image alt/caption text.",
+    ),
+  documentIds: z
+    .array(documentIdSchema)
+    .min(1)
+    .optional()
+    .describe(
+      "Optional list of specific article documentIds to search within. Omit to search across all articles in the workspace.",
+    ),
+  includeDeleted: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe(
+      "Defaults to false (active articles only). Set true ONLY when the user explicitly asks to search soft-deleted articles.",
+    ),
+  exactPhrase: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe(
+      "Set true to require an exact case-insensitive substring match of query. When false (default), exact phrase hits rank highest and multi-word queries also match blocks/articles containing all keywords.",
+    ),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .max(50)
+    .optional()
+    .describe("Maximum number of matching articles to return (default 20, max 50)."),
+});
+
 const createArticleInputSchema = z.object({
   title: z
     .string()
@@ -349,7 +389,7 @@ const commentIdInputSchema = z.object({
 
 const DOCUMENT_TOOLS_INSTRUCTIONS = [
   "Articles in the workspace are available through tools, and every article-targeted tool requires an explicit `documentId`. The currently open article's ID is provided in `[Request context]` as `Active article documentId: <id>`.",
-  "Use `list_articles` to discover other articles in the workspace (active articles only by default; pass `includeDeleted: true` only when the user explicitly asks to inspect deleted articles). Use `read_document` with the target `documentId` before making document-specific claims (pass `includeDeleted: true` only when explicitly asked to inspect a soft-deleted article).",
+  "Use `list_articles` to discover other articles in the workspace (active articles only by default; pass `includeDeleted: true` only when the user explicitly asks to inspect deleted articles). Use `search_articles` to full-text search across all articles—or pass `documentIds` to restrict the search to a specific subset of articles—returning ranked matching articles with block IDs and snippets. Use `read_document` with the target `documentId` before making document-specific claims (pass `includeDeleted: true` only when explicitly asked to inspect a soft-deleted article).",
   "Only call `edit_document`, `create_article`, `rename_article`, or `delete_article` when the user explicitly asks you to make those changes—never create, edit, rename, or delete articles speculatively when the user is just conversing, brainstorming, asking questions, or seeking feedback (offer suggestions in chat instead, or ask before applying changes if their intent is ambiguous).",
   "Extra caution with `delete_article`: only delete a specific article when the user explicitly asks to delete it (if ambiguous which article they mean, ask first). `delete_article` cannot delete the currently open article; tell the user to switch to another article or delete it from the sidebar. If `delete_article` disables active share links (`disabledShareLinkCount > 0`), mention that briefly.",
   "When splitting an article or moving/copying existing sections or embedded images across articles, prefer `create_article` followed by `edit_document` with atomic `move_blocks` or `copy_blocks` (passing the exact `blockIds` from `read_document`). That preserves embedded images (with alt text, captions, and dimensions), inline formatting, links, and lists losslessly in a single atomic transaction—and avoids re-typing prose. If `create_article` starts blank, it returns `emptyBlockId` so you can delete the empty starter paragraph in the same `edit_document` call right after `move_blocks`/`copy_blocks`. If `move_blocks` reports `unanchoredCommentIds` or `danglingFootnotes`, tell the writer (or move the matching footnote definition blocks as well).",
@@ -496,6 +536,26 @@ export function buildDocumentCapabilities(
             truncated,
           };
         },
+      }),
+      search_articles: tool({
+        description:
+          "Full-text search across all articles in the workspace, or across a specific subset of articles when documentIds is provided. Searches titles, slugs, prose blocks (across bold/italic/link boundaries), and image alt/captions, returning ranked articles with matching blockIds and excerpts. Soft-deleted articles are excluded unless includeDeleted is true.",
+        inputSchema: searchArticlesInputSchema,
+        execute: async ({
+          query,
+          documentIds,
+          includeDeleted,
+          exactPhrase,
+          limit,
+        }) =>
+          searchDocumentsForAssistant({
+            query,
+            documentIds,
+            includeDeleted,
+            exactPhrase,
+            limit,
+            activeDocumentId: document.id,
+          }),
       }),
       create_article: tool({
         description:

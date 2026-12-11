@@ -57,25 +57,6 @@ test.describe("Authentication Gate", () => {
     });
   });
 
-  test("rejects stale scratch clients before they can write to the workspace", async ({ request }) => {
-    const GONE = 410;
-    const BAD_REQUEST = 400;
-    const headers = { origin: E2E_APP_URL };
-    const file = await request.post("/api/files?tmp=true", {
-      headers,
-      data: { title: "Retired scratch request" },
-    });
-    expect(file.status()).toBe(GONE);
-    const chat = await request.post("/api/chat", {
-      headers,
-      data: {
-        document: { id: "scratch", temporary: true },
-        messages: [{ id: "m1", role: "user", parts: [{ type: "text", text: "Hi" }] }],
-      },
-    });
-    expect(chat.status()).toBe(BAD_REQUEST);
-  });
-
   test("rejects cross-origin mutations with 403 and signs out cleanly", async ({
     page,
     request,

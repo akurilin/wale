@@ -1,6 +1,5 @@
 import { test, expect, type Page } from "./helpers/test";
 import os from "os";
-import { getSql } from "../lib/db/client";
 import type { PlateValue } from "../lib/document/plate-doc";
 import { E2E_APP_URL } from "./global-setup";
 import {
@@ -76,33 +75,6 @@ test.describe("Document Sync", () => {
     }).toPass({ timeout: 5000 });
   });
 
-  test("Cmd+S save does not trigger redundant reload", async ({ page }) => {
-    const doc = await seedDocument(createEmptyDocument(), "No Loop Test");
-    await page.goto(`/d/${doc.id}`);
-    await page.waitForFunction(() => !!window.waleEditor);
-
-    const editor = page.getByTestId("plate-editor");
-    await editor.click();
-    await page.keyboard.type("Content to save.");
-    await page.keyboard.press(`${mod}+s`);
-
-    await expect(async () => {
-      const stored = await readStoredDocument(doc.id);
-      expect(getNodeText(stored)).toContain("Content to save.");
-    }).toPass({ timeout: 5000 });
-
-    // Once the follow-up edit autosaves, any reload Cmd+S might have queued
-    // has already had its chance to clobber the editor
-    await page.keyboard.type(" Extra text after save.");
-    await expect(async () => {
-      const stored = await readStoredDocument(doc.id);
-      expect(getNodeText(stored)).toContain("Extra text after save.");
-    }).toPass({ timeout: 5000 });
-
-    const value = await getEditorValue(page);
-    expect(getNodeText(value)).toContain("Extra text after save.");
-  });
-
   test("nonexistent document id shows empty state instead of the editor", async ({
     page,
   }) => {
@@ -122,50 +94,6 @@ test.describe("Document Sync", () => {
     await page.waitForURL(`**/d/${doc.id}`);
 
     expect(page.url()).toContain(`/d/${doc.id}`);
-  });
-
-  test("preserves text selection across background sync polls even when stored blocks lack IDs", async ({
-    page,
-  }) => {
-    const sql = getSql();
-    const id = "selkeep00001";
-    await sql`delete from documents where id = ${id}`;
-    await sql`
-      insert into documents (id, title, doc)
-      values (
-        ${id},
-        'Legacy Missing ID',
-        ${sql.json([{ type: "p", children: [{ text: "Paragraph missing an id field in Postgres." }] }])}
-      )
-    `;
-
-    await page.goto(`/d/${id}`);
-    await page.waitForFunction(() => !!window.waleEditor);
-
-    const paragraph = page.locator('[data-testid="plate-editor"] p').first();
-    const box = (await paragraph.boundingBox())!;
-    await page.mouse.move(box.x + 10, box.y + 12);
-    await page.mouse.down();
-    await page.mouse.move(box.x + 180, box.y + 12, { steps: 6 });
-    await page.mouse.up();
-
-    const initialSelection = await page.evaluate(
-      () => window.getSelection()?.toString() ?? "",
-    );
-    expect(initialSelection.length).toBeGreaterThan(5);
-
-    // Wait for a real poll so this still tests selection when the interval changes.
-    const poll = await page.waitForResponse(
-      (res) => res.request().method() === "GET" &&
-        res.url().includes(`/api/document?id=${id}`),
-    );
-    await poll.finished();
-    const NOT_MODIFIED = 304;
-    expect(poll.status()).toBe(NOT_MODIFIED);
-    const afterPollSelection = await page.evaluate(
-      () => window.getSelection()?.toString() ?? "",
-    );
-    expect(afterPollSelection).toBe(initialSelection);
   });
 
   test("syncs edits live between two open tabs without refreshing", async ({

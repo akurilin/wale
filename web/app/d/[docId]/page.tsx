@@ -1,9 +1,11 @@
 import { EditorPageClient } from "@/app/editor-page-client";
 import { NoFileSelected } from "@/app/no-file-selected";
+import { DocumentListProvider } from "@/components/document-list";
 import { requirePageAuth } from "@/lib/auth/server";
 import { listComments } from "@/lib/document/comments";
 import {
   isValidDocumentId,
+  listDocuments,
   readDocumentRecord,
 } from "@/lib/document/storage";
 import { docPath } from "@/lib/routes";
@@ -40,11 +42,12 @@ export default async function DocumentEditorPage({
     );
   }
 
-  const [initialComments, initialSettings, initialFeedbackCount] =
+  const [initialComments, initialSettings, initialFeedbackCount, initialDocs] =
     await Promise.all([
       listComments(docId),
       readAppSettings(),
       countOpenFeedbackForDocument(docId),
+      listDocuments(),
     ]);
 
   const initialModelTier = resolveDocumentModelTier(
@@ -53,21 +56,22 @@ export default async function DocumentEditorPage({
   );
 
   return (
-    <EditorPageClient
-      key={docId}
-      docId={docId}
-      initialTitle={record.title}
-      initialValue={record.value}
-      initialRevision={record.revision}
-      initialComments={initialComments}
-      initialFeedbackCount={initialFeedbackCount}
-      initialUsage={record.meta.usage}
-      initialLastReplyUsage={record.meta.lastReplyUsage}
-      initialChecklist={record.meta.checklist}
-      initialHugo={record.hugo}
-      initialChatSessions={record.chatSessions}
-      initialSettings={initialSettings}
-      initialModelTier={initialModelTier}
-    />
+    <DocumentListProvider key={docId} initialDocs={initialDocs}>
+      <EditorPageClient
+        docId={docId}
+        initialTitle={record.title}
+        initialValue={record.value}
+        initialRevision={record.revision}
+        initialComments={initialComments}
+        initialFeedbackCount={initialFeedbackCount}
+        initialUsage={record.meta.usage}
+        initialLastReplyUsage={record.meta.lastReplyUsage}
+        initialChecklist={record.meta.checklist}
+        initialHugo={record.hugo}
+        initialChatSessions={record.chatSessions}
+        initialSettings={initialSettings}
+        initialModelTier={initialModelTier}
+      />
+    </DocumentListProvider>
   );
 }

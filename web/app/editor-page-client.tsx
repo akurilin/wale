@@ -65,7 +65,7 @@ import {
   HIDDEN_COMMENTS_INTERACTION,
   WaleDocumentPaper,
 } from "@/components/editor/wale-editor";
-import { DocumentListProvider, useDocumentList } from "@/components/document-list";
+import { useDocumentList } from "@/components/document-list";
 import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
 import type { PersistedChatSessions } from "@/lib/assistant/chat-session";
@@ -157,15 +157,7 @@ type EditorPageClientProps = {
  * Client-side shell for Wale's essay writing experience:
  * Top layout bar | Documents sidebar | Essay paper + Margin comments | Assistant chat.
  */
-export function EditorPageClient(props: EditorPageClientProps) {
-  return (
-    <DocumentListProvider>
-      <EditorPageClientInner {...props} />
-    </DocumentListProvider>
-  );
-}
-
-function EditorPageClientInner({
+export function EditorPageClient({
   docId,
   initialTitle,
   initialValue,
@@ -1514,14 +1506,17 @@ function EditorPageClientInner({
               compact ? "absolute inset-0 z-30 w-full" : "max-lg:hidden",
             )}
           >
-            <FileExplorer
-              activeDocId={docId}
-              publicationDate={hugo.value.date ?? undefined}
-              onSelectDoc={handleSelectDoc}
-              onRenameActive={setTitle}
-              onBeforeDeleteActive={saveArticle}
-              onDeletedActive={handleDeletedActiveDoc}
-            />
+            {/* Wait for saved layout preferences and active controls on initial load. */}
+            {layoutHydrated && (
+              <FileExplorer
+                activeDocId={docId}
+                publicationDate={hugo.value.date ?? undefined}
+                onSelectDoc={handleSelectDoc}
+                onRenameActive={setTitle}
+                onBeforeDeleteActive={saveArticle}
+                onDeletedActive={handleDeletedActiveDoc}
+              />
+            )}
           </div>
         )}
 

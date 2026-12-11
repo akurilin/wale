@@ -2,6 +2,7 @@
 
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -65,7 +66,8 @@ export function FileExplorer({
     order,
   );
 
-  useEffect(() => {
+  // Apply the saved order before a document switch paints the new rows.
+  useLayoutEffect(() => {
     const stored = localStorage.getItem(SORT_KEY);
     if (stored && Object.hasOwn(sortLabels, stored)) setOrder(stored as SortOrder);
   }, []);

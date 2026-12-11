@@ -26,12 +26,12 @@ const DocumentListContext = createContext<DocumentList | null>(null);
 // Shared snapshots have no provider and always use the published URL.
 export function DocumentListProvider({
   children,
-  saved = true,
+  initialDocs = null,
 }: {
   children: ReactNode;
-  saved?: boolean;
+  initialDocs?: ListedDocument[] | null;
 }) {
-  const [docs, setDocs] = useState<ListedDocument[] | null>(null);
+  const [docs, setDocs] = useState(initialDocs);
   const fetchDocs = useCallback(async () => {
     try {
       const res = await fetch("/api/files");
@@ -42,10 +42,11 @@ export function DocumentListProvider({
   }, []);
 
   useEffect(() => {
-    if (saved) void fetchDocs();
+    // Editor routes supply the list with the document so rows appear on first paint.
+    if (initialDocs === null) void fetchDocs();
     window.addEventListener("focus", fetchDocs);
     return () => window.removeEventListener("focus", fetchDocs);
-  }, [saved, fetchDocs]);
+  }, [initialDocs, fetchDocs]);
 
   return (
     <DocumentListContext.Provider value={{ docs, setDocs, fetchDocs }}>

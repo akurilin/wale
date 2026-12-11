@@ -81,6 +81,30 @@ export function ApiTokenSection({
   const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => () => clearTimeout(copiedTimer.current), []);
 
+  useEffect(() => {
+    if (!confirmingRotate) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (state !== "working") {
+        setConfirmingRotate(false);
+        setState("idle");
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [confirmingRotate, state]);
+
   // Timestamps render in the browser's locale and zone, which the server
   // can't know, so they wait for hydration instead of mismatching it.
   const hydrated = useSyncExternalStore(noopSubscribe, () => true, () => false);

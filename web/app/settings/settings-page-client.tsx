@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   Check,
@@ -60,6 +61,17 @@ function formatCompactPrice(model: CatalogModel): string | null {
   return `${formatPriceAmount(model.inputPricePerMillion)} / ${formatPriceAmount(model.outputPricePerMillion)}`;
 }
 
+function isEditableElement(target: EventTarget | null): target is HTMLElement {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return (
+    tag === "INPUT" ||
+    tag === "TEXTAREA" ||
+    tag === "SELECT" ||
+    target.isContentEditable
+  );
+}
+
 /**
  * Pill-triggered searchable combobox for choosing an OpenRouter model, modeled
  * after clean two-tier orchestrator settings.
@@ -82,6 +94,7 @@ function ModelPicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Ensure the currently selected model (and sane defaults) remain visible
@@ -134,18 +147,28 @@ function ModelPicker({
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setOpen(false);
-        setQuery("");
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey
+      ) {
+        return;
       }
+      e.preventDefault();
+      setOpen(false);
+      setQuery("");
+      triggerRef.current?.focus();
     };
     document.addEventListener("mousedown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keydown", onKeyDown, true);
     return () => {
       cancelAnimationFrame(raf);
       document.removeEventListener("mousedown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keydown", onKeyDown, true);
     };
   }, [open]);
 
@@ -155,6 +178,7 @@ function ModelPicker({
   return (
     <div ref={containerRef} className="relative flex flex-col items-end gap-1.5 max-sm:w-full max-sm:items-stretch">
       <button
+        ref={triggerRef}
         type="button"
         data-testid={testId}
         aria-label={label}
@@ -299,9 +323,39 @@ export function SettingsPageClient({
   appUrl: string;
   backHref: string;
 }) {
+  const router = useRouter();
   const [settings, setSettings] = useState<AppSettings>(initialSettings);
   const [models, setModels] = useState<CatalogModel[]>(initialModels);
   const [saveState, setSaveState] = useState<SettingsSaveState>("idle");
+
+  // Escape returns to the previous screen (usually the editor), unless a
+  // nested popover/confirmation handled it or a text field is focused (blur
+  // first so unsaved edits aren't discarded on a stray Escape).
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        e.repeat ||
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey
+      ) {
+        return;
+      }
+      if (isEditableElement(e.target)) {
+        e.preventDefault();
+        e.target.blur();
+        return;
+      }
+      e.preventDefault();
+      router.push(backHref);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [backHref, router]);
 
   // Retry fetching OpenRouter models client-side if SSR catalog load failed.
   useEffect(() => {
@@ -362,6 +416,8 @@ export function SettingsPageClient({
           <Link
             href={backHref}
             data-testid="settings-back-link"
+            title="Back to editor (Esc)"
+            aria-keyshortcuts="Escape"
             className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
           >
             <ArrowLeft className="size-4" aria-hidden="true" />

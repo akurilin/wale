@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Trash2, Undo2 } from "lucide-react";
 import type { MemoryState } from "@/lib/assistant/memory";
 import { cn } from "@/lib/utils";
@@ -41,6 +41,29 @@ export function MemorySection({
   const isOverLimit = byteLength > memory.maxBytes;
   const isDirty = trimmedDraft !== memory.content;
   const working = workingAction !== null;
+
+  useEffect(() => {
+    if (!confirmingClear) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (
+        e.key !== "Escape" ||
+        e.defaultPrevented ||
+        e.isComposing ||
+        e.metaKey ||
+        e.ctrlKey ||
+        e.altKey ||
+        e.shiftKey
+      ) {
+        return;
+      }
+      e.preventDefault();
+      if (!working) {
+        setConfirmingClear(false);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [confirmingClear, working]);
   const canSave = isDirty && !isOverLimit && !working;
   const canUndo = memory.canUndo && !working;
   const canClear = (memory.content.length > 0 || memory.canUndo) && !working;

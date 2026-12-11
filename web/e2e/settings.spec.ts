@@ -1,5 +1,6 @@
 import { expect, test } from "./helpers/test";
 import { E2E_APP_URL } from "./global-setup";
+import { waitForUiSettled } from "./helpers/ui";
 import {
   DEFAULT_DEEP_MODEL_ID,
   DEFAULT_FAST_MODEL_ID,
@@ -244,6 +245,88 @@ test.describe("Assistant Model Tiers & Settings", () => {
         canUndo: false,
         maxBytes: 4096,
       });
+    });
+  });
+
+  test("Escape on Settings returns to the previous screen without preempting pickers, confirmations, or focused inputs", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument("Draft content for Escape back navigation."),
+      "Escape Back Draft",
+    );
+
+    await test.step("Escape immediately returns to the originating document", async () => {
+      await page.goto(`/d/${doc.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
+
+      await page.getByTestId("assistant-model-settings-button").click();
+      await page.waitForURL(new RegExp(`/settings\\?from=${doc.id}`));
+      await expect(page.getByTestId("deep-model-picker")).toBeVisible();
+
+      await page.keyboard.press("Escape");
+      await page.waitForURL(`**/d/${doc.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
+    });
+
+    await test.step("Escape closes an open model picker first, then returns on the second press", async () => {
+      await page.getByTestId("assistant-model-settings-button").click();
+      await page.waitForURL(new RegExp(`/settings\\?from=${doc.id}`));
+
+      const deepPicker = page.getByTestId("deep-model-picker");
+      await deepPicker.click();
+      const deepSearch = page.getByTestId("deep-model-picker-search");
+      await expect(deepSearch).toBeVisible();
+
+      await page.keyboard.press("Escape");
+      await expect(deepSearch).toBeHidden();
+      await waitForUiSettled(page);
+      expect(page.url()).toContain(`/settings?from=${doc.id}`);
+
+      await page.keyboard.press("Escape");
+      await page.waitForURL(`**/d/${doc.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
+    });
+
+    await test.step("Escape blurs a focused input first, then returns on the second press", async () => {
+      await page.getByTestId("assistant-model-settings-button").click();
+      await page.waitForURL(new RegExp(`/settings\\?from=${doc.id}`));
+
+      const textarea = page.getByTestId("memory-textarea");
+      await textarea.click();
+      await textarea.fill("Unsaved preference");
+      await expect(textarea).toBeFocused();
+
+      await page.keyboard.press("Escape");
+      await expect(textarea).not.toBeFocused();
+      await expect(textarea).toHaveValue("Unsaved preference");
+      await waitForUiSettled(page);
+      expect(page.url()).toContain(`/settings?from=${doc.id}`);
+
+      await page.keyboard.press("Escape");
+      await page.waitForURL(`**/d/${doc.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
+    });
+
+    await test.step("Escape dismisses an inline confirmation banner before returning via fallback home route", async () => {
+      await page.goto("/settings");
+      const textarea = page.getByTestId("memory-textarea");
+      await textarea.fill("Keep concise");
+      await page.getByTestId("memory-save").click();
+      await expect(page.getByTestId("memory-status")).toHaveText("Saved");
+
+      await page.getByTestId("memory-clear").click();
+      const banner = page.getByTestId("memory-clear-confirm-banner");
+      await expect(banner).toBeVisible();
+
+      await page.keyboard.press("Escape");
+      await expect(banner).toBeHidden();
+      await waitForUiSettled(page);
+      expect(new URL(page.url()).pathname).toBe("/settings");
+
+      await page.keyboard.press("Escape");
+      await page.waitForURL(`**/d/${doc.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
     });
   });
 });

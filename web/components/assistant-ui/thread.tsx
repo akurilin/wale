@@ -20,6 +20,7 @@ import {
   useAuiState,
 } from "@assistant-ui/react";
 import {
+  AlertCircleIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   CheckIcon,
@@ -615,7 +616,7 @@ const MessageError: FC = () => {
   return (
     <MessagePrimitive.Error>
       <ErrorPrimitive.Root className="aui-message-error-root mt-2 rounded-md border border-destructive bg-destructive/10 p-3 text-destructive text-sm">
-        <ErrorPrimitive.Message className="aui-message-error-message line-clamp-2" />
+        <ErrorPrimitive.Message className="aui-message-error-message break-words" />
       </ErrorPrimitive.Root>
     </MessagePrimitive.Error>
   );
@@ -671,6 +672,8 @@ function formatFirecrawlCachedCopy(
 // Keep the pill consistent as the first response turns into a multi-step run.
 const ACTIVITY_PILL_CLASS =
   "inline-flex max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-muted/40 px-2.5 py-1 text-xs text-muted-foreground";
+const FAILED_ACTIVITY_PILL_CLASS =
+  "border-destructive/35 bg-destructive/10 text-destructive/90";
 const ActivitySpinner = () => (
   <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
 );
@@ -684,20 +687,24 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
   toolName,
   args,
   result,
+  isError,
   status,
 }) => {
   const activeDocId = useContext(WalkthroughContext)?.docId;
   const isRunning = status?.type === "running";
+  const failed = isToolCallFailed({ result, isRunning, isError, status });
   const cachedCopy =
-    !isRunning && toolName === "read_webpage"
+    !isRunning && !failed && toolName === "read_webpage"
       ? formatFirecrawlCachedCopy(result)
       : null;
+  const errorTooltip = failed ? extractToolErrorMessage(result) : undefined;
   const { label, Icon } = describeToolCall(
     toolName,
     args,
     result,
     isRunning,
     activeDocId,
+    failed,
   );
 
   return (
@@ -708,12 +715,15 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
           : `tool-status-${toolName}`
       }
       data-status={isRunning ? "running" : "complete"}
+      data-failed={failed ? "true" : undefined}
       data-cache-state={cachedCopy ? "hit" : undefined}
-      title={cachedCopy?.tooltip}
-      className={ACTIVITY_PILL_CLASS}
+      title={errorTooltip ?? cachedCopy?.tooltip}
+      className={cn(ACTIVITY_PILL_CLASS, failed && FAILED_ACTIVITY_PILL_CLASS)}
     >
       {isRunning ? (
         <ActivitySpinner />
+      ) : failed ? (
+        <AlertCircleIcon className="size-3 shrink-0" />
       ) : (
         <Icon className="size-3 shrink-0" />
       )}
@@ -736,9 +746,51 @@ function extractToolResultTitle(result: unknown): string {
   return typeof title === "string" ? title.trim() : "";
 }
 
-function isToolResultFailed(result: unknown, isRunning: boolean): boolean {
-  if (isRunning || !result || typeof result !== "object") return false;
-  return (result as { ok?: unknown }).ok === false;
+function extractToolErrorMessage(result: unknown): string | undefined {
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    return undefined;
+  }
+  const record = result as { error?: unknown; message?: unknown };
+  if (typeof record.error === "string" && record.error.trim()) {
+    return record.error.trim();
+  }
+  if (typeof record.message === "string" && record.message.trim()) {
+    return record.message.trim();
+  }
+  return undefined;
+}
+
+function isToolCallFailed({
+  result,
+  isRunning,
+  isError,
+  status,
+}: {
+  result: unknown;
+  isRunning: boolean;
+  isError?: boolean;
+  status?: { readonly type?: string };
+}): boolean {
+  if (isRunning) return false;
+  if (isError === true) return true;
+  if (status?.type === "incomplete") return true;
+  // All Wale tools run server-side, so a settled call with no result (including
+  // one assistant-ui marks `requires-action` after reload) never completed.
+  if (result === undefined) return true;
+  if (!result || typeof result !== "object" || Array.isArray(result)) {
+    return false;
+  }
+  const record = result as { ok?: unknown; error?: unknown };
+  if (record.ok === false) return true;
+  if (
+    record.ok !== true &&
+    record.error != null &&
+    record.error !== false &&
+    record.error !== ""
+  ) {
+    return true;
+  }
+  return false;
 }
 
 function extractToolTargetDocId(args: unknown, result: unknown): string {
@@ -763,21 +815,30 @@ function describeToolCall(
   result: unknown,
   isRunning: boolean,
   activeDocId?: string,
+  failedOverride?: boolean,
 ): { label: string; Icon: typeof CheckIcon } {
   const record =
     args && typeof args === "object" ? (args as Record<string, unknown>) : {};
-  const failed = isToolResultFailed(result, isRunning);
+  const failed = failedOverride ?? isToolCallFailed({ result, isRunning });
   const resultTitle = extractToolResultTitle(result);
   const argTitle = typeof record.title === "string" ? record.title.trim() : "";
   const title = resultTitle || argTitle;
   const targetDocId = extractToolTargetDocId(args, result);
   const isOtherDoc = Boolean(targetDocId && activeDocId && targetDocId !== activeDocId);
 
-  let label = isRunning ? `Running ${toolName}…` : `Used ${toolName}`;
+  let label = isRunning
+    ? `Running ${toolName}…`
+    : failed
+      ? `Couldn’t run ${toolName}`
+      : `Used ${toolName}`;
   let Icon = CheckIcon;
 
   if (toolName === "update_memory") {
-    label = isRunning ? "Updating memory…" : "Memory update";
+    label = isRunning
+      ? "Updating memory…"
+      : failed
+        ? "Couldn’t update memory"
+        : "Memory update";
   } else if (toolName === "web_search") {
     Icon = SearchIcon;
     const query = typeof record.query === "string" ? record.query : "";
@@ -785,9 +846,13 @@ function describeToolCall(
       ? query
         ? `Searching “${query}”…`
         : "Searching the web…"
-      : query
-        ? `Searched “${query}”`
-        : "Searched the web";
+      : failed
+        ? query
+          ? `Couldn’t search “${query}”`
+          : "Couldn’t search the web"
+        : query
+          ? `Searched “${query}”`
+          : "Searched the web";
   } else if (toolName === "read_webpage") {
     Icon = GlobeIcon;
     const url = typeof record.url === "string" ? formatCompactUrl(record.url) : "";
@@ -795,9 +860,13 @@ function describeToolCall(
       ? url
         ? `Reading ${url}…`
         : "Reading webpage…"
-      : url
-        ? `Read ${url}`
-        : "Read webpage";
+      : failed
+        ? url
+          ? `Couldn’t read ${url}`
+          : "Couldn’t read webpage"
+        : url
+          ? `Read ${url}`
+          : "Read webpage";
   } else if (toolName === "map_website") {
     Icon = MapIcon;
     const url = typeof record.url === "string" ? formatCompactUrl(record.url) : "";
@@ -805,12 +874,20 @@ function describeToolCall(
       ? url
         ? `Mapping ${url}…`
         : "Mapping website…"
-      : url
-        ? `Mapped ${url}`
-        : "Mapped website";
+      : failed
+        ? url
+          ? `Couldn’t map ${url}`
+          : "Couldn’t map website"
+        : url
+          ? `Mapped ${url}`
+          : "Mapped website";
   } else if (toolName === "list_articles") {
     Icon = FolderOpenIcon;
-    label = isRunning ? "Listing articles…" : "Listed articles";
+    label = isRunning
+      ? "Listing articles…"
+      : failed
+        ? "Couldn’t list articles"
+        : "Listed articles";
   } else if (toolName === "search_articles") {
     Icon = SearchIcon;
     const query = typeof record.query === "string" ? record.query.trim() : "";
@@ -892,46 +969,97 @@ function describeToolCall(
     }
   } else if (toolName === "read_comments") {
     Icon = MessageSquareIcon;
-    label = isRunning ? "Reading comments…" : "Read comments";
+    label = isRunning
+      ? "Reading comments…"
+      : failed
+        ? "Couldn’t read comments"
+        : "Read comments";
+  } else if (toolName === "read_feedback") {
+    Icon = MessageSquareIcon;
+    label = isRunning
+      ? "Reading feedback…"
+      : failed
+        ? "Couldn’t read feedback"
+        : "Read feedback";
   } else if (toolName === "add_comment") {
     Icon = MessageSquarePlusIcon;
-    label = isRunning ? "Adding comment…" : "Added comment";
+    label = isRunning
+      ? "Adding comment…"
+      : failed
+        ? "Couldn’t add comment"
+        : "Added comment";
   } else if (toolName === "reply_to_comment") {
     Icon = MessageSquareIcon;
-    label = isRunning ? "Replying to comment…" : "Replied to comment";
+    label = isRunning
+      ? "Replying to comment…"
+      : failed
+        ? "Couldn’t reply to comment"
+        : "Replied to comment";
   } else if (toolName === "resolve_comment") {
     Icon = CheckIcon;
-    label = isRunning ? "Resolving comment…" : "Resolved comment";
+    label = isRunning
+      ? "Resolving comment…"
+      : failed
+        ? "Couldn’t resolve comment"
+        : "Resolved comment";
   } else if (toolName === "delete_comment") {
     Icon = Trash2Icon;
-    label = isRunning ? "Deleting comment…" : "Deleted comment";
+    label = isRunning
+      ? "Deleting comment…"
+      : failed
+        ? "Couldn’t delete comment"
+        : "Deleted comment";
   } else if (toolName === "read_checklist") {
     Icon = ListChecksIcon;
-    label = isRunning ? "Reading checklist…" : "Read checklist";
+    label = isRunning
+      ? "Reading checklist…"
+      : failed
+        ? "Couldn’t read checklist"
+        : "Read checklist";
   } else if (toolName === "add_checklist_tasks") {
     Icon = ListPlusIcon;
     const count = Array.isArray(record.tasks) ? record.tasks.length : 1;
     const noun = count === 1 ? "task" : `${count} tasks`;
-    label = isRunning ? `Adding ${noun}…` : `Added ${noun} to checklist`;
+    label = isRunning
+      ? `Adding ${noun}…`
+      : failed
+        ? `Couldn’t add ${noun}`
+        : `Added ${noun} to checklist`;
   } else if (toolName === "update_checklist_task") {
     Icon = ListChecksIcon;
     const verb =
-      record.done === true ? ["Completing", "Completed"]
-      : record.done === false ? ["Reopening", "Reopened"]
-      : ["Updating", "Updated"];
-    label = isRunning ? `${verb[0]} task…` : `${verb[1]} task`;
+      record.done === true ? ["Completing", "Completed", "complete"]
+      : record.done === false ? ["Reopening", "Reopened", "reopen"]
+      : ["Updating", "Updated", "update"];
+    label = isRunning
+      ? `${verb[0]} task…`
+      : failed
+        ? `Couldn’t ${verb[2]} task`
+        : `${verb[1]} task`;
   } else if (toolName === "delete_checklist_task") {
     Icon = Trash2Icon;
-    label = isRunning ? "Removing task…" : "Removed task";
+    label = isRunning
+      ? "Removing task…"
+      : failed
+        ? "Couldn’t remove task"
+        : "Removed task";
   } else if (toolName === "read_hugo_metadata") {
     Icon = FileTextIcon;
-    label = isRunning ? "Reading Hugo settings…" : "Read Hugo settings";
+    label = isRunning
+      ? "Reading Hugo settings…"
+      : failed
+        ? "Couldn’t read Hugo settings"
+        : "Read Hugo settings";
   } else if (toolName === "update_hugo_metadata") {
     Icon = PencilIcon;
     const fields = Object.keys(record)
       .filter((key) => key !== "documentId")
       .join(", ");
-    label = isRunning ? "Updating Hugo settings…" : `Updated Hugo ${fields || "settings"}`;
+    label = isRunning
+      ? "Updating Hugo settings…"
+      : failed
+        ? "Couldn’t update Hugo settings"
+        : `Updated Hugo ${fields || "settings"}`;
   }
 
   return { label, Icon };
@@ -999,6 +1127,7 @@ type ActivityStep =
   | {
       kind: Exclude<ActivityKind, "thought">;
       isRunning: boolean;
+      failed: boolean;
       toolName: string;
       args: unknown;
     };
@@ -1013,8 +1142,8 @@ function toActivitySteps(
 ): ActivityStep[] {
   const steps: ActivityStep[] = [];
   for (const part of parts) {
-    const isRunning =
-      (part.status as { type?: string } | undefined)?.type === "running";
+    const status = part.status as { type?: string } | undefined;
+    const isRunning = status?.type === "running";
     if (part.type === "reasoning") {
       const text = typeof part.text === "string" ? part.text.trim() : "";
       if (isRunning || text.length > 0) steps.push({ kind: "thought", isRunning });
@@ -1023,6 +1152,12 @@ function toActivitySteps(
       steps.push({
         kind: TOOL_ACTIVITY_KIND[toolName] ?? "tool",
         isRunning,
+        failed: isToolCallFailed({
+          result: part.result,
+          isRunning,
+          isError: part.isError === true,
+          status,
+        }),
         toolName,
         args: part.args,
       });
@@ -1095,11 +1230,16 @@ const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
       ? PENDING_LABEL
       : describeToolCall(running.toolName, running.args, undefined, true).label;
   const stepCount = `${steps.length} steps`;
+  const failedCount = steps.filter(
+    (step) => step.kind !== "thought" && step.failed,
+  ).length;
+  const hasFailures = !isLive && failedCount > 0;
 
   return (
     <div
       data-testid="assistant-activity-group"
       data-status={isLive ? "running" : "complete"}
+      data-failed={hasFailures ? "true" : undefined}
       data-expanded={expanded}
       className="my-1.5"
     >
@@ -1110,10 +1250,13 @@ const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
         className={cn(
           ACTIVITY_PILL_CLASS,
           "cursor-pointer transition-colors hover:bg-muted/70 hover:text-foreground",
+          hasFailures && "border-destructive/30",
         )}
       >
         {isLive ? (
           <ActivitySpinner />
+        ) : hasFailures ? (
+          <AlertCircleIcon className="size-3 shrink-0 text-destructive/80" />
         ) : (
           <ListChecksIcon className="size-3 shrink-0 text-primary/80" />
         )}
@@ -1121,6 +1264,11 @@ const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
         <span className="min-w-0 truncate text-muted-foreground/75">
           {runningLabel ? stepCount : summarizeActivity(steps)}
         </span>
+        {hasFailures && (
+          <span className="shrink-0 text-destructive/85">
+            · {failedCount} failed
+          </span>
+        )}
         {expanded ? (
           <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
         ) : (

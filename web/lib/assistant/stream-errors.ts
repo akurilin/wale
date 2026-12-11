@@ -15,20 +15,37 @@ const IN_FLIGHT_BUDGET_REASON = "in_flight_budget_exhausted";
 const FALLBACK_MESSAGE = "The assistant hit an unexpected error.";
 
 /**
+ * User-actionable error raised by Wale's own assistant runtime (for example,
+ * context compaction limits) whose message is safe and intended to surface
+ * directly in the chat error bubble.
+ */
+export class AssistantUserError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AssistantUserError";
+  }
+}
+
+/**
  * Turns a model stream error into the text shown in the chat panel's error
  * bubble. Without this the AI SDK masks everything as "An error occurred.",
- * which hides actionable causes like an empty OpenRouter balance.
+ * which hides actionable causes like an empty OpenRouter balance or Wale's own
+ * context-window compaction errors.
  *
- * Provider (API call) errors carry the provider's own message, which is safe
- * to show to the single signed-in user. Anything else stays generic because
- * it may include server internals; the full error is still logged by
- * streamText's default onError.
+ * `AssistantUserError` messages and provider (`APICallError`) messages are safe
+ * to show to the single signed-in user. Anything else stays generic because it
+ * may include server internals; the full error is still logged by streamText's
+ * default onError.
  *
  * e.g. OpenRouter 402 in_flight_budget_exhausted + Retry-After: 120 →
  *   "OpenRouter refused the request: the cost it reserves for requests still
  *    running hit your in-flight spending limit (...). Retry in about 2 minutes."
  */
 export function describeAssistantStreamError(error: unknown): string {
+  if (error instanceof AssistantUserError) {
+    return error.message;
+  }
+
   if (!APICallError.isInstance(error)) {
     return FALLBACK_MESSAGE;
   }

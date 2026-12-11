@@ -16,6 +16,7 @@ import {
 import { resolveAssistantModel } from "./model";
 import { getModelContextLimits, type ModelContextLimits } from "./model-catalog";
 import { createUsageRecorder, MAX_ASSISTANT_TOOL_STEPS } from "./runtime";
+import { AssistantUserError } from "./stream-errors";
 import type { AssistantDocumentHandle } from "./types";
 
 // The model catalog already reserves the reply. Leave room for another tool
@@ -80,7 +81,11 @@ async function summarize(context: Context, previous: string, history: ModelMessa
   const chunkChars = Math.floor(
     (limits.usableInputTokens - maxOutputTokens) * SUMMARY_CHARS_PER_TOKEN,
   );
-  if (chunkChars <= 0) throw new Error("Insufficient context to summarize the conversation.");
+  if (chunkChars <= 0) {
+    throw new AssistantUserError(
+      "The Fast model’s context window is too small to summarize this conversation. Choose a larger Fast model in Settings or start a new chat tab.",
+    );
+  }
   let summary = previous;
   for (let start = 0; start < transcript.length; start += chunkChars) {
     context.abortSignal?.throwIfAborted();
@@ -93,7 +98,11 @@ async function summarize(context: Context, previous: string, history: ModelMessa
       onEnd: createUsageRecorder({ document: context.document, modelId }),
     });
     summary = result.text.trim();
-    if (!summary) throw new Error("The assistant returned an empty conversation summary.");
+    if (!summary) {
+      throw new AssistantUserError(
+        "Couldn’t summarize the conversation before continuing (the Fast model returned an empty summary). Retry or start a new chat tab.",
+      );
+    }
   }
   return summary;
 }
@@ -214,7 +223,9 @@ ${JSON.stringify(raw[latest].content)}`;
       messages = appendStepLimitNote(messages);
     }
     if (count(messages) > limits.usableInputTokens) {
-      throw new Error("The current request is too large for this model's context window.");
+      throw new AssistantUserError(
+        "This request is too large for this model’s context window. Start a new chat tab or switch to a model with a larger context window.",
+      );
     }
     const disableTools = hasTools && (finishWithoutTools || isFinalStep);
     return {

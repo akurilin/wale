@@ -394,6 +394,15 @@ test.describe("Assistant Document Tools", () => {
       const reply = await send([message("step-limit", "user", "Keep reading until the step limit")]);
       expect(reply).toMatch(/Graceful step-limit wrap-up: toolChoice=none tools=[1-9]\d* reads=19\./);
     });
+    await test.step("surface actionable context-window errors instead of a generic stream failure", async () => {
+      const reply = await send([
+        message("oversized-single", "user", "Oversized single prompt. ".repeat(35_000)),
+      ]);
+      expect(reply).toContain(
+        "This request is too large for this model’s context window. Start a new chat tab or switch to a model with a larger context window.",
+      );
+      expect(reply).not.toContain("The assistant hit an unexpected error.");
+    });
     await test.step("ignore the summary after regenerating the earlier answer", async () => {
       const reply = await send([history[0], message("long", "assistant", "Short replacement"), history[2]]);
       expect(reply).toContain("compacted=false");

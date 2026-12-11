@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { runCommentAssistant } from "@/lib/assistant/run-comment-assistant";
 import { isAbortError } from "@/lib/assistant/runtime";
+import { AssistantUserError } from "@/lib/assistant/stream-errors";
 import { withAuth } from "@/lib/auth/server";
 import { isValidCommentId } from "@/lib/document/comments";
 
@@ -80,6 +81,9 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
   } catch (error) {
     if (isAbortError(error, req.signal)) {
       return new Response(null, { status: 499 });
+    }
+    if (error instanceof AssistantUserError) {
+      return NextResponse.json({ error: error.message }, { status: 400 });
     }
     console.error("Comment assistant failed:", error);
     return NextResponse.json(

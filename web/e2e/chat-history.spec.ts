@@ -357,6 +357,12 @@ test.describe("Chat Sessions", () => {
       await page.goto(`/d/${doc.id}`);
       await page.waitForFunction(() => !!window.waleEditor);
 
+      // An interrupted tool call without a result renders as failed, not succeeded.
+      const incompletePill = page.getByTestId("tool-status-read_document").first();
+      await expect(incompletePill).toContainText("Couldn’t read document");
+      await expect(incompletePill).toHaveAttribute("data-status", "complete");
+      await expect(incompletePill).toHaveAttribute("data-failed", "true");
+
       let firstRequestSeen = false;
       let releaseFirstRequest: (() => void) | undefined;
       await page.route("**/api/chat", async (route) => {
@@ -456,5 +462,100 @@ test.describe("Chat Sessions", () => {
         "Unchanged after abort.",
       );
     });
+  });
+
+  test("renders accurate failure labels and subtle styling for failed tool calls and activity groups", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument("Draft for failed tool pill rendering."),
+      "Tool Failures Draft",
+    );
+
+    await writeDocumentChatSession(doc.id, {
+      headId: "a-failed-tools",
+      messages: [
+        {
+          parentId: null,
+          message: {
+            id: "u-failed-tools",
+            role: "user",
+            parts: [{ type: "text", text: "Check sources and add a comment." }],
+          },
+        },
+        {
+          parentId: "u-failed-tools",
+          message: {
+            id: "a-failed-tools",
+            role: "assistant",
+            parts: [
+              {
+                type: "tool-read_document",
+                toolCallId: "tc-ok-read",
+                state: "output-available",
+                input: { documentId: doc.id },
+                output: { ok: true, documentId: doc.id },
+              } as unknown as { type: "text"; text: string },
+              {
+                type: "tool-read_webpage",
+                toolCallId: "tc-fail-webpage",
+                state: "output-available",
+                input: { url: "https://example.com/blocked" },
+                output: { ok: false, error: "Firecrawl error: HTTP 403" },
+              } as unknown as { type: "text"; text: string },
+              {
+                type: "tool-add_comment",
+                toolCallId: "tc-error-comment",
+                state: "output-error",
+                input: { documentId: doc.id, quotedText: "missing", comment: "Note" },
+                errorText: "Comment anchor not found",
+              } as unknown as { type: "text"; text: string },
+              {
+                type: "tool-read_feedback",
+                toolCallId: "tc-fail-feedback",
+                state: "output-available",
+                input: { documentId: doc.id },
+                output: { ok: false, error: "Could not load feedback" },
+              } as unknown as { type: "text"; text: string },
+              {
+                type: "text",
+                text: "I ran into a few tool errors while checking those sources.",
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    await page.goto(`/d/${doc.id}`);
+    await page.waitForFunction(() => !!window.waleEditor);
+
+    const group = page.getByTestId("assistant-activity-group");
+    await expect(group).toBeVisible();
+    await expect(group).toHaveAttribute("data-status", "complete");
+    await expect(group).toHaveAttribute("data-failed", "true");
+    await expect(group.locator("button").first()).toContainText("3 failed");
+
+    await group.locator("button").first().click();
+
+    const readDocPill = page.getByTestId("tool-status-read_document");
+    await expect(readDocPill).toContainText("Read document");
+    await expect(readDocPill).toHaveAttribute("data-status", "complete");
+    await expect(readDocPill).not.toHaveAttribute("data-failed", "true");
+
+    const webpagePill = page.getByTestId("web-tool-read_webpage");
+    await expect(webpagePill).toContainText("Couldn’t read example.com/blocked");
+    await expect(webpagePill).toHaveAttribute("data-status", "complete");
+    await expect(webpagePill).toHaveAttribute("data-failed", "true");
+
+    const commentPill = page.getByTestId("tool-status-add_comment");
+    await expect(commentPill).toContainText("Couldn’t add comment");
+    await expect(commentPill).toHaveAttribute("data-status", "complete");
+    await expect(commentPill).toHaveAttribute("data-failed", "true");
+
+    const feedbackPill = page.getByTestId("tool-status-read_feedback");
+    await expect(feedbackPill).toContainText("Couldn’t read feedback");
+    await expect(feedbackPill).toHaveAttribute("data-status", "complete");
+    await expect(feedbackPill).toHaveAttribute("data-failed", "true");
   });
 });

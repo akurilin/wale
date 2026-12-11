@@ -423,3 +423,50 @@ body {
   from { transform: scaleX(0); }
   to { transform: scaleX(1); }
 }
+
+/*
+ * Documents sidebar row title fade:
+ * At rest, the title uses the full row width with standard ellipsis truncation.
+ * When the overlay action buttons (rename + delete) are visible — on hover,
+ * focus-within, active row, or compact screens where actions remain shown —
+ * clip instead of showing an ellipsis and fade out the right edge right before
+ * the icon cluster (42px wide at right: 8px, minus the row's 12px right padding
+ * = 38px from the title's right edge, + 2px breathing room + 30px fade ramp).
+ */
+@media (width >= 64rem) {
+  .wale-doc-row:is(:hover, :focus-within, [data-active="true"]) .wale-doc-row-title {
+    text-overflow: clip;
+    -webkit-mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 max(0px, calc(100% - 70px)),
+      transparent max(0px, calc(100% - 40px))
+    );
+    mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 max(0px, calc(100% - 70px)),
+      transparent max(0px, calc(100% - 40px))
+    );
+  }
+}
+
+@media (width < 64rem) {
+  /* On compact screens each action button is 36px (74px cluster at right: 8px,
+     minus 12px row padding = 70px from the title's right edge + 2px gap). */
+  .wale-doc-row .wale-doc-row-title {
+    text-overflow: clip;
+    -webkit-mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 max(0px, calc(100% - 102px)),
+      transparent max(0px, calc(100% - 72px))
+    );
+    mask-image: linear-gradient(
+      to right,
+      #000 0,
+      #000 max(0px, calc(100% - 102px)),
+      transparent max(0px, calc(100% - 72px))
+    );
+  }
+}

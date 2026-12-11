@@ -119,4 +119,76 @@ test.describe("File Explorer", () => {
     await expect(row).toHaveCount(0);
     await expect(explorer.getByRole("alert")).toHaveCount(0);
   });
+
+  test("uses full row width at rest and overlays actions with fade mask on hover, focus, and active rows", async ({
+    page,
+  }) => {
+    const restingDoc = await seedDocument(
+      createParagraphDocument("Body 1"),
+      "A Comprehensive Field Guide to Distributed Systems Design",
+    );
+    const activeDoc = await seedDocument(
+      createParagraphDocument("Body 2"),
+      "How to Write Clear Essays Without Losing Your Own Voice",
+    );
+
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`/d/${activeDoc.id}`);
+    await page.waitForFunction(() => !!window.waleEditor);
+    await page.mouse.move(600, 400);
+
+    const explorer = page.getByTestId("file-explorer");
+    const activeRow = explorer.locator(`[data-doc-id="${activeDoc.id}"]`);
+    const restingRow = explorer.locator(`[data-doc-id="${restingDoc.id}"]`);
+
+    const readRowState = (row: ReturnType<typeof explorer.locator>) =>
+      row.evaluate((el) => {
+        const title = el.querySelector(".wale-doc-row-title")!;
+        const actions = el.querySelector("div")!;
+        const titleRect = title.getBoundingClientRect();
+        const rowRect = el.getBoundingClientRect();
+        const titleStyle = getComputedStyle(title);
+        const actionsStyle = getComputedStyle(actions);
+        return {
+          titleLeft: titleRect.left - rowRect.left,
+          titleWidth: titleRect.width,
+          textOverflow: titleStyle.textOverflow,
+          maskImage: titleStyle.maskImage || titleStyle.webkitMaskImage,
+          actionsOpacity: actionsStyle.opacity,
+          actionsPosition: actionsStyle.position,
+        };
+      });
+
+    const atRest = await readRowState(restingRow);
+    expect(atRest.textOverflow).toBe("ellipsis");
+    expect(atRest.maskImage).toBe("none");
+    expect(atRest.actionsOpacity).toBe("0");
+    expect(atRest.actionsPosition).toBe("absolute");
+
+    // Active row shows overlay actions and fade mask without reflowing the title
+    const active = await readRowState(activeRow);
+    expect(active.titleLeft).toBe(atRest.titleLeft);
+    expect(active.titleWidth).toBe(atRest.titleWidth);
+    expect(active.textOverflow).toBe("clip");
+    expect(active.maskImage).toContain("linear-gradient");
+    expect(active.actionsOpacity).toBe("1");
+
+    // Hovering a resting row overlays actions with zero horizontal text jump
+    await restingRow.hover();
+    const hovered = await readRowState(restingRow);
+    expect(hovered.titleLeft).toBe(atRest.titleLeft);
+    expect(hovered.titleWidth).toBe(atRest.titleWidth);
+    expect(hovered.textOverflow).toBe("clip");
+    expect(hovered.maskImage).toContain("linear-gradient");
+    expect(hovered.actionsOpacity).toBe("1");
+
+    // Keyboard focus inside the row also reveals actions and applies the fade mask
+    await page.mouse.move(600, 400);
+    await restingRow.locator("button").first().focus();
+    const focused = await readRowState(restingRow);
+    expect(focused.titleWidth).toBe(atRest.titleWidth);
+    expect(focused.textOverflow).toBe("clip");
+    expect(focused.maskImage).toContain("linear-gradient");
+    expect(focused.actionsOpacity).toBe("1");
+  });
 });

@@ -226,7 +226,7 @@ export function FileExplorer({
               key={doc.id}
               data-doc-id={doc.id}
               data-active={isActive}
-              className={`group flex items-center gap-1 px-3 py-1.5 text-sm ${
+              className={`wale-doc-row group relative flex items-center px-3 py-1.5 text-sm ${
                 isActive
                   ? "bg-accent text-accent-foreground"
                   : "text-muted-foreground hover:bg-accent/50 hover:text-foreground"
@@ -247,7 +247,7 @@ export function FileExplorer({
                 <>
                   <button
                     type="button"
-                    className="min-w-0 flex-1 cursor-pointer truncate text-left max-lg:py-2"
+                    className="min-w-0 flex-1 cursor-pointer text-left max-lg:py-2"
                     onClick={() => onSelectDoc(doc.id)}
                     onDoubleClick={(e) => {
                       e.preventDefault();
@@ -255,9 +255,17 @@ export function FileExplorer({
                     }}
                     title={doc.title}
                   >
-                    {doc.title}
+                    <span className="wale-doc-row-title block truncate">
+                      {doc.title}
+                    </span>
                   </button>
-                  <div className="flex shrink-0 items-center gap-0.5 opacity-0 max-lg:opacity-100 max-lg:[&_button]:size-9 max-lg:[&_button]:grid max-lg:[&_button]:place-items-center transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                  <div
+                    className={`absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5 max-lg:pointer-events-auto max-lg:opacity-100 max-lg:[&_button]:grid max-lg:[&_button]:size-9 max-lg:[&_button]:place-items-center ${
+                      isActive
+                        ? "pointer-events-auto opacity-100"
+                        : "pointer-events-none opacity-0 group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100"
+                    }`}
+                  >
                     <button
                       type="button"
                       onClick={(e) => {

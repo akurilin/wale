@@ -494,7 +494,11 @@ test.describe("Chat Sessions", () => {
                 toolCallId: "tc-ok-read",
                 state: "output-available",
                 input: { documentId: doc.id },
-                output: { ok: true, documentId: doc.id },
+                output: {
+                  ok: true,
+                  documentId: doc.id,
+                  content: "a".repeat(4500),
+                },
               } as unknown as { type: "text"; text: string },
               {
                 type: "tool-read_webpage",
@@ -516,6 +520,16 @@ test.describe("Chat Sessions", () => {
                 state: "output-available",
                 input: { documentId: doc.id },
                 output: { ok: false, error: "Could not load feedback" },
+              } as unknown as { type: "text"; text: string },
+              {
+                type: "tool-update_memory",
+                toolCallId: "tc-ok-memory",
+                state: "output-available",
+                input: {
+                  action: "replace",
+                  content: "private-memory-secret-never-shown",
+                },
+                output: { ok: true, message: "Updated memory." },
               } as unknown as { type: "text"; text: string },
               {
                 type: "text",
@@ -557,5 +571,53 @@ test.describe("Chat Sessions", () => {
     await expect(feedbackPill).toContainText("Couldn’t read feedback");
     await expect(feedbackPill).toHaveAttribute("data-status", "complete");
     await expect(feedbackPill).toHaveAttribute("data-failed", "true");
+
+    // Tool call inspector stays unmounted until expanded, bounds large output,
+    // surfaces failure messages, redacts memory content, and collapses cleanly.
+    const inspectors = page.getByTestId("tool-call-inspector");
+    await expect(inspectors).toHaveCount(0);
+
+    await readDocPill.click();
+    await expect(readDocPill).toHaveAttribute("aria-expanded", "true");
+    await expect(inspectors).toHaveCount(1);
+    await expect(
+      inspectors.first().getByTestId("tool-call-inspector-input"),
+    ).toContainText(doc.id);
+    await expect(
+      inspectors.first().getByTestId("tool-call-inspector-output"),
+    ).toContainText("… (truncated)");
+    await readDocPill.click();
+    await expect(readDocPill).toHaveAttribute("aria-expanded", "false");
+    await expect(inspectors).toHaveCount(0);
+
+    await webpagePill.click();
+    await expect(
+      inspectors.first().getByTestId("tool-call-inspector-error"),
+    ).toContainText("Firecrawl error: HTTP 403");
+    await expect(
+      inspectors.first().getByTestId("tool-call-inspector-input"),
+    ).toContainText("https://example.com/blocked");
+    await webpagePill.click();
+    await expect(inspectors).toHaveCount(0);
+
+    await commentPill.click();
+    await expect(
+      inspectors.first().getByTestId("tool-call-inspector-error"),
+    ).toContainText("Comment anchor not found");
+    await commentPill.click();
+
+    const memoryPill = page.getByTestId("tool-status-update_memory");
+    await memoryPill.click();
+    await expect(
+      inspectors.first().getByTestId("tool-call-inspector-input"),
+    ).toContainText('"action": "replace"');
+    await expect(
+      inspectors.first().getByTestId("tool-call-inspector-output"),
+    ).toContainText("Updated memory.");
+    await expect(inspectors.first()).not.toContainText(
+      "private-memory-secret-never-shown",
+    );
+    await memoryPill.click();
+    await expect(inspectors).toHaveCount(0);
   });
 });

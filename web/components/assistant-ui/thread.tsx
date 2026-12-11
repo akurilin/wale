@@ -58,6 +58,7 @@ import {
   type ReactNode,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -678,10 +679,129 @@ const ActivitySpinner = () => (
   <LoaderIcon className="size-3 shrink-0 animate-spin text-primary" />
 );
 
+const TOOL_INSPECTOR_MAX_CHARS = 4_000;
+
+function getInspectableToolArgs(toolName: string, args: unknown): unknown {
+  if (toolName === "update_memory") {
+    if (
+      args &&
+      typeof args === "object" &&
+      !Array.isArray(args) &&
+      typeof (args as { action?: unknown }).action === "string"
+    ) {
+      return { action: (args as { action: string }).action };
+    }
+    return undefined;
+  }
+  if (args === undefined || args === null) return undefined;
+  if (
+    typeof args === "object" &&
+    !Array.isArray(args) &&
+    Object.keys(args as Record<string, unknown>).length === 0
+  ) {
+    return undefined;
+  }
+  return args;
+}
+
+function formatToolPayload(
+  value: unknown,
+  maxChars = TOOL_INSPECTOR_MAX_CHARS,
+): { text: string; truncated: boolean } {
+  let raw: string;
+  if (typeof value === "string") {
+    raw = value;
+  } else {
+    try {
+      raw = JSON.stringify(value, null, 2) ?? String(value);
+    } catch {
+      raw = String(value);
+    }
+  }
+  if (raw.length <= maxChars) {
+    return { text: raw, truncated: false };
+  }
+  return {
+    text: `${raw.slice(0, maxChars).trimEnd()}\n… (truncated)`,
+    truncated: true,
+  };
+}
+
+/**
+ * Lazy detail drawer for an expanded ToolStatusPill. Only mounted when the
+ * user expands the pill so large tool payloads are never stringified while
+ * collapsed.
+ */
+const ToolCallInspector: FC<{
+  toolName: string;
+  args: unknown;
+  result: unknown;
+  failed: boolean;
+  errorMessage?: string;
+}> = ({ toolName, args, result, failed, errorMessage }) => {
+  const formattedArgs = useMemo(
+    () => (args !== undefined ? formatToolPayload(args) : null),
+    [args],
+  );
+  const formattedResult = useMemo(
+    () => (result !== undefined ? formatToolPayload(result) : null),
+    [result],
+  );
+  const failureBanner = failed
+    ? (errorMessage ??
+      (result === undefined
+        ? "Tool call did not complete."
+        : "Tool call failed."))
+    : null;
+
+  return (
+    <div
+      data-testid="tool-call-inspector"
+      className={cn(
+        "mt-1.5 max-h-56 w-full min-w-0 space-y-2 overflow-y-auto border-l-2 py-0.5 pr-1 pl-2.5 text-[11px] leading-relaxed",
+        failed ? "border-destructive/40" : "border-border",
+      )}
+    >
+      <div className="font-mono text-[10px] text-muted-foreground/70">
+        {toolName}
+      </div>
+      {failureBanner && (
+        <div
+          data-testid="tool-call-inspector-error"
+          className="wrap-break-word rounded-md border border-destructive/30 bg-destructive/10 px-2 py-1.5 text-xs text-destructive"
+        >
+          {failureBanner}
+        </div>
+      )}
+      {formattedArgs && (
+        <div data-testid="tool-call-inspector-input" className="min-w-0">
+          <div className="mb-0.5 text-[10px] font-medium tracking-wide text-muted-foreground/75 uppercase">
+            Input
+          </div>
+          <pre className="max-w-full overflow-x-auto rounded-md bg-muted/50 px-2 py-1.5 font-mono text-[11px] leading-snug whitespace-pre-wrap wrap-break-word text-foreground/85">
+            {formattedArgs.text}
+          </pre>
+        </div>
+      )}
+      {formattedResult && (
+        <div data-testid="tool-call-inspector-output" className="min-w-0">
+          <div className="mb-0.5 text-[10px] font-medium tracking-wide text-muted-foreground/75 uppercase">
+            Output
+          </div>
+          <pre className="max-w-full overflow-x-auto rounded-md bg-muted/50 px-2 py-1.5 font-mono text-[11px] leading-snug whitespace-pre-wrap wrap-break-word text-foreground/85">
+            {formattedResult.text}
+          </pre>
+        </div>
+      )}
+    </div>
+  );
+};
+
 /**
  * Compact inline status pill for live tool calls (document edits, comments,
  * web research, and any fallback tool) so the user always sees what Wale is
- * doing instead of a blank screen while multi-step tools run.
+ * doing instead of a blank screen while multi-step tools run. Clickable to
+ * expand a bounded inspector of arguments, results, and failure details.
  */
 const ToolStatusPill: ToolCallMessagePartComponent = ({
   toolName,
@@ -690,6 +810,7 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
   isError,
   status,
 }) => {
+  const [expanded, setExpanded] = useState(false);
   const activeDocId = useContext(WalkthroughContext)?.docId;
   const isRunning = status?.type === "running";
   const failed = isToolCallFailed({ result, isRunning, isError, status });
@@ -697,7 +818,9 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
     !isRunning && !failed && toolName === "read_webpage"
       ? formatFirecrawlCachedCopy(result)
       : null;
-  const errorTooltip = failed ? extractToolErrorMessage(result) : undefined;
+  const errorTooltip = failed
+    ? extractToolErrorMessage(result, status)
+    : undefined;
   const { label, Icon } = describeToolCall(
     toolName,
     args,
@@ -707,34 +830,71 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
     failed,
   );
 
+  const inspectableArgs = getInspectableToolArgs(toolName, args);
+  const canExpand =
+    inspectableArgs !== undefined || result !== undefined || failed;
+
   return (
-    <div
-      data-testid={
-        WEB_TOOL_NAMES.has(toolName)
-          ? `web-tool-${toolName}`
-          : `tool-status-${toolName}`
-      }
-      data-status={isRunning ? "running" : "complete"}
-      data-failed={failed ? "true" : undefined}
-      data-cache-state={cachedCopy ? "hit" : undefined}
-      title={errorTooltip ?? cachedCopy?.tooltip}
-      className={cn(ACTIVITY_PILL_CLASS, failed && FAILED_ACTIVITY_PILL_CLASS)}
-    >
-      {isRunning ? (
-        <ActivitySpinner />
-      ) : failed ? (
-        <AlertCircleIcon className="size-3 shrink-0" />
-      ) : (
-        <Icon className="size-3 shrink-0" />
-      )}
-      <span className="min-w-0 truncate">{label}</span>
-      {cachedCopy && (
-        <span
-          data-testid="web-tool-cache-hint"
-          className="shrink-0 text-[11px] text-muted-foreground/75"
-        >
-          · {cachedCopy.shortLabel}
-        </span>
+    <div className="w-full min-w-0">
+      <button
+        type="button"
+        disabled={!canExpand}
+        aria-expanded={canExpand ? expanded : undefined}
+        onClick={() => {
+          if (canExpand) setExpanded((prev) => !prev);
+        }}
+        data-testid={
+          WEB_TOOL_NAMES.has(toolName)
+            ? `web-tool-${toolName}`
+            : `tool-status-${toolName}`
+        }
+        data-status={isRunning ? "running" : "complete"}
+        data-failed={failed ? "true" : undefined}
+        data-cache-state={cachedCopy ? "hit" : undefined}
+        title={errorTooltip ?? cachedCopy?.tooltip}
+        className={cn(
+          ACTIVITY_PILL_CLASS,
+          "transition-colors",
+          canExpand && "cursor-pointer",
+          failed
+            ? cn(
+                FAILED_ACTIVITY_PILL_CLASS,
+                canExpand && "hover:bg-destructive/15",
+              )
+            : canExpand && "hover:bg-muted/70 hover:text-foreground",
+        )}
+      >
+        {isRunning ? (
+          <ActivitySpinner />
+        ) : failed ? (
+          <AlertCircleIcon className="size-3 shrink-0" />
+        ) : (
+          <Icon className="size-3 shrink-0" />
+        )}
+        <span className="min-w-0 truncate">{label}</span>
+        {cachedCopy && (
+          <span
+            data-testid="web-tool-cache-hint"
+            className="shrink-0 text-[11px] text-muted-foreground/75"
+          >
+            · {cachedCopy.shortLabel}
+          </span>
+        )}
+        {canExpand &&
+          (expanded ? (
+            <ChevronDownIcon className="size-3 shrink-0 opacity-70" />
+          ) : (
+            <ChevronRightIcon className="size-3 shrink-0 opacity-70" />
+          ))}
+      </button>
+      {canExpand && expanded && (
+        <ToolCallInspector
+          toolName={toolName}
+          args={inspectableArgs}
+          result={result}
+          failed={failed}
+          errorMessage={errorTooltip}
+        />
       )}
     </div>
   );
@@ -746,16 +906,31 @@ function extractToolResultTitle(result: unknown): string {
   return typeof title === "string" ? title.trim() : "";
 }
 
-function extractToolErrorMessage(result: unknown): string | undefined {
-  if (!result || typeof result !== "object" || Array.isArray(result)) {
-    return undefined;
+function extractToolErrorMessage(
+  result: unknown,
+  status?: { readonly type?: string; readonly error?: unknown },
+): string | undefined {
+  if (typeof result === "string" && result.trim()) {
+    return result.trim();
   }
-  const record = result as { error?: unknown; message?: unknown };
-  if (typeof record.error === "string" && record.error.trim()) {
-    return record.error.trim();
+  if (result && typeof result === "object" && !Array.isArray(result)) {
+    const record = result as {
+      error?: unknown;
+      conflict?: unknown;
+      message?: unknown;
+    };
+    if (typeof record.error === "string" && record.error.trim()) {
+      return record.error.trim();
+    }
+    if (typeof record.conflict === "string" && record.conflict.trim()) {
+      return record.conflict.trim();
+    }
+    if (typeof record.message === "string" && record.message.trim()) {
+      return record.message.trim();
+    }
   }
-  if (typeof record.message === "string" && record.message.trim()) {
-    return record.message.trim();
+  if (typeof status?.error === "string" && status.error.trim()) {
+    return status.error.trim();
   }
   return undefined;
 }
@@ -780,13 +955,17 @@ function isToolCallFailed({
   if (!result || typeof result !== "object" || Array.isArray(result)) {
     return false;
   }
-  const record = result as { ok?: unknown; error?: unknown };
+  const record = result as {
+    ok?: unknown;
+    error?: unknown;
+    conflict?: unknown;
+  };
   if (record.ok === false) return true;
   if (
     record.ok !== true &&
-    record.error != null &&
-    record.error !== false &&
-    record.error !== ""
+    ((record.error != null && record.error !== false && record.error !== "") ||
+      (typeof record.conflict === "string" &&
+        record.conflict.trim().length > 0))
   ) {
     return true;
   }

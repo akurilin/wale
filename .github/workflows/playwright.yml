@@ -12,7 +12,7 @@ jobs:
     # Pinned: ubuntu-latest is now 26.04, which Playwright 1.58 can't install
     # browser dependencies for. Revisit when Playwright supports it.
     runs-on: ubuntu-24.04
-    # Unit/integration and e2e tests store documents in Postgres. The service
+    # Integration and e2e tests store documents in Postgres. The service
     # matches the Postgres 17 used locally and on Render.
     services:
       postgres:
@@ -47,6 +47,9 @@ jobs:
 
       - name: Run property tests
         run: npm run test:property
+
+      - name: Run integration tests
+        run: npm run test:integration
 
       - name: Install Playwright browsers
         run: npx playwright install --with-deps chromium

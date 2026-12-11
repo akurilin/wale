@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help setup dev stop migrate migration build test test-property test-ui screenshots wt-init wt-reset wt-new wt-rm wt-prune
+.PHONY: help setup dev stop migrate migration build test test-property test-integration test-ui screenshots wt-init wt-reset wt-new wt-rm wt-prune
 
 WEB := cd web && INIT_CWD="$(CURDIR)" ./scripts/with-node.sh
 TRUTHY := 1 true yes on TRUE YES ON
@@ -47,12 +47,16 @@ build: ## Typecheck and build the production app
 	$(WEB) npm run typecheck
 	$(WEB) npm run build
 
-test: ## Run property tests, then Playwright end-to-end smoke tests
+test: ## Run property, integration and end-to-end smoke tests
 	$(WEB) npm run test:property
+	$(WEB) npm run test:integration
 	$(WEB) npm run test:e2e
 
 test-property: ## Run fast-check property tests (no browser/DB, seconds)
 	$(WEB) npm run test:property
+
+test-integration: ## Smoke-test the HTTP APIs and MCP tools against wale_test
+	$(WEB) npm run test:integration
 
 test-ui: ## Open Playwright interactive test runner
 	$(WEB) npm run test:e2e:ui

@@ -472,7 +472,14 @@ export function buildCommentDocumentTools(
       description:
         "Apply atomic semantic document operations to the current article. Only call this tool when the user explicitly asks you to edit or modify the document—never for general discussion, questions, or feedback. Pass the Active article documentId.",
       inputSchema: localEditDocumentInputSchema,
-      execute: async ({ documentId, baseRevision, operations }) => {
+      execute: async ({ documentId, baseRevision, operations }, toolOptions) => {
+        if (toolOptions?.abortSignal?.aborted) {
+          return {
+            ok: false as const,
+            documentId,
+            error: "Request was cancelled.",
+          };
+        }
         if (documentId !== document.id) {
           return {
             ok: false as const,
@@ -561,7 +568,13 @@ export function buildDocumentCapabilities(
         description:
           "Create a new article in the workspace with a title and optional Markdown body. Returns the new article's documentId, title, revision, clickable url (/d/<id>), blockCount, and emptyBlockId (when created blank). To split or move existing blocks/images into the new article, create it blank (or with intro markdown) and then call edit_document with move_blocks or copy_blocks.",
         inputSchema: createArticleInputSchema,
-        execute: async ({ title, markdown }) => {
+        execute: async ({ title, markdown }, toolOptions) => {
+          if (toolOptions?.abortSignal?.aborted) {
+            return {
+              ok: false as const,
+              error: "Request was cancelled.",
+            };
+          }
           const trimmedMarkdown = markdown?.trim();
           const initialBlocks = trimmedMarkdown
             ? materializeMarkdownBlocks(trimmedMarkdown)
@@ -590,21 +603,36 @@ export function buildDocumentCapabilities(
         description:
           "Rename an existing article's title without changing its documentId or URL.",
         inputSchema: renameArticleInputSchema,
-        execute: async ({ documentId, title }) =>
-          withValidatedDocument(documentId, async (id) => {
+        execute: async ({ documentId, title }, toolOptions) => {
+          if (toolOptions?.abortSignal?.aborted) {
+            return {
+              ok: false as const,
+              documentId,
+              error: "Request was cancelled.",
+            };
+          }
+          return withValidatedDocument(documentId, async (id) => {
             const renamed = await renameDocument(id, title);
             return {
               ok: true as const,
               documentId: renamed.id,
               title: renamed.title,
             };
-          }),
+          });
+        },
       }),
       delete_article: tool({
         description:
           "Soft-delete an article from the workspace. Only call when the user explicitly asks to delete that specific article. Cannot delete the currently open article.",
         inputSchema: deleteArticleInputSchema,
-        execute: async ({ documentId }) => {
+        execute: async ({ documentId }, toolOptions) => {
+          if (toolOptions?.abortSignal?.aborted) {
+            return {
+              ok: false as const,
+              documentId,
+              error: "Request was cancelled.",
+            };
+          }
           if (documentId === document.id) {
             return {
               ok: false as const,
@@ -643,7 +671,14 @@ export function buildDocumentCapabilities(
         description:
           "Apply atomic semantic document operations to an article identified by documentId. Only call when the user explicitly asks to edit, modify, move, or propose changes. Set review: true only on the currently open article for interactive hunk-by-hunk diff review. Supports replace_substring, replace_text, set_block_type, apply_mark, set_link, remove_link, insert_block, insert_markdown, copy_blocks, move_blocks (atomic cross-article move preserving images and formatting), delete_block, and split_block.",
         inputSchema: sidebarEditDocumentInputSchema,
-        execute: async ({ documentId, review, ...input }) => {
+        execute: async ({ documentId, review, ...input }, toolOptions) => {
+          if (toolOptions?.abortSignal?.aborted) {
+            return {
+              ok: false as const,
+              documentId,
+              error: "Request was cancelled.",
+            };
+          }
           const isActive = documentId === document.id;
           if (review && !isActive) {
             return {
@@ -721,41 +756,73 @@ export function buildDocumentCapabilities(
         description:
           "Create a new Google Docs-style inline margin comment highlighted on an exact quoted substring within a block of the target article.",
         inputSchema: addCommentInputSchema,
-        execute: async ({ documentId, ...input }) =>
-          withValidatedDocument(documentId, async (id) => ({
+        execute: async ({ documentId, ...input }, toolOptions) => {
+          if (toolOptions?.abortSignal?.aborted) {
+            return {
+              ok: false as const,
+              documentId,
+              error: "Request was cancelled.",
+            };
+          }
+          return withValidatedDocument(documentId, async (id) => ({
             ...(await addCommentForAssistant(id, input)),
             documentId: id,
-          })),
+          }));
+        },
       }),
       reply_to_comment: tool({
         description:
           "Reply to an existing inline margin comment thread on the target article by commentId.",
         inputSchema: replyToCommentInputSchema,
-        execute: async ({ documentId, commentId, message }) =>
-          withValidatedDocument(documentId, async (id) => ({
+        execute: async ({ documentId, commentId, message }, toolOptions) => {
+          if (toolOptions?.abortSignal?.aborted) {
+            return {
+              ok: false as const,
+              documentId,
+              error: "Request was cancelled.",
+            };
+          }
+          return withValidatedDocument(documentId, async (id) => ({
             ...(await replyToCommentForAssistant(id, commentId, message)),
             documentId: id,
-          })),
+          }));
+        },
       }),
       resolve_comment: tool({
         description:
           "Resolve an inline margin comment thread on the target article and remove its highlight mark from the document (works for both anchored and unanchored comments).",
         inputSchema: commentIdInputSchema,
-        execute: async ({ documentId, commentId }) =>
-          withValidatedDocument(documentId, async (id) => ({
+        execute: async ({ documentId, commentId }, toolOptions) => {
+          if (toolOptions?.abortSignal?.aborted) {
+            return {
+              ok: false as const,
+              documentId,
+              error: "Request was cancelled.",
+            };
+          }
+          return withValidatedDocument(documentId, async (id) => ({
             ...(await resolveCommentForAssistant(id, commentId)),
             documentId: id,
-          })),
+          }));
+        },
       }),
       delete_comment: tool({
         description:
           "Permanently delete an inline margin comment thread on the target article and remove its highlight mark from the document (works for both anchored and unanchored comments).",
         inputSchema: commentIdInputSchema,
-        execute: async ({ documentId, commentId }) =>
-          withValidatedDocument(documentId, async (id) => ({
+        execute: async ({ documentId, commentId }, toolOptions) => {
+          if (toolOptions?.abortSignal?.aborted) {
+            return {
+              ok: false as const,
+              documentId,
+              error: "Request was cancelled.",
+            };
+          }
+          return withValidatedDocument(documentId, async (id) => ({
             ...(await deleteCommentForAssistant(id, commentId)),
             documentId: id,
-          })),
+          }));
+        },
       }),
       [WALKTHROUGH_TOOL]: tool({
         description:

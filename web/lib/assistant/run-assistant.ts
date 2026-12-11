@@ -31,6 +31,7 @@ import {
 } from "./prompt";
 import {
   buildSharedCapabilities,
+  createAbortUsageRecorder,
   createUsageRecorder,
   MAX_ASSISTANT_TOOL_STEPS,
 } from "./runtime";
@@ -42,21 +43,28 @@ import type { AssistantRequest } from "./types";
  * assistant runtime (model resolution, web tools, prompt, context compaction, and
  * usage ledger).
  */
-export async function runAssistant(request: AssistantRequest) {
-  return streamText(await prepareAssistantCall(request));
+export async function runAssistant(
+  request: AssistantRequest,
+  options: { abortSignal?: AbortSignal } = {},
+) {
+  return streamText(await prepareAssistantCall(request, options));
 }
 
-// Share the exact prompt and tool loop with the benchmark. Provider and limits
-// are internal options, never fields in the public assistant request.
+// Share the exact prompt and tool loop with the benchmark. Provider, limits,
+// and abortSignal are internal options, never fields in the public assistant request.
 export async function prepareAssistantCall(
   request: AssistantRequest,
   options: {
     limits?: ModelContextLimits;
     includeMemory?: boolean;
     provider?: OpenRouterProvider;
+    abortSignal?: AbortSignal;
   } = {},
 ) {
-  const rawMessages = await convertToModelMessages(request.messages);
+  options.abortSignal?.throwIfAborted();
+  const rawMessages = await convertToModelMessages(request.messages, {
+    ignoreIncompleteToolCalls: true,
+  });
   if (request.document && !(await documentExists(request.document.id))) {
     throw new DocumentNotFoundError(request.document.id);
   }
@@ -152,11 +160,13 @@ export async function prepareAssistantCall(
   const instructions = enableAnthropicCache
     ? createAnthropicCachedSystemMessage(instructionsText)
     : instructionsText;
+  options.abortSignal?.throwIfAborted();
   return {
     model,
     messages: messagesWithRequestContext,
     instructions,
     tools,
+    abortSignal: options.abortSignal,
     // Cap each step's reply at the output budget reserved for generation.
     // Without it OpenRouter assumes a huge worst-case reply when sizing its
     // in-flight spend hold, and refuses requests with a 402 even when the
@@ -171,8 +181,13 @@ export async function prepareAssistantCall(
       instructions: instructionsText,
       cache: enableAnthropicCache,
       provider: options.provider,
+      abortSignal: options.abortSignal,
     }),
     onEnd: createUsageRecorder({
+      document: request.document,
+      modelId,
+    }),
+    onAbort: createAbortUsageRecorder({
       document: request.document,
       modelId,
     }),

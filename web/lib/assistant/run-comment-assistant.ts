@@ -34,8 +34,11 @@ import {
   formatSidebarChatContext,
 } from "./prompt";
 import {
+  type AssistantStepWithMetadata,
   buildSharedCapabilities,
+  createAbortUsageRecorder,
   createUsageRecorder,
+  isAbortError,
   MAX_ASSISTANT_TOOL_STEPS,
 } from "./runtime";
 
@@ -43,6 +46,7 @@ export type RunCommentAssistantInput = {
   commentId: string;
   highlightedText?: string;
   model?: string;
+  abortSignal?: AbortSignal;
 };
 
 export type RunCommentAssistantResult =
@@ -78,7 +82,9 @@ export async function runCommentAssistant({
   commentId,
   highlightedText: requestedHighlight,
   model: requestedModel,
+  abortSignal,
 }: RunCommentAssistantInput): Promise<RunCommentAssistantResult> {
+  abortSignal?.throwIfAborted();
   const comment = await readComment(commentId);
   if (!comment) {
     return { ok: false, status: 404, error: "Comment not found." };
@@ -169,7 +175,13 @@ export async function runCommentAssistant({
           .optional()
           .describe("Brief 3-8 word summary of the edit."),
       }),
-      execute: async ({ newText, summary }) => {
+      execute: async ({ newText, summary }, toolOptions) => {
+        if (toolOptions?.abortSignal?.aborted) {
+          return {
+            ok: false,
+            error: "Request was cancelled.",
+          };
+        }
         if (documentEdited) {
           return {
             ok: false,
@@ -241,29 +253,48 @@ export async function runCommentAssistant({
         { role: "system" as const, content: dynamicInstructions },
       ]
     : combinedInstructionsText;
-  const result = await generateText({
-    model,
-    instructions,
-    messages: promptMessages,
-    tools: commentTools,
-    // Same in-flight spend cap as the sidebar assistant (see runAssistant).
-    maxOutputTokens: limits.outputReserveTokens,
-    stopWhen: isStepCount(MAX_ASSISTANT_TOOL_STEPS),
-    prepareStep: createContextManager({
-      document: { id: comment.documentId },
-      conversation: `comment:${commentId}`,
-      // The inline prompt already contains the live manuscript.
-      includesDraft: true,
-      limits,
+  const completedSteps: AssistantStepWithMetadata[] = [];
+  let result;
+  try {
+    result = await generateText({
+      model,
+      instructions,
+      messages: promptMessages,
       tools: commentTools,
-      instructions: combinedInstructionsText,
-      cache: enableAnthropicCache,
-    }),
-    onEnd: createUsageRecorder({
-      document: { id: comment.documentId },
-      modelId,
-    }),
-  });
+      abortSignal,
+      // Same in-flight spend cap as the sidebar assistant (see runAssistant).
+      maxOutputTokens: limits.outputReserveTokens,
+      stopWhen: isStepCount(MAX_ASSISTANT_TOOL_STEPS),
+      prepareStep: createContextManager({
+        document: { id: comment.documentId },
+        conversation: `comment:${commentId}`,
+        // The inline prompt already contains the live manuscript.
+        includesDraft: true,
+        limits,
+        tools: commentTools,
+        instructions: combinedInstructionsText,
+        cache: enableAnthropicCache,
+        abortSignal,
+      }),
+      onStepEnd: (step) => {
+        completedSteps.push(step);
+      },
+      onEnd: createUsageRecorder({
+        document: { id: comment.documentId },
+        modelId,
+      }),
+    });
+  } catch (error) {
+    if (isAbortError(error, abortSignal) && completedSteps.length > 0) {
+      await createAbortUsageRecorder({
+        document: { id: comment.documentId },
+        modelId,
+      })({ steps: completedSteps });
+    }
+    throw error;
+  }
+
+  abortSignal?.throwIfAborted();
 
   const effectiveAppliedEdit = documentEdited ? undefined : appliedEdit;
   // Inline threads persist text only, including when a model stops after a save.

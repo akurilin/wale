@@ -38,6 +38,7 @@ type Context = {
   limits: ModelContextLimits;
   cache: boolean;
   provider?: OpenRouterProvider;
+  abortSignal?: AbortSignal;
 };
 
 type Checkpoint = {
@@ -79,11 +80,13 @@ async function summarize(context: Context, previous: string, history: ModelMessa
   if (chunkChars <= 0) throw new Error("Insufficient context to summarize the conversation.");
   let summary = previous;
   for (let start = 0; start < transcript.length; start += chunkChars) {
+    context.abortSignal?.throwIfAborted();
     const result = await generateText({
       model,
       instructions: SUMMARY_INSTRUCTIONS,
       prompt: `Previous notes:\n${summary}\nTranscript:\n${transcript.slice(start, start + chunkChars)}`,
       maxOutputTokens,
+      abortSignal: context.abortSignal,
       onEnd: createUsageRecorder({ document: context.document, modelId }),
     });
     summary = result.text.trim();
@@ -115,6 +118,7 @@ export function createContextManager<TOOLS extends ToolSet>(
   let checkpoint: Checkpoint | undefined;
 
   return async ({ initialMessages, responseMessages, stepNumber }) => {
+    context.abortSignal?.throwIfAborted();
     const raw = [...initialMessages, ...responseMessages];
     if (stepNumber === 0 && document && conversation) {
       const [saved] = await getSql()<Checkpoint[]>`
@@ -174,6 +178,7 @@ ${JSON.stringify(raw[latest].content)}`;
         messages = project(raw, checkpoint);
         // The next writer turn must never inherit a "continue" directive.
         if (!inProgress && document && conversation) {
+          context.abortSignal?.throwIfAborted();
           await getSql()`
             insert into assistant_checkpoints (document_id, conversation, message_count, prefix_hash, summary, snapshot)
             values (${document.id}, ${conversation}, ${cut}, ${checkpoint.prefix_hash}, ${summary}, ${snapshot})

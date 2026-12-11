@@ -1,8 +1,15 @@
+import { streamText } from "ai";
+import { createMockAssistantModel } from "../lib/assistant/mock-model";
+import { prepareAssistantCall } from "../lib/assistant/run-assistant";
+import { writeDocumentChatSession } from "../lib/document/storage";
 import { test, expect } from "./helpers/test";
 import {
   createParagraphDocument,
+  getNodeText,
   readStoredChatSession,
   readStoredChatSessions,
+  readStoredDocument,
+  readStoredDocumentMeta,
   resetTestDatabase,
   seedDocument,
 } from "./helpers/storage";
@@ -307,5 +314,147 @@ test.describe("Chat Sessions", () => {
       expect(stored.sessions).toHaveLength(1);
       expect(stored.sessions[0].session.messages).toHaveLength(0);
     }).toPass({ timeout: 5_000 });
+  });
+
+  test("stopping mid-run cancels cleanly, recovers incomplete tool calls, and records partial usage on abort", async ({
+    page,
+  }) => {
+    const doc = await seedDocument(
+      createParagraphDocument("Original paragraph."),
+      "Abort Recovery Draft",
+    );
+
+    await test.step("Seed a cancelled turn with an incomplete tool call and stop an active stream", async () => {
+      await writeDocumentChatSession(doc.id, {
+        headId: "a-cancelled",
+        messages: [
+          {
+            parentId: null,
+            message: {
+              id: "u-cancelled",
+              role: "user",
+              parts: [{ type: "text", text: "Read and edit this." }],
+            },
+          },
+          {
+            parentId: "u-cancelled",
+            message: {
+              id: "a-cancelled",
+              role: "assistant",
+              parts: [
+                {
+                  type: "tool-read_document",
+                  toolCallId: "aborted-call-1",
+                  state: "input-available",
+                  input: { documentId: doc.id },
+                } as unknown as { type: "text"; text: string },
+              ],
+            },
+          },
+        ],
+      });
+
+      await page.goto(`/d/${doc.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
+
+      let firstRequestSeen = false;
+      let releaseFirstRequest: (() => void) | undefined;
+      await page.route("**/api/chat", async (route) => {
+        if (!firstRequestSeen) {
+          firstRequestSeen = true;
+          await new Promise<void>((resolve) => {
+            releaseFirstRequest = resolve;
+          });
+          await route.abort("aborted").catch(() => {});
+          return;
+        }
+        await route.continue();
+      });
+
+      const composer = page.getByLabel("Message input");
+      await composer.fill('Please replace "Original" with "Cancelled".');
+      await page.getByLabel("Send message").click();
+
+      const stopBtn = page.getByRole("button", { name: "Stop generating" });
+      await expect(stopBtn).toBeVisible();
+      await stopBtn.click();
+      releaseFirstRequest?.();
+      await expect(page.getByLabel("Send message")).toBeVisible();
+    });
+
+    await test.step("Follow-up message in the same tab succeeds over incomplete tool history", async () => {
+      const composer = page.getByLabel("Message input");
+      await composer.fill('Please replace "Original" with "Recovered".');
+      await page.getByLabel("Send message").click();
+
+      await expect(
+        page.getByText("Updated the document using the available tools."),
+      ).toBeVisible();
+      await expect(page.getByTestId("plate-editor")).toContainText(
+        "Recovered paragraph.",
+      );
+      await expect(async () => {
+        const session = await readStoredChatSession(doc.id);
+        expect(session.messages.length).toBeGreaterThanOrEqual(4);
+      }).toPass({ timeout: 5_000 });
+    });
+
+    await test.step("Aborting mid-tool-loop records completed-step usage and skips later edits", async () => {
+      const abortDoc = await seedDocument(
+        createParagraphDocument("Unchanged after abort."),
+        "Abort Usage Draft",
+      );
+      const controller = new AbortController();
+      const mockProvider = (() =>
+        createMockAssistantModel()) as unknown as NonNullable<
+        Parameters<typeof prepareAssistantCall>[1]
+      >["provider"];
+
+      const callOptions = await prepareAssistantCall(
+        {
+          mode: "chat",
+          model: "mock-document-edit",
+          document: { id: abortDoc.id },
+          messages: [
+            {
+              id: "u1",
+              role: "user",
+              parts: [
+                {
+                  type: "text",
+                  text: 'Please replace "Unchanged" with "Should never land".',
+                },
+              ],
+            },
+          ],
+        },
+        { abortSignal: controller.signal, provider: mockProvider },
+      );
+
+      const result = streamText(callOptions);
+      let startSteps = 0;
+      for await (const part of result.fullStream) {
+        if (part.type === "start-step") {
+          startSteps += 1;
+          if (startSteps === 2) {
+            controller.abort(new DOMException("User stopped", "AbortError"));
+          }
+        }
+      }
+
+      await expect
+        .poll(async () => {
+          const meta = await readStoredDocumentMeta(abortDoc.id);
+          return meta.usage["mock-document-edit"]?.inputTokens ?? 0;
+        })
+        .toBe(100);
+
+      const meta = await readStoredDocumentMeta(abortDoc.id);
+      expect(meta.usage["mock-document-edit"]?.outputTokens).toBe(10);
+      expect(meta.lastReplyUsage?.steps).toBe(1);
+      expect(getNodeText(await readStoredDocument(abortDoc.id))).toBe(
+        "Unchanged after abort.",
+      );
+    });
   });
 });

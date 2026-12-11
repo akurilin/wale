@@ -43,7 +43,15 @@ function view(tasks: ArticleTask[]) {
 async function write(
   docId: string,
   mutate: (tasks: ArticleTask[]) => string | undefined,
+  abortSignal?: AbortSignal,
 ) {
+  if (abortSignal?.aborted) {
+    return {
+      ok: false as const,
+      documentId: docId,
+      error: "Request was cancelled.",
+    };
+  }
   return withValidatedDocument(docId, async (id) => {
     const { checklist, result: error } = await updateChecklist(id, mutate);
     if (error) return { ok: false as const, documentId: id, error };
@@ -74,13 +82,17 @@ export function buildChecklistCapabilities() {
         documentId: documentIdSchema,
         tasks: z.array(taskText).min(1),
       }),
-      execute: async ({ documentId, tasks: texts }) =>
-        write(documentId, (tasks) => {
-          for (const text of texts) {
-            tasks.push({ id: crypto.randomUUID(), text, done: false });
-          }
-          return undefined;
-        }),
+      execute: async ({ documentId, tasks: texts }, options) =>
+        write(
+          documentId,
+          (tasks) => {
+            for (const text of texts) {
+              tasks.push({ id: crypto.randomUUID(), text, done: false });
+            }
+            return undefined;
+          },
+          options?.abortSignal,
+        ),
     }),
     update_checklist_task: tool({
       description:
@@ -95,17 +107,21 @@ export function buildChecklistCapabilities() {
         .refine((input) => input.done !== undefined || input.text !== undefined, {
           message: "Pass done, text, or both.",
         }),
-      execute: async ({ documentId, taskId: id, done, text }) =>
-        write(documentId, (tasks) => {
-          const index = tasks.findIndex((task) => task.id === id);
-          if (index === -1) return missing(id);
-          tasks[index] = {
-            ...tasks[index]!,
-            ...(done === undefined ? {} : { done }),
-            ...(text === undefined ? {} : { text }),
-          };
-          return undefined;
-        }),
+      execute: async ({ documentId, taskId: id, done, text }, options) =>
+        write(
+          documentId,
+          (tasks) => {
+            const index = tasks.findIndex((task) => task.id === id);
+            if (index === -1) return missing(id);
+            tasks[index] = {
+              ...tasks[index]!,
+              ...(done === undefined ? {} : { done }),
+              ...(text === undefined ? {} : { text }),
+            };
+            return undefined;
+          },
+          options?.abortSignal,
+        ),
     }),
     delete_checklist_task: tool({
       description: "Permanently remove one task from an article's checklist.",
@@ -113,13 +129,17 @@ export function buildChecklistCapabilities() {
         documentId: documentIdSchema,
         taskId,
       }),
-      execute: async ({ documentId, taskId: id }) =>
-        write(documentId, (tasks) => {
-          const index = tasks.findIndex((task) => task.id === id);
-          if (index === -1) return missing(id);
-          tasks.splice(index, 1);
-          return undefined;
-        }),
+      execute: async ({ documentId, taskId: id }, options) =>
+        write(
+          documentId,
+          (tasks) => {
+            const index = tasks.findIndex((task) => task.id === id);
+            if (index === -1) return missing(id);
+            tasks.splice(index, 1);
+            return undefined;
+          },
+          options?.abortSignal,
+        ),
     }),
   };
   return { tools, instructions: [CHECKLIST_TOOLS_INSTRUCTIONS] };

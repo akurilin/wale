@@ -2,6 +2,7 @@ import { createUIMessageStreamResponse } from "ai";
 import { redactMemoryInputs } from "@/lib/assistant/memory";
 import { withAuth } from "@/lib/auth/server";
 import { runAssistant } from "@/lib/assistant/run-assistant";
+import { isAbortError } from "@/lib/assistant/runtime";
 import { describeAssistantStreamError } from "@/lib/assistant/stream-errors";
 import {
   AssistantRequestError,
@@ -26,7 +27,12 @@ const SSE_STREAM_HEADERS = {
 export const POST = withAuth(async (req: Request) => {
   try {
     const request = await parseAssistantRequest(await req.json());
-    const result = await runAssistant(request);
+    const result = await runAssistant(request, { abortSignal: req.signal });
+
+    // Drain a tee branch server-side so `onAbort` still fires and records
+    // completed-step usage even if the HTTP response stream cancels immediately
+    // on client disconnect.
+    void result.consumeStream();
 
     // Re-encode the model stream as the UI message protocol assistant-ui reads.
     // onError replaces the SDK's generic "An error occurred." with the real
@@ -60,6 +66,10 @@ export const POST = withAuth(async (req: Request) => {
           status: 404,
         },
       );
+    }
+
+    if (isAbortError(error, req.signal)) {
+      return new Response(null, { status: 499 });
     }
 
     throw error;

@@ -11,7 +11,13 @@ const inputSchema = z.object({
   content: z.string().optional().describe("Complete Markdown for replace only."),
 });
 
-async function updateMemory({ action, content }: z.infer<typeof inputSchema>) {
+async function updateMemory(
+  { action, content }: z.infer<typeof inputSchema>,
+  options?: { abortSignal?: AbortSignal },
+) {
+  if (options?.abortSignal?.aborted) {
+    return { ok: false, message: "Request was cancelled." };
+  }
   const sql = getSql();
   return sql.begin(async (tx) => {
     if (action === "clear") {

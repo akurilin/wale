@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { runCommentAssistant } from "@/lib/assistant/run-comment-assistant";
+import { isAbortError } from "@/lib/assistant/runtime";
 import { withAuth } from "@/lib/auth/server";
 import { isValidCommentId } from "@/lib/document/comments";
 
@@ -28,7 +29,15 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
   }
 
   let rawBody: unknown = {};
-  const rawText = await req.text();
+  let rawText: string;
+  try {
+    rawText = await req.text();
+  } catch (error) {
+    if (isAbortError(error, req.signal)) {
+      return new Response(null, { status: 499 });
+    }
+    throw error;
+  }
   if (rawText.trim().length > 0) {
     try {
       rawBody = JSON.parse(rawText);
@@ -53,6 +62,7 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
       commentId: id,
       highlightedText: parsed.data.highlightedText,
       model: parsed.data.model,
+      abortSignal: req.signal,
     });
 
     if (!outcome.ok) {
@@ -68,6 +78,9 @@ export const POST = withAuth(async (req: Request, context: RouteContext) => {
       documentEdited: outcome.documentEdited,
     });
   } catch (error) {
+    if (isAbortError(error, req.signal)) {
+      return new Response(null, { status: 499 });
+    }
     console.error("Comment assistant failed:", error);
     return NextResponse.json(
       { error: "Failed to get assistant reply." },

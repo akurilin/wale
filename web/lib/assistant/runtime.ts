@@ -246,6 +246,45 @@ export async function recordDocumentUsage({
 }
 
 /**
+ * Returns whether an error (or its causal chain) represents an abort, or the
+ * associated request signal has already been aborted.
+ */
+export function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  let current: unknown = error;
+  for (let depth = 0; depth < 4 && current != null; depth++) {
+    if (
+      typeof current === "object" &&
+      "name" in current &&
+      (current as { name?: unknown }).name === "AbortError"
+    ) {
+      return true;
+    }
+    current =
+      typeof current === "object" && "cause" in current
+        ? (current as { cause?: unknown }).cause
+        : undefined;
+  }
+  return false;
+}
+
+/**
+ * Sums token usage across completed steps (used when a run is aborted before
+ * `onEnd` provides a combined `totalUsage`).
+ */
+export function sumStepUsage(
+  steps: ReadonlyArray<AssistantStepWithMetadata>,
+): AssistantUsageSummary {
+  let inputTokens = 0;
+  let outputTokens = 0;
+  for (const step of steps) {
+    inputTokens += step.usage?.inputTokens ?? 0;
+    outputTokens += step.usage?.outputTokens ?? 0;
+  }
+  return { inputTokens, outputTokens };
+}
+
+/**
  * Builds an AI SDK `onEnd` callback for either `streamText` or `generateText`
  * so both assistant surfaces share one usage-recording path.
  */
@@ -264,6 +303,29 @@ export function createUsageRecorder({
     steps: ReadonlyArray<AssistantStepWithMetadata>;
   }) => {
     if (!document) return;
+    return recordDocumentUsage({ document, modelId, usage, steps });
+  };
+}
+
+/**
+ * Builds an AI SDK `onAbort` callback for `streamText` (and abort recovery in
+ * `generateText`) so token usage and OpenRouter spend from steps completed
+ * before cancellation are still recorded.
+ */
+export function createAbortUsageRecorder({
+  document,
+  modelId,
+}: {
+  document: AssistantDocumentHandle | undefined;
+  modelId: string;
+}) {
+  return ({
+    steps,
+  }: {
+    steps: ReadonlyArray<AssistantStepWithMetadata>;
+  }) => {
+    if (!document || steps.length === 0) return;
+    const usage = sumStepUsage(steps);
     return recordDocumentUsage({ document, modelId, usage, steps });
   };
 }

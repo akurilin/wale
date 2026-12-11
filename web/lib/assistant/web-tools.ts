@@ -115,15 +115,24 @@ type FirecrawlResponse<T> = {
 async function callFirecrawl<T>(
   endpoint: string,
   payload: Record<string, unknown>,
+  abortSignal?: AbortSignal,
 ): Promise<
   { ok: true; body: FirecrawlResponse<T> } | { ok: false; error: string }
 > {
+  if (abortSignal?.aborted) {
+    return { ok: false, error: "Request was cancelled." };
+  }
+
   const apiKey = getFirecrawlApiKey();
   if (!apiKey) {
     return { ok: false, error: "FIRECRAWL_API_KEY is not configured." };
   }
 
   const url = `${getFirecrawlBaseUrl()}${endpoint}`;
+  const timeoutSignal = AbortSignal.timeout(FIRECRAWL_TIMEOUT_MS);
+  const signal = abortSignal
+    ? AbortSignal.any([timeoutSignal, abortSignal])
+    : timeoutSignal;
   let response: Response;
   try {
     response = await fetch(url, {
@@ -133,9 +142,12 @@ async function callFirecrawl<T>(
         "Content-Type": "application/json",
       },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(FIRECRAWL_TIMEOUT_MS),
+      signal,
     });
   } catch (err) {
+    if (abortSignal?.aborted) {
+      return { ok: false, error: "Request was cancelled." };
+    }
     const message =
       err instanceof Error ? err.message : "Unknown network error";
     return { ok: false, error: `Firecrawl request failed: ${message}` };
@@ -262,7 +274,7 @@ export function buildWebTools() {
       description:
         "Search the live web using Firecrawl and return matching URLs, titles, descriptions, and optionally scraped Markdown snippets.",
       inputSchema: webSearchInputSchema,
-      execute: async ({ query, limit, includeContent }) => {
+      execute: async ({ query, limit, includeContent }, options) => {
         const payload: Record<string, unknown> = {
           query,
           limit,
@@ -274,6 +286,7 @@ export function buildWebTools() {
         const res = await callFirecrawl<FirecrawlSearchData>(
           "/v2/search",
           payload,
+          options?.abortSignal,
         );
         if (!res.ok) {
           return { ok: false as const, error: res.error };
@@ -317,17 +330,21 @@ export function buildWebTools() {
       description:
         "Fetch and read a live webpage (including JS-rendered sites and GitHub profiles/repos) via Firecrawl, returning clean Markdown content and outgoing links you can follow.",
       inputSchema: readWebpageInputSchema,
-      execute: async ({ url, includeLinks }) => {
+      execute: async ({ url, includeLinks }, options) => {
         const validated = validatePublicHttpUrl(url);
         if (!validated.ok) {
           return { ok: false as const, error: validated.error };
         }
 
-        const res = await callFirecrawl<FirecrawlScrapeData>("/v2/scrape", {
-          url: validated.url,
-          formats: includeLinks ? ["markdown", "links"] : ["markdown"],
-          onlyMainContent: true,
-        });
+        const res = await callFirecrawl<FirecrawlScrapeData>(
+          "/v2/scrape",
+          {
+            url: validated.url,
+            formats: includeLinks ? ["markdown", "links"] : ["markdown"],
+            onlyMainContent: true,
+          },
+          options?.abortSignal,
+        );
         if (!res.ok) {
           return { ok: false as const, error: res.error };
         }
@@ -371,7 +388,7 @@ export function buildWebTools() {
       description:
         "Discover subpages and links on a website via Firecrawl before choosing specific pages to read with read_webpage.",
       inputSchema: mapWebsiteInputSchema,
-      execute: async ({ url, search, limit }) => {
+      execute: async ({ url, search, limit }, options) => {
         const validated = validatePublicHttpUrl(url);
         if (!validated.ok) {
           return { ok: false as const, error: validated.error };
@@ -385,7 +402,11 @@ export function buildWebTools() {
           payload.search = search;
         }
 
-        const res = await callFirecrawl<unknown>("/v2/map", payload);
+        const res = await callFirecrawl<unknown>(
+          "/v2/map",
+          payload,
+          options?.abortSignal,
+        );
         if (!res.ok) {
           return { ok: false as const, error: res.error };
         }

@@ -75,11 +75,19 @@ export function buildHugoCapabilities() {
       description:
         "Set one or more Hugo front matter fields on an article. Only the fields you pass change; pass an empty string (or [] for tags) to clear one. Returns the full updated front matter.",
       inputSchema: updateHugoInputSchema,
-      execute: async ({ documentId, ...patch }) =>
-        withTitle(documentId, async (title, id) => ({
+      execute: async ({ documentId, ...patch }, options) => {
+        if (options?.abortSignal?.aborted) {
+          return {
+            ok: false as const,
+            documentId,
+            error: "Request was cancelled.",
+          };
+        }
+        return withTitle(documentId, async (title, id) => ({
           ok: true as const,
           ...view(await updateHugoMeta(id, patch), title, id),
-        })),
+        }));
+      },
     }),
   };
   return { tools, instructions: [HUGO_TOOLS_INSTRUCTIONS] };

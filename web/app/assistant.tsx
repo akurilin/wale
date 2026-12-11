@@ -18,6 +18,7 @@ import {
   AssistantChatTransport,
   useChatRuntime,
 } from "@assistant-ui/react-ai-sdk";
+import type { UIMessage } from "ai";
 import type { PlateEditor } from "platejs/react";
 import {
   AssistantHeader,
@@ -39,7 +40,9 @@ import {
 } from "@/lib/assistant/use-chat-persistence";
 import {
   type AppSettings,
+  type AssistantSkill,
   getModelIdForTier,
+  matchInvokedSkill,
 } from "@/lib/settings/types";
 
 /**
@@ -62,6 +65,16 @@ function getSelectionText(editor: PlateEditor): string | undefined {
   return text.length > 0 ? text : undefined;
 }
 
+function getUIMessageText(message: UIMessage): string {
+  return message.parts
+    .filter(
+      (part): part is Extract<UIMessage["parts"][number], { type: "text" }> =>
+        part.type === "text" && typeof part.text === "string",
+    )
+    .map((part) => part.text)
+    .join("\n");
+}
+
 /**
  * Isolated chat runtime instance for a single session tab lifecycle.
  * Remounting this component on session clear guarantees a clean `useChat` and
@@ -81,6 +94,7 @@ const AssistantSession = ({
   modelTier,
   fastModelId,
   deepModelId,
+  skills,
   onModelTierChange,
   isReviewing,
   onOpenSettings,
@@ -114,6 +128,7 @@ const AssistantSession = ({
   modelTier: AssistantModelTier;
   fastModelId: string;
   deepModelId: string;
+  skills: ReadonlyArray<AssistantSkill>;
   onModelTierChange: (tier: AssistantModelTier) => void;
   isReviewing?: boolean;
   onOpenSettings?: () => void;
@@ -145,6 +160,8 @@ const AssistantSession = ({
   modelIdRef.current = modelId;
   const modelTierRef = useRef(modelTier);
   modelTierRef.current = modelTier;
+  const skillsRef = useRef(skills);
+  skillsRef.current = skills;
   const onBeforeAssistantRunRef = useRef(onBeforeAssistantRun);
   onBeforeAssistantRunRef.current = onBeforeAssistantRun;
   const nextRunReviewRef = useRef(false);
@@ -172,14 +189,21 @@ const AssistantSession = ({
 
         // Freeze each user turn's request context on first send so later turns
         // replay the exact same prefix for provider prompt caching.
-        let lastUserId: string | undefined;
+        let lastUserMessage: UIMessage | undefined;
         for (let i = messages.length - 1; i >= 0; i--) {
           if (messages[i].role === "user") {
-            lastUserId = messages[i].id;
+            lastUserMessage = messages[i];
             break;
           }
         }
+        const lastUserId = lastUserMessage?.id;
         if (lastUserId && !requestContextsRef.current[lastUserId]) {
+          const invokedSkill = lastUserMessage
+            ? matchInvokedSkill(
+                getUIMessageText(lastUserMessage),
+                skillsRef.current,
+              )
+            : undefined;
           requestContextsRef.current[lastUserId] = buildRequestContextSuffix({
             walkthrough,
             documentContext: currentSelection
@@ -187,6 +211,9 @@ const AssistantSession = ({
               : undefined,
             reviewMode: reviewThisRun,
             checklistTaskId,
+            skill: invokedSkill
+              ? { command: invokedSkill.command, prompt: invokedSkill.prompt }
+              : undefined,
           });
         }
 
@@ -330,6 +357,7 @@ const AssistantSession = ({
           modelTier={modelTier}
           fastModelId={fastModelId}
           deepModelId={deepModelId}
+          skills={skills}
           onModelTierChange={onModelTierChange}
           onPrepareSendReview={handlePrepareSendReview}
           isReviewing={isReviewing}
@@ -727,6 +755,7 @@ export const Assistant = ({
             modelTier={modelTier}
             fastModelId={settings.assistantModels.fastModelId}
             deepModelId={settings.assistantModels.deepModelId}
+            skills={settings.skills}
             onModelTierChange={handleModelTierChange}
             isReviewing={isReviewing}
             onOpenSettings={onOpenSettings}

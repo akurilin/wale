@@ -1,6 +1,7 @@
 import { getSql } from "@/lib/db/client";
 import {
   type AppSettings,
+  type AssistantSkill,
   DEFAULT_APP_SETTINGS,
   normalizeAppSettings,
 } from "./types";
@@ -32,6 +33,7 @@ export async function updateAppSettings(
       fastModelId?: string;
       deepModelId?: string;
     };
+    skills?: AssistantSkill[];
   },
 ): Promise<AppSettings> {
   const current = await readAppSettings();
@@ -41,6 +43,7 @@ export async function updateAppSettings(
       ...current.assistantModels,
       ...(patch.assistantModels ?? {}),
     },
+    skills: patch.skills !== undefined ? patch.skills : current.skills,
   });
 
   const sql = getSql();

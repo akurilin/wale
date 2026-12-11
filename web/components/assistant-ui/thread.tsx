@@ -17,6 +17,7 @@ import {
   type ReasoningMessagePartComponent,
   ThreadPrimitive,
   type ToolCallMessagePartComponent,
+  useAui,
   useAuiState,
 } from "@assistant-ui/react";
 import {
@@ -63,6 +64,7 @@ import {
   useState,
 } from "react";
 import type { PersistedChatThread } from "@/lib/assistant/chat-session";
+import type { AssistantSkill } from "@/lib/settings/types";
 
 /**
  * Two-button tier toggle for switching between the configured Fast workhorse
@@ -404,6 +406,7 @@ export const Thread: FC<{
   modelTier: AssistantModelTier;
   fastModelId: string;
   deepModelId: string;
+  skills?: ReadonlyArray<AssistantSkill>;
   onModelTierChange: (tier: AssistantModelTier) => void;
   onPrepareSendReview?: (review: boolean) => void;
   isReviewing?: boolean;
@@ -414,6 +417,7 @@ export const Thread: FC<{
   modelTier,
   fastModelId,
   deepModelId,
+  skills = [],
   onModelTierChange,
   onPrepareSendReview,
   isReviewing = false,
@@ -449,6 +453,7 @@ export const Thread: FC<{
           <ThreadScrollToBottom />
           <Composer
             selectionText={selectionText}
+            skills={skills}
             onPrepareSendReview={onPrepareSendReview}
             isReviewing={isReviewing}
           />
@@ -517,15 +522,143 @@ const SelectionChip: FC<{ text: string }> = ({ text }) => {
 
 /**
  * Wraps the assistant-ui composer with the local visual styling used in the
- * sidebar.
+ * sidebar and a slash-command skill autocomplete popover.
  */
 const Composer: FC<{
   selectionText?: string;
+  skills: ReadonlyArray<AssistantSkill>;
   onPrepareSendReview?: (review: boolean) => void;
   isReviewing: boolean;
-}> = ({ selectionText, onPrepareSendReview, isReviewing }) => {
+}> = ({ selectionText, skills, onPrepareSendReview, isReviewing }) => {
+  const composerText = useAuiState((s) => s.composer.text);
+  const aui = useAui();
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [selectionState, setSelectionState] = useState<{
+    query: string | null;
+    index: number;
+  }>({ query: null, index: 0 });
+  const [dismissedForText, setDismissedForText] = useState<string | null>(null);
+
+  const slashMatch =
+    !isReviewing && skills.length > 0
+      ? composerText.match(/^\/([a-z0-9_-]*)$/i)
+      : null;
+  const slashQuery = slashMatch ? slashMatch[1].toLowerCase() : null;
+
+  const matchingSkills = useMemo(() => {
+    if (slashQuery === null) return [];
+    if (!slashQuery) return [...skills];
+    const prefixMatches: AssistantSkill[] = [];
+    const substringMatches: AssistantSkill[] = [];
+    for (const skill of skills) {
+      const cmd = skill.command.toLowerCase();
+      if (cmd.startsWith(slashQuery)) {
+        prefixMatches.push(skill);
+      } else if (cmd.includes(slashQuery)) {
+        substringMatches.push(skill);
+      }
+    }
+    return [...prefixMatches, ...substringMatches];
+  }, [skills, slashQuery]);
+
+  // Re-open the popover automatically if the user edits the `/` prefix after
+  // dismissing it with Escape.
+  useEffect(() => {
+    if (dismissedForText !== null && composerText !== dismissedForText) {
+      setDismissedForText(null);
+    }
+  }, [composerText, dismissedForText]);
+
+  const isMenuOpen =
+    slashQuery !== null &&
+    matchingSkills.length > 0 &&
+    dismissedForText !== composerText;
+  const rawActiveIndex =
+    selectionState.query === slashQuery ? selectionState.index : 0;
+  const clampedActiveIndex =
+    matchingSkills.length > 0
+      ? Math.min(rawActiveIndex, matchingSkills.length - 1)
+      : 0;
+
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    optionRefs.current[clampedActiveIndex]?.scrollIntoView({
+      block: "nearest",
+    });
+  }, [isMenuOpen, clampedActiveIndex]);
+
+  const selectSkill = (skill: AssistantSkill) => {
+    const nextText = `/${skill.command} `;
+    aui.composer.setText(nextText);
+    setDismissedForText(null);
+    setSelectionState({ query: null, index: 0 });
+    requestAnimationFrame(() => {
+      const el = inputRef.current;
+      if (el) {
+        el.focus();
+        el.setSelectionRange(nextText.length, nextText.length);
+      }
+    });
+  };
+
   return (
     <ComposerPrimitive.Root className="aui-composer-root relative flex w-full flex-col">
+      {isMenuOpen && (
+        <div
+          role="listbox"
+          aria-label="Slash commands"
+          data-testid="skill-autocomplete-menu"
+          className="absolute right-0 bottom-full left-0 z-30 mb-2 overflow-hidden rounded-xl border border-border bg-popover shadow-[0_12px_32px_rgba(27,40,56,0.14)]"
+        >
+          <div className="flex items-center justify-between border-b border-border/70 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
+            <span>Skills</span>
+            <span className="text-[10px] font-normal text-muted-foreground/80">
+              ↑↓ navigate · ↵ select · esc close
+            </span>
+          </div>
+          <div className="max-h-56 overflow-y-auto py-1">
+            {matchingSkills.map((skill, index) => {
+              const active = index === clampedActiveIndex;
+              const preview = skill.prompt.replace(/\s+/g, " ").trim();
+              return (
+                <button
+                  key={skill.id}
+                  ref={(el) => {
+                    optionRefs.current[index] = el;
+                  }}
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  data-testid="skill-autocomplete-option"
+                  data-skill-command={skill.command}
+                  onMouseEnter={() =>
+                    setSelectionState({ query: slashQuery, index })
+                  }
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                  }}
+                  onClick={() => selectSkill(skill)}
+                  className={cn(
+                    "flex w-full cursor-pointer flex-col gap-0.5 px-3 py-2 text-left",
+                    active
+                      ? "bg-secondary text-foreground"
+                      : "text-foreground hover:bg-secondary/60",
+                  )}
+                >
+                  <span className="font-mono text-xs font-medium text-foreground">
+                    /{skill.command}
+                  </span>
+                  <span className="truncate text-xs text-muted-foreground">
+                    {preview}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       <div
         className={cn(
           "flex w-full flex-col gap-2 rounded-(--composer-radius) border bg-background p-(--composer-padding) transition-shadow focus-within:border-ring/75 focus-within:ring-2 focus-within:ring-ring/20",
@@ -534,6 +667,7 @@ const Composer: FC<{
       >
         {selectionText && !isReviewing && <SelectionChip text={selectionText} />}
         <ComposerPrimitive.Input
+          ref={inputRef}
           placeholder={
             isReviewing
               ? "Finish reviewing changes to continue…"
@@ -541,6 +675,53 @@ const Composer: FC<{
           }
           disabled={isReviewing}
           onKeyDown={(e) => {
+            if (isMenuOpen && !e.nativeEvent.isComposing) {
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSelectionState((prev) => {
+                  const current = prev.query === slashQuery ? prev.index : 0;
+                  return {
+                    query: slashQuery,
+                    index: (current + 1) % matchingSkills.length,
+                  };
+                });
+                return;
+              }
+              if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSelectionState((prev) => {
+                  const current = prev.query === slashQuery ? prev.index : 0;
+                  return {
+                    query: slashQuery,
+                    index:
+                      (current - 1 + matchingSkills.length) %
+                      matchingSkills.length,
+                  };
+                });
+                return;
+              }
+              if (
+                e.key === "Tab" ||
+                (e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !e.metaKey &&
+                  !e.ctrlKey &&
+                  !e.altKey)
+              ) {
+                const chosen = matchingSkills[clampedActiveIndex];
+                if (chosen) {
+                  e.preventDefault();
+                  selectSkill(chosen);
+                  return;
+                }
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                setDismissedForText(composerText);
+                return;
+              }
+            }
             if (
               e.key === "Enter" &&
               !e.shiftKey &&

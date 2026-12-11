@@ -25,6 +25,7 @@ import { type AppSettings, DEFAULT_APP_SETTINGS } from "@/lib/settings/types";
 import { cn } from "@/lib/utils";
 import { ApiTokenSection } from "./api-token-section";
 import { MemorySection } from "./memory-section";
+import { SkillsSection } from "./skills-section";
 
 function formatPriceAmount(usdPerMillion: number): string {
   if (usdPerMillion === 0) return "Free";
@@ -499,6 +500,11 @@ export function SettingsPageClient({
           </section>
 
           <MemorySection initialMemory={initialMemory} />
+
+          <SkillsSection
+            initialSkills={initialSettings.skills}
+            onSettingsSaved={(nextSettings) => setSettings(nextSettings)}
+          />
 
           <ApiTokenSection initialApiToken={initialApiToken} appUrl={appUrl} />
         </div>

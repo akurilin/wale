@@ -13,6 +13,11 @@ export type RequestContextDocumentInfo = {
   excerpt?: string;
 };
 
+export type RequestContextSkill = {
+  command: string;
+  prompt: string;
+};
+
 function buildCurrentTimeNote(now?: Date): string {
   // Rounded to the minute so rapid multi-step turns share the exact same value.
   const base =
@@ -24,13 +29,15 @@ function buildCurrentTimeNote(now?: Date): string {
 
 /**
  * Builds the request-only metadata block (timestamp + optional review mode,
- * selection, and excerpt) attached to a user turn instead of the system prompt.
+ * invoked skill, selection, and excerpt) attached to a user turn instead of
+ * the system prompt.
  */
 export function buildRequestContextSuffix({
   documentContext,
   reviewMode,
   checklistTaskId,
   walkthrough,
+  skill,
   now,
 }: {
   documentContext?: RequestContextDocumentInfo;
@@ -38,6 +45,8 @@ export function buildRequestContextSuffix({
   /** Set when the message came from a checklist task's "Send to assistant". */
   checklistTaskId?: string;
   walkthrough?: string;
+  /** Set when the user's message invokes a saved `/<command>` skill. */
+  skill?: RequestContextSkill;
   now?: Date;
 } = {}): string {
   const sections = [REQUEST_CONTEXT_HEADER, buildCurrentTimeNote(now)];
@@ -55,6 +64,12 @@ export function buildRequestContextSuffix({
   }
 
   if (walkthrough) sections.push(walkthrough);
+
+  if (skill && skill.command && skill.prompt) {
+    sections.push(
+      `Invoked skill (/${skill.command}):\nFollow these skill instructions for this request (alongside any extra direction in the writer's message):\n"""\n${skill.prompt}\n"""`,
+    );
+  }
 
   if (documentContext?.selectionText) {
     sections.push(`Current selection:\n${documentContext.selectionText}`);

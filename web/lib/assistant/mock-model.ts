@@ -1096,6 +1096,16 @@ export function createMockAssistantModel() {
         );
       }
 
+      const invokedSkillMatch = getLastUserRawText(prompt).match(
+        /Invoked skill \(\/([a-z0-9_-]+)\):[\s\S]*?"""\n([\s\S]*?)\n"""/,
+      );
+      if (invokedSkillMatch) {
+        const [, skillCommand, skillPrompt] = invokedSkillMatch;
+        return createTextStep(
+          `Applied skill /${skillCommand} (${skillPrompt.trim()}) to: ${userText.trim()}`,
+        );
+      }
+
       if (/^stream reasoning and text progressively\b/i.test(userText)) {
         const chunks = [
           { type: "reasoning-start" as const, id: "reason-1" },

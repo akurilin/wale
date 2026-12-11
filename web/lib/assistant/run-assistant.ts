@@ -5,8 +5,10 @@ import { DocumentNotFoundError } from "@/lib/document/errors";
 import { documentExists, readDocumentMeta } from "@/lib/document/storage";
 import { readAppSettings } from "@/lib/settings/storage";
 import {
+  type AppSettings,
   DEFAULT_APP_SETTINGS,
   getModelIdForTier,
+  matchInvokedSkill,
   resolveDocumentModelTier,
 } from "@/lib/settings/types";
 import {
@@ -98,8 +100,9 @@ export async function prepareAssistantCall(
   // saved tier resolved against workspace settings.
   let tier: AssistantModelTier | undefined = request.modelTier;
   let selectedModel: string | undefined;
+  let loadedSettings: AppSettings | undefined;
   if (!request.model || !tier) {
-    const settings = await readAppSettings().catch(
+    loadedSettings = await readAppSettings().catch(
       () => DEFAULT_APP_SETTINGS,
     );
     const meta =
@@ -111,19 +114,19 @@ export async function prepareAssistantCall(
     if (!tier) {
       if (
         request.model &&
-        request.model === settings.assistantModels.deepModelId &&
-        settings.assistantModels.deepModelId !==
-          settings.assistantModels.fastModelId
+        request.model === loadedSettings.assistantModels.deepModelId &&
+        loadedSettings.assistantModels.deepModelId !==
+          loadedSettings.assistantModels.fastModelId
       ) {
         tier = "deep";
       } else if (meta) {
-        tier = resolveDocumentModelTier(meta, settings);
+        tier = resolveDocumentModelTier(meta, loadedSettings);
       } else {
         tier = DEFAULT_MODEL_TIER;
       }
     }
     if (!request.model) {
-      selectedModel = getModelIdForTier(tier, settings);
+      selectedModel = getModelIdForTier(tier, loadedSettings);
     }
   }
 
@@ -145,6 +148,36 @@ export async function prepareAssistantCall(
     capabilityInstructions,
   });
 
+  // Resolve any slash-command skill on the server when the caller didn't
+  // attach a frozen request context for the latest user turn (e.g. direct API
+  // callers).
+  let fallbackSkill: { command: string; prompt: string } | undefined;
+  const lastUserUiMessage = [...request.messages]
+    .reverse()
+    .find((message) => message.role === "user");
+  const hasFrozenLatestContext = Boolean(
+    lastUserUiMessage?.id &&
+      request.requestContexts?.[lastUserUiMessage.id]?.trim(),
+  );
+  if (!hasFrozenLatestContext && lastUserUiMessage) {
+    const lastUserText = lastUserUiMessage.parts
+      .filter(
+        (part): part is Extract<(typeof lastUserUiMessage.parts)[number], { type: "text" }> =>
+          part.type === "text" && typeof part.text === "string",
+      )
+      .map((part) => part.text)
+      .join("\n");
+    if (lastUserText.trimStart().startsWith("/")) {
+      const settings =
+        loadedSettings ??
+        (await readAppSettings().catch(() => DEFAULT_APP_SETTINGS));
+      const matched = matchInvokedSkill(lastUserText, settings.skills);
+      if (matched) {
+        fallbackSkill = { command: matched.command, prompt: matched.prompt };
+      }
+    }
+  }
+
   // Replay each user turn's frozen request-context block (and attach a fresh
   // one only when missing on the latest turn) so multi-turn prefixes stay
   // byte-identical for provider prompt caching across turns.
@@ -155,6 +188,7 @@ export async function prepareAssistantCall(
     fallbackLatestContext: buildRequestContextSuffix({
       documentContext: request.documentContext,
       reviewMode: request.reviewMode,
+      skill: fallbackSkill,
     }),
     activeDocumentId: request.document?.id,
   });

@@ -59,6 +59,7 @@ export async function prepareAssistantCall(
     includeMemory?: boolean;
     provider?: OpenRouterProvider;
     abortSignal?: AbortSignal;
+    maxSteps?: number;
   } = {},
 ) {
   options.abortSignal?.throwIfAborted();
@@ -160,6 +161,7 @@ export async function prepareAssistantCall(
   const instructions = enableAnthropicCache
     ? createAnthropicCachedSystemMessage(instructionsText)
     : instructionsText;
+  const maxSteps = options.maxSteps ?? MAX_ASSISTANT_TOOL_STEPS;
   options.abortSignal?.throwIfAborted();
   return {
     model,
@@ -172,12 +174,13 @@ export async function prepareAssistantCall(
     // in-flight spend hold, and refuses requests with a 402 even when the
     // account has credits left.
     maxOutputTokens: limits.outputReserveTokens,
-    stopWhen: tools ? isStepCount(MAX_ASSISTANT_TOOL_STEPS) : undefined,
+    stopWhen: tools ? isStepCount(maxSteps) : undefined,
     prepareStep: createContextManager({
       document: request.document,
       conversation: request.messages[0]?.id,
       limits,
       tools,
+      maxSteps,
       instructions: instructionsText,
       cache: enableAnthropicCache,
       provider: options.provider,

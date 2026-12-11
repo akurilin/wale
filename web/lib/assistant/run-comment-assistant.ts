@@ -272,6 +272,7 @@ export async function runCommentAssistant({
         includesDraft: true,
         limits,
         tools: commentTools,
+        maxSteps: MAX_ASSISTANT_TOOL_STEPS,
         instructions: combinedInstructionsText,
         cache: enableAnthropicCache,
         abortSignal,

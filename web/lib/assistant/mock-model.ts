@@ -991,7 +991,7 @@ export function createMockAssistantModel() {
         warnings: [],
       };
     },
-    doStream: async ({ prompt, tools }) => {
+    doStream: async ({ prompt, tools, toolChoice }) => {
       const userText = getLastUserText(prompt);
       const memory = getToolResultSinceLastUser<{ message: string }>(prompt, "update_memory");
       if (memory) return createTextStep(memory.message);
@@ -1009,7 +1009,23 @@ export function createMockAssistantModel() {
         });
       }
       if (userText.startsWith("[Conversation checkpoint]") && userText.includes("Check my oversized draft")) {
-        return createTextStep(`Resumed oversized task with ${tools?.length ?? 0} tools.`);
+        return createTextStep(
+          `Resumed oversized task with toolChoice=${toolChoice?.type ?? "auto"} tools=${tools?.length ?? 0}.`,
+        );
+      }
+      if (userText.startsWith("[System note]") && /tool-call budget/i.test(userText)) {
+        const reads = prompt
+          .filter((m) => m.role === "tool")
+          .flatMap((m) => m.content)
+          .filter((part) => part.type === "tool-result" && part.toolName === "read_document");
+        return createTextStep(
+          `Graceful step-limit wrap-up: toolChoice=${toolChoice?.type ?? "auto"} tools=${tools?.length ?? 0} reads=${reads.length}.`,
+        );
+      }
+      if (/^keep reading until the step limit\b/i.test(userText)) {
+        return createToolStep("tool-read-step", "read_document", {
+          documentId: getActiveDocumentId(prompt),
+        });
       }
 
       if (/^report prompt diagnostics\b/i.test(userText)) {

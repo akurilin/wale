@@ -386,8 +386,13 @@ test.describe("Assistant Document Tools", () => {
     await test.step("finish an oversized tool read without saving a stale task", async () => {
       await updateSeededDocument(doc.id, createParagraphDocument("Long manuscript. ".repeat(24_000)));
       const reply = await send([...history, message("reply", "assistant", "OK"), message("oversized", "user", "Check my oversized draft")]);
-      expect(reply).toContain("Resumed oversized task with 0 tools.");
+      expect(reply).toMatch(/Resumed oversized task with toolChoice=none tools=[1-9]\d*\./);
       expect((await checkpoint()).snapshot).toContain("Draft at the checkpoint.");
+    });
+    await test.step("land gracefully on the final tool step with toolChoice=none and intact tools", async () => {
+      await updateSeededDocument(doc.id, createParagraphDocument("Short draft for step limit."));
+      const reply = await send([message("step-limit", "user", "Keep reading until the step limit")]);
+      expect(reply).toMatch(/Graceful step-limit wrap-up: toolChoice=none tools=[1-9]\d* reads=19\./);
     });
     await test.step("ignore the summary after regenerating the earlier answer", async () => {
       const reply = await send([history[0], message("long", "assistant", "Short replacement"), history[2]]);

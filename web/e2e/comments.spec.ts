@@ -80,6 +80,12 @@ test.describe("Inline Comments", () => {
       const saved = await readStoredChatSession(first.id);
       const replies = saved.messages.filter(({ message }) => message.role === "assistant");
       expect(JSON.stringify(replies)).not.toContain("Short paragraphs");
+      const memoryPart = replies
+        .flatMap(({ message }) => message.parts)
+        .find((part) => part.type === "tool-update_memory") as
+        | { input?: Record<string, unknown> }
+        | undefined;
+      expect(memoryPart?.input).toEqual({ action: "replace" });
     });
 
     await test.step("Inspect a topic and a missing topic without changing memory", async () => {

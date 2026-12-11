@@ -38,7 +38,11 @@ function buildBasePrompt(modelId: string): string {
   ].join(" ");
 }
 
-function appendTextSuffixToUserMessage(
+/**
+ * Appends a labeled suffix block as a trailing text part onto a single user
+ * `ModelMessage` without mutating the input message.
+ */
+export function appendRequestContextToUserMessage(
   message: ModelMessage,
   suffix: string,
 ): ModelMessage {
@@ -82,7 +86,7 @@ export function appendRequestContextToLastUserMessage(
 
   return messages.map((message, index) =>
     index === lastUserIndex
-      ? appendTextSuffixToUserMessage(message, requestContext)
+      ? appendRequestContextToUserMessage(message, requestContext)
       : message,
   );
 }
@@ -144,7 +148,7 @@ export function applyRequestContextsToUserMessages({
     }
 
     return contextToAttach
-      ? appendTextSuffixToUserMessage(message, contextToAttach)
+      ? appendRequestContextToUserMessage(message, contextToAttach)
       : message;
   });
 }

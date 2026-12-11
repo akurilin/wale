@@ -34,6 +34,7 @@ import {
   createAbortUsageRecorder,
   createUsageRecorder,
   MAX_ASSISTANT_TOOL_STEPS,
+  sortToolSet,
 } from "./runtime";
 import type { AssistantRequest } from "./types";
 
@@ -84,7 +85,8 @@ export async function prepareAssistantCall(
     ...documentCapabilities?.tools,
     ...sharedCapabilities.tools,
   };
-  const tools = Object.keys(mergedTools).length > 0 ? mergedTools : undefined;
+  const tools =
+    Object.keys(mergedTools).length > 0 ? sortToolSet(mergedTools) : undefined;
   const capabilityInstructions = discussing ? [
     "The writer is asking about the current walkthrough step. Answer concisely in plain text, using the step and conversation as context. Read the live document if needed. Editing and new walkthroughs are unavailable until they exit.",
   ] : [

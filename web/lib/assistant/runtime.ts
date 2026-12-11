@@ -1,4 +1,4 @@
-import type { ProviderMetadata } from "ai";
+import type { ProviderMetadata, ToolSet } from "ai";
 import { updateDocumentMeta } from "@/lib/document/storage";
 import type { AssistantDocumentHandle } from "./types";
 import { buildMemoryCapabilities } from "./memory";
@@ -25,6 +25,18 @@ export async function buildSharedCapabilities(includeMemory = true) {
     },
     instructions: [...web.instructions, ...(memory?.instructions ?? [])],
   };
+}
+
+/**
+ * Returns a new tool record with keys sorted lexicographically by UTF-16 code
+ * unit so varying registration orders (such as MCP tool listings) cannot shift
+ * serialized tool schemas and bust provider prompt caches.
+ */
+export function sortToolSet<T extends ToolSet>(tools: T): T {
+  const entries = Object.entries(tools).sort(([a], [b]) =>
+    a < b ? -1 : a > b ? 1 : 0,
+  );
+  return Object.fromEntries(entries) as T;
 }
 
 /**
@@ -140,11 +152,14 @@ export async function recordDocumentUsage({
   modelId,
   usage,
   steps,
+  recordLastReply = true,
 }: {
   document: AssistantDocumentHandle;
   modelId: string;
   usage: AssistantUsageSummary;
   steps: ReadonlyArray<AssistantStepWithMetadata>;
+  /** Set false for internal helper calls (such as compaction) so totals accrue without overwriting the user-facing "Last reply" snapshot. */
+  recordLastReply?: boolean;
 }): Promise<void> {
   const inputTokens = usage.inputTokens ?? 0;
   const outputTokens = usage.outputTokens ?? 0;
@@ -225,19 +240,21 @@ export async function recordDocumentUsage({
             : {}),
         };
 
-        meta.lastReplyUsage = {
-          modelId,
-          inputTokens,
-          outputTokens,
-          costUsd,
-          steps: Math.max(1, steps.length),
-          cacheTrackedInputTokens: replyCacheTrackedInputTokens,
-          cacheReadTokens: replyCacheReadTokens,
-          ...(hasReplyCacheWrite
-            ? { cacheWriteTokens: replyCacheWriteTokens }
-            : {}),
-          recordedAt,
-        };
+        if (recordLastReply) {
+          meta.lastReplyUsage = {
+            modelId,
+            inputTokens,
+            outputTokens,
+            costUsd,
+            steps: Math.max(1, steps.length),
+            cacheTrackedInputTokens: replyCacheTrackedInputTokens,
+            cacheReadTokens: replyCacheReadTokens,
+            ...(hasReplyCacheWrite
+              ? { cacheWriteTokens: replyCacheWriteTokens }
+              : {}),
+            recordedAt,
+          };
+        }
       },
     );
   } catch (err) {
@@ -291,9 +308,11 @@ export function sumStepUsage(
 export function createUsageRecorder({
   document,
   modelId,
+  recordLastReply = true,
 }: {
   document: AssistantDocumentHandle | undefined;
   modelId: string;
+  recordLastReply?: boolean;
 }) {
   return ({
     usage,
@@ -303,7 +322,13 @@ export function createUsageRecorder({
     steps: ReadonlyArray<AssistantStepWithMetadata>;
   }) => {
     if (!document) return;
-    return recordDocumentUsage({ document, modelId, usage, steps });
+    return recordDocumentUsage({
+      document,
+      modelId,
+      usage,
+      steps,
+      recordLastReply,
+    });
   };
 }
 
@@ -315,9 +340,11 @@ export function createUsageRecorder({
 export function createAbortUsageRecorder({
   document,
   modelId,
+  recordLastReply = true,
 }: {
   document: AssistantDocumentHandle | undefined;
   modelId: string;
+  recordLastReply?: boolean;
 }) {
   return ({
     steps,
@@ -326,6 +353,12 @@ export function createAbortUsageRecorder({
   }) => {
     if (!document || steps.length === 0) return;
     const usage = sumStepUsage(steps);
-    return recordDocumentUsage({ document, modelId, usage, steps });
+    return recordDocumentUsage({
+      document,
+      modelId,
+      usage,
+      steps,
+      recordLastReply,
+    });
   };
 }

@@ -82,8 +82,21 @@ export async function buildMemoryCapabilities() {
   };
 }
 
-// Chat transcripts are exported with documents. Keep the activity and result,
-// but never copy the entire workspace memory into a document's tool inputs.
+function redactMemoryInput(input: unknown): Record<string, unknown> {
+  if (
+    typeof input === "object" &&
+    input !== null &&
+    !Array.isArray(input) &&
+    "action" in input &&
+    typeof (input as { action?: unknown }).action === "string"
+  ) {
+    return { action: (input as { action: string }).action };
+  }
+  return {};
+}
+
+// Chat transcripts are exported with documents. Keep the activity, action, and
+// result, but never copy the entire workspace memory into a document's tool inputs.
 export function redactMemoryInputs() {
   const calls = new Set<string>();
   return new TransformStream<UIMessageChunk, UIMessageChunk>({
@@ -91,7 +104,7 @@ export function redactMemoryInputs() {
       if ("toolName" in chunk && chunk.toolName === MEMORY_TOOL) {
         calls.add(chunk.toolCallId);
         if (chunk.type === "tool-input-available" || chunk.type === "tool-input-error") {
-          controller.enqueue({ ...chunk, input: {} });
+          controller.enqueue({ ...chunk, input: redactMemoryInput(chunk.input) });
           return;
         }
       }

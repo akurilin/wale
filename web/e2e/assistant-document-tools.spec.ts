@@ -468,9 +468,111 @@ test.describe("Assistant Document Tools", () => {
       );
       expect(reply).not.toContain("The assistant hit an unexpected error.");
     });
+    await test.step("record compaction into aggregate usage without overwriting lastReplyUsage", async () => {
+      const beforeMeta = await readStoredDocumentMeta(doc.id);
+      const priorLastReply = beforeMeta.lastReplyUsage;
+      const priorInputTokens = beforeMeta.usage["mock-document-edit"]?.inputTokens ?? 0;
+      expect(priorLastReply).toBeDefined();
+
+      // Prior exchange compacts cleanly, then the oversized latest prompt fails
+      // before the outer model runs — aggregate usage should accrue, lastReplyUsage must stay intact.
+      const reply = await send([
+        message("compact-only-root", "user", "Hi"),
+        message("compact-only-reply", "assistant", "Hello"),
+        message("compact-only-huge", "user", "Oversized latest turn. ".repeat(35_000)),
+      ]);
+      expect(reply).toContain(
+        "This request is too large for this model’s context window.",
+      );
+
+      const afterMeta = await readStoredDocumentMeta(doc.id);
+      expect(afterMeta.usage["mock-document-edit"]?.inputTokens).toBeGreaterThan(
+        priorInputTokens,
+      );
+      expect(afterMeta.lastReplyUsage).toEqual(priorLastReply);
+    });
     await test.step("ignore the summary after regenerating the earlier answer", async () => {
       const reply = await send([history[0], message("long", "assistant", "Short replacement"), history[2]]);
       expect(reply).toContain("compacted=false");
+    });
+    await test.step("prune orphaned sidebar and comment checkpoints on clear or delete", async () => {
+      const sql = getSql();
+      // Create a comment and seed its checkpoint row alongside the sidebar checkpoints.
+      const createCommentRes = await request.post("/api/comments", {
+        headers: { origin: E2E_APP_URL },
+        data: {
+          docId: doc.id,
+          quotedText: "Short draft",
+          initialMessage: "Check this",
+        },
+      });
+      expect(createCommentRes.ok()).toBe(true);
+      const { comment } = (await createCommentRes.json()) as { comment: { id: string } };
+      await sql`
+        insert into assistant_checkpoints (document_id, conversation, message_count, prefix_hash, summary, snapshot)
+        values (${doc.id}, ${`comment:${comment.id}`}, 1, 'hash', 'summary', 'snapshot')
+      `;
+
+      // Persisting a session that keeps only "opening" prunes "compact-only-root"
+      // while preserving "opening" and the inline comment checkpoint.
+      const putRes = await request.put(`/api/files/messages?id=${doc.id}`, {
+        headers: { origin: E2E_APP_URL },
+        data: {
+          sessions: {
+            version: 2,
+            activeSessionId: "tab-1",
+            sessions: [
+              {
+                id: "tab-1",
+                title: "Kept tab",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                updatedAt: "2026-01-01T00:00:00.000Z",
+                session: {
+                  headId: "opening",
+                  messages: [{ parentId: null, message: history[0] }],
+                },
+              },
+            ],
+          },
+        },
+      });
+      expect(putRes.ok()).toBe(true);
+
+      const afterPut = await sql<{ conversation: string }[]>`
+        select conversation from assistant_checkpoints
+        where document_id = ${doc.id}
+        order by conversation asc
+      `;
+      expect(afterPut.map((r) => r.conversation)).toEqual([
+        `comment:${comment.id}`,
+        "opening",
+      ]);
+
+      // Clearing all chat sessions prunes remaining sidebar checkpoints but keeps comment checkpoints.
+      const clearRes = await request.delete(`/api/files/messages?id=${doc.id}`, {
+        headers: { origin: E2E_APP_URL },
+      });
+      expect(clearRes.ok()).toBe(true);
+
+      const afterClear = await sql<{ conversation: string }[]>`
+        select conversation from assistant_checkpoints
+        where document_id = ${doc.id}
+      `;
+      expect(afterClear.map((r) => r.conversation)).toEqual([
+        `comment:${comment.id}`,
+      ]);
+
+      // Deleting the comment removes its checkpoint too.
+      const delCommentRes = await request.delete(`/api/comments/${comment.id}`, {
+        headers: { origin: E2E_APP_URL },
+      });
+      expect(delCommentRes.ok()).toBe(true);
+
+      const afterCommentDelete = await sql<{ conversation: string }[]>`
+        select conversation from assistant_checkpoints
+        where document_id = ${doc.id}
+      `;
+      expect(afterCommentDelete).toHaveLength(0);
     });
   });
 
@@ -511,6 +613,7 @@ test.describe("Assistant Document Tools", () => {
         "DIAGNOSTICS: systemClock=false userRequestContext=true allUsersHaveRequestContext=true readDocTotal=2 compacted=false",
       ),
     ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText("toolsSorted=true")).toBeVisible();
 
     // Persisted Postgres session keeps the full transcript and records step + cache usage.
     await expect(async () => {
@@ -603,7 +706,42 @@ test.describe("Assistant Document Tools", () => {
     expect(reply).toContain("COMMENT_DIAGNOSTICS:");
     expect(reply).toContain("systemClock=false");
     expect(reply).toContain("userRequestContext=true");
+    expect(reply).toContain("allUsersHaveRequestContext=true");
+    expect(reply).toContain("toolsSorted=true");
     expect(reply).toContain("truncated=true");
+
+    // Backdate turn 1's stored createdAt and send a follow-up turn: turn 1 must
+    // keep its exact historical timestamp in [Request context] for prefix cache reuse.
+    const sql = getSql();
+    await sql`
+      update document_comments
+      set messages = jsonb_set(messages, '{0,createdAt}', '"2026-01-15T08:05:42.000Z"'::jsonb)
+      where id = ${created.comment.id}
+    `;
+    const followUpPatch = await page.request.patch(
+      `/api/comments/${created.comment.id}`,
+      {
+        headers: { origin },
+        data: { message: "Report comment essay diagnostics" },
+      },
+    );
+    expect(followUpPatch.ok()).toBeTruthy();
+
+    const followUpChat = await page.request.post(
+      `/api/comments/${created.comment.id}/chat`,
+      {
+        headers: { origin },
+        data: { highlightedText: "pivotal phrase" },
+      },
+    );
+    expect(followUpChat.ok()).toBeTruthy();
+    const followUpBody = (await followUpChat.json()) as {
+      comment: { messages: Array<{ role: string; content: string }> };
+    };
+    const followUpReply = followUpBody.comment.messages.at(-1)?.content ?? "";
+    expect(followUpReply).toContain("allUsersHaveRequestContext=true");
+    expect(followUpReply).toContain("userTimestamps=2026-01-15T08:05:00.000Z,");
+    expect(followUpReply).toContain("toolsSorted=true");
   });
 
   test("shows live thinking feedback and streams text progressively without gzip buffering", async ({

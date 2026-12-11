@@ -13,9 +13,11 @@ export type RequestContextDocumentInfo = {
   excerpt?: string;
 };
 
-function buildCurrentTimeNote(now: Date = new Date()): string {
+function buildCurrentTimeNote(now?: Date): string {
   // Rounded to the minute so rapid multi-step turns share the exact same value.
-  const rounded = new Date(now.getTime());
+  const base =
+    now && Number.isFinite(now.getTime()) ? now : new Date();
+  const rounded = new Date(base.getTime());
   rounded.setSeconds(0, 0);
   return `Current time: ${rounded.toISOString()}`;
 }

@@ -95,7 +95,11 @@ async function summarize(context: Context, previous: string, history: ModelMessa
       prompt: `Previous notes:\n${summary}\nTranscript:\n${transcript.slice(start, start + chunkChars)}`,
       maxOutputTokens,
       abortSignal: context.abortSignal,
-      onEnd: createUsageRecorder({ document: context.document, modelId }),
+      onEnd: createUsageRecorder({
+        document: context.document,
+        modelId,
+        recordLastReply: false,
+      }),
     });
     summary = result.text.trim();
     if (!summary) {

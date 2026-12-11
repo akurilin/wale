@@ -376,31 +376,40 @@ export async function updateCommentStatus(
   return updated ? toComment(updated) : null;
 }
 
-/** Permanently deletes a comment thread row. */
+/** Permanently deletes a comment thread row and any compaction checkpoint for it. */
 export async function deleteComment(
   commentId: string,
   options: { docId?: string; tx?: DbTransaction } = {},
 ): Promise<boolean> {
-  const db = options.tx ?? getSql();
+  const runDelete = async (db: DbTransaction) => {
+    const rows = options.docId
+      ? await db<{ id: string; document_id: string }[]>`
+          delete from document_comments c
+          using documents d
+          where c.id = ${commentId}
+            and c.document_id = ${options.docId}
+            and d.id = c.document_id
+            and d.deleted_at is null
+          returning c.id, c.document_id
+        `
+      : await db<{ id: string; document_id: string }[]>`
+          delete from document_comments c
+          using documents d
+          where c.id = ${commentId}
+            and d.id = c.document_id
+            and d.deleted_at is null
+          returning c.id, c.document_id
+        `;
 
-  const rows = options.docId
-    ? await db`
-        delete from document_comments c
-        using documents d
-        where c.id = ${commentId}
-          and c.document_id = ${options.docId}
-          and d.id = c.document_id
-          and d.deleted_at is null
-        returning c.id
-      `
-    : await db`
-        delete from document_comments c
-        using documents d
-        where c.id = ${commentId}
-          and d.id = c.document_id
-          and d.deleted_at is null
-        returning c.id
-      `;
+    if (rows.length === 0) return false;
 
-  return rows.length > 0;
+    await db`
+      delete from assistant_checkpoints
+      where document_id = ${rows[0].document_id}
+        and conversation = ${`comment:${commentId}`}
+    `;
+    return true;
+  };
+
+  return options.tx ? runDelete(options.tx) : getSql().begin(runDelete);
 }

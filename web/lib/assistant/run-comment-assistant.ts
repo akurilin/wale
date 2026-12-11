@@ -27,7 +27,7 @@ import { resolveAssistantModel, resolveAssistantModelId } from "./model";
 import { getModelContextLimits } from "./model-catalog";
 import { getReasoningEffortForTier } from "./model-ids";
 import {
-  appendRequestContextToLastUserMessage,
+  appendRequestContextToUserMessage,
   buildCommentSystemPrompt,
   buildCommentSystemPromptParts,
   buildRequestContextSuffix,
@@ -40,6 +40,7 @@ import {
   createUsageRecorder,
   isAbortError,
   MAX_ASSISTANT_TOOL_STEPS,
+  sortToolSet,
 } from "./runtime";
 
 export type RunCommentAssistantInput = {
@@ -61,6 +62,12 @@ export type RunCommentAssistantResult =
       status: 404;
       error: string;
     };
+
+function parseStableTimestamp(value: string | undefined): Date | undefined {
+  if (!value) return undefined;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? undefined : parsed;
+}
 
 /**
  * Runs Wale for a single inline margin comment thread.
@@ -135,29 +142,44 @@ export async function runCommentAssistant({
     },
   );
 
-  const baseMessages: ModelMessage[] = comment.messages.map((m) => ({
-    role: m.role,
-    content: m.content,
-  }));
-  if (baseMessages.length === 0 || baseMessages[0].role !== "user") {
-    baseMessages.unshift({
-      role: "user",
-      content: "Review the highlighted passage.",
-    });
-  }
-  if (baseMessages[baseMessages.length - 1].role !== "user") {
-    baseMessages.push({
-      role: "user",
-      content: "Please follow up on your comment above.",
-    });
-  }
+  // Derive each user turn's `[Request context]` from its stable `createdAt`
+  // timestamp (rather than wall-clock time on the final turn only) so earlier
+  // turns stay byte-identical on follow-ups for provider prompt caching.
+  const commentCreatedAt = parseStableTimestamp(comment.createdAt);
+  const attachCommentContext = (
+    content: string,
+    timestamp: string | undefined,
+  ): ModelMessage => {
+    const now = parseStableTimestamp(timestamp) ?? commentCreatedAt;
+    const message: ModelMessage = { role: "user", content };
+    return now
+      ? appendRequestContextToUserMessage(
+          message,
+          buildRequestContextSuffix({ now }),
+        )
+      : message;
+  };
 
-  const promptMessages = appendRequestContextToLastUserMessage(
-    baseMessages,
-    buildRequestContextSuffix(),
+  const promptMessages: ModelMessage[] = comment.messages.map((m) =>
+    m.role === "user"
+      ? attachCommentContext(m.content, m.createdAt)
+      : { role: "assistant", content: m.content },
   );
+  if (promptMessages.length === 0 || promptMessages[0].role !== "user") {
+    promptMessages.unshift(
+      attachCommentContext("Review the highlighted passage.", comment.createdAt),
+    );
+  }
+  if (promptMessages[promptMessages.length - 1].role !== "user") {
+    promptMessages.push(
+      attachCommentContext(
+        "Please follow up on your comment above.",
+        comment.messages.at(-1)?.createdAt ?? comment.createdAt,
+      ),
+    );
+  }
 
-  const commentTools = {
+  const commentTools = sortToolSet({
     ...sharedCapabilities.tools,
     read_document,
     edit_document,
@@ -201,7 +223,7 @@ export async function runCommentAssistant({
         };
       },
     }),
-  };
+  });
 
   // Budget the essay against the active model's usable input window while
   // keeping headroom for multi-step Firecrawl web research tool outputs.

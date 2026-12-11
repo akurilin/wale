@@ -955,20 +955,59 @@ export async function readDocumentChatSession(id: string): Promise<PersistedChat
   return getActiveChatSession(sessions);
 }
 
-/** Replaces a document's persisted AI chat sessions without touching content or metadata. */
+function collectSessionRootMessageIds(
+  sessions: PersistedChatSessions,
+): string[] {
+  const roots = new Set<string>();
+  for (const thread of sessions.sessions) {
+    const knownIds = new Set(
+      thread.session.messages.map((item) => item.message.id),
+    );
+    for (const item of thread.session.messages) {
+      if (item.parentId === null || !knownIds.has(item.parentId)) {
+        roots.add(item.message.id);
+      }
+    }
+  }
+  return Array.from(roots);
+}
+
+/**
+ * Replaces a document's persisted AI chat sessions without touching content or
+ * metadata, and prunes any orphaned sidebar `assistant_checkpoints` rows whose
+ * opening message ID is no longer present in any saved session or branch.
+ */
 export async function writeDocumentChatSessions(
   id: string,
   sessions: PersistedChatSessions,
 ): Promise<void> {
-  const sql = getSql();
   const payload = serializeChatSessionsForDb(sessions);
-  const rows = await sql`
-    update documents
-    set messages = ${sql.json(payload as never)}, updated_at = now()
-    where id = ${id} and deleted_at is null
-    returning 1
-  `;
-  if (rows.length === 0) throw new DocumentNotFoundError(id);
+  const keptRootIds = collectSessionRootMessageIds(sessions);
+
+  await getSql().begin(async (tx) => {
+    const rows = await tx`
+      update documents
+      set messages = ${tx.json(payload as never)}, updated_at = now()
+      where id = ${id} and deleted_at is null
+      returning 1
+    `;
+    if (rows.length === 0) throw new DocumentNotFoundError(id);
+
+    if (keptRootIds.length === 0) {
+      await tx`
+        delete from assistant_checkpoints
+        where document_id = ${id}
+          and conversation not like 'comment:%'
+      `;
+    } else {
+      await tx`
+        delete from assistant_checkpoints
+        where document_id = ${id}
+          and conversation not like 'comment:%'
+          and conversation not in ${tx(keptRootIds)}
+      `;
+    }
+  });
 }
 
 /** Replaces a document's persisted AI chat session (single-session legacy helper). */

@@ -799,7 +799,7 @@ export function createMockAssistantModel() {
   return new MockLanguageModelV4({
     provider: "mock",
     modelId: "mock-document-edit",
-    doGenerate: async ({ prompt }) => {
+    doGenerate: async ({ prompt, tools }) => {
       if (getSystemText(prompt).startsWith("Summarize this writing conversation")) {
         return {
           content: [{ type: "text" as const, text: "Mock continuation notes" }],
@@ -910,6 +910,34 @@ export function createMockAssistantModel() {
       if (/^report comment essay diagnostics\b/i.test(userText)) {
         const systemText = getSystemText(prompt);
         const lastUserRaw = getLastUserRawText(prompt);
+        const userMessages = prompt.filter(
+          (
+            message,
+          ): message is Extract<(typeof prompt)[number], { role: "user" }> =>
+            message.role === "user",
+        );
+        const allUsersHaveRequestContext =
+          userMessages.length > 0 &&
+          userMessages.every((message) =>
+            message.content.some(
+              (part) =>
+                part.type === "text" &&
+                part.text.includes(REQUEST_CONTEXT_HEADER),
+            ),
+          );
+        const userTimestamps = userMessages.map((message) => {
+          const text = message.content
+            .filter((part) => part.type === "text")
+            .map((part) => part.text)
+            .join("\n");
+          return text.match(/Current time:\s*(\S+)/)?.[1] ?? "none";
+        });
+        const toolNames = (tools ?? []).map((t) => t.name);
+        const toolsSorted =
+          toolNames.length > 0 &&
+          toolNames.every(
+            (name, index) => index === 0 || toolNames[index - 1] <= name,
+          );
         const hasClockInSystem = systemText.includes("Current time:");
         const hasRequestContextInUser = lastUserRaw.includes(
           REQUEST_CONTEXT_HEADER,
@@ -921,7 +949,7 @@ export function createMockAssistantModel() {
           content: [
             {
               type: "text" as const,
-              text: `COMMENT_DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} truncated=${truncated} systemChars=${systemText.length}`,
+              text: `COMMENT_DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} allUsersHaveRequestContext=${allUsersHaveRequestContext} userTimestamps=${userTimestamps.join(",")} toolsSorted=${toolsSorted} truncated=${truncated} systemChars=${systemText.length}`,
             },
           ],
           finishReason: { unified: "stop" as const, raw: "stop" },
@@ -1057,8 +1085,14 @@ export function createMockAssistantModel() {
         const hasRequestContextInUser = lastUserRaw.includes(
           REQUEST_CONTEXT_HEADER,
         );
+        const toolNames = (tools ?? []).map((t) => t.name);
+        const toolsSorted =
+          toolNames.length > 0 &&
+          toolNames.every(
+            (name, index) => index === 0 || toolNames[index - 1] <= name,
+          );
         return createTextStep(
-          `DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} allUsersHaveRequestContext=${allUsersHaveRequestContext} readDocTotal=${reads.length} compacted=${transcript.includes("Mock continuation notes")} priorReplies=${prompt.filter(m => m.role === "assistant").length}`,
+          `DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} allUsersHaveRequestContext=${allUsersHaveRequestContext} readDocTotal=${reads.length} compacted=${transcript.includes("Mock continuation notes")} priorReplies=${prompt.filter(m => m.role === "assistant").length} toolsSorted=${toolsSorted}`,
         );
       }
 

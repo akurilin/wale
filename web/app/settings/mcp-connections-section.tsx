@@ -10,6 +10,7 @@ export function McpConnectionsSection({ url }: { url: string }) {
   const [grants, setGrants] = useState<Grant[]>();
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [revoking, setRevoking] = useState<string[]>([]);
   useEffect(() => {
     const controller = new AbortController();
     async function load() {
@@ -24,6 +25,7 @@ export function McpConnectionsSection({ url }: { url: string }) {
   }, []);
 
   async function revoke(id: string) {
+    setRevoking((ids) => [...ids, id]);
     try {
       const res = await fetch(GRANTS_ENDPOINT, {
         method: "DELETE",
@@ -35,6 +37,8 @@ export function McpConnectionsSection({ url }: { url: string }) {
       setError("");
     } catch {
       setError("Couldn’t revoke this connection. Try again.");
+    } finally {
+      setRevoking((ids) => ids.filter((current) => current !== id));
     }
   }
   async function copy() {
@@ -75,8 +79,14 @@ export function McpConnectionsSection({ url }: { url: string }) {
                   : "Never used"}
               </p>
             </div>
-            <button type="button" className={button} onClick={() => revoke(grant.id)}>
-              Revoke
+            <button
+              type="button"
+              className={button}
+              aria-label={`Revoke ${grant.clientName}`}
+              disabled={revoking.includes(grant.id)}
+              onClick={() => revoke(grant.id)}
+            >
+              {revoking.includes(grant.id) ? "Revoking…" : "Revoke"}
             </button>
           </div>
         ))}

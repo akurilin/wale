@@ -109,7 +109,9 @@ export function proxy(request: NextRequest) {
   const token = request.cookies.get(getSessionCookieName())?.value;
   const session = verifySessionToken(token);
 
-  if (!session) {
+  // The consent page validates the callback and parameters before putting them in a login return URL.
+  const consentPage = pathname === AUTHORIZE_PATH && request.method === "GET";
+  if (!session && !consentPage) {
     if (pathname.startsWith("/api/")) {
       return NextResponse.json(
         { error: "Authentication required." },

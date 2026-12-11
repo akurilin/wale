@@ -593,13 +593,8 @@ const Composer: FC<{
     aui.composer.setText(nextText);
     setDismissedForText(null);
     setSelectionState({ query: null, index: 0 });
-    requestAnimationFrame(() => {
-      const el = inputRef.current;
-      if (el) {
-        el.focus();
-        el.setSelectionRange(nextText.length, nextText.length);
-      }
-    });
+    // Replacing the textarea value places the caret at the end. A later reset interrupts typing.
+    inputRef.current?.focus();
   };
 
   return (

@@ -7,6 +7,7 @@ import { applyHugoMetaPatch, EMPTY_HUGO_META, type HugoMeta, type HugoMetaPatch 
 import { useRefreshOnFocus } from "./use-refresh-on-focus";
 
 const UNAUTHORIZED = 401;
+const SERVER_ERROR = 500;
 
 /**
  * Client copy of the article's Hugo front matter. Each committed field is
@@ -28,28 +29,36 @@ export function useHugoMeta(docId: string, initial: HugoMeta = EMPTY_HUGO_META) 
     if (!Object.keys(pending.current).length) return;
 
     async function flush() {
+      let validationError: Error | undefined;
       while (Object.keys(pending.current).length > 0) {
         const patch = pending.current;
         pending.current = {};
+        let response: Response;
         try {
-          const response = await fetch(url, {
+          response = await fetch(url, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(patch),
           });
-          if (response.status === UNAUTHORIZED) throw new SessionExpiredError();
-          if (!response.ok) {
-            const body = (await response.json().catch(() => ({}))) as { error?: string };
-            throw new Error(body.error ?? "Couldn't save Hugo settings.");
-          }
-          const { hugo } = (await response.json()) as { hugo: HugoMeta };
-          // Fields committed while this request was in flight stay local until their own save.
-          setValue(applyHugoMetaPatch(hugo, pending.current));
         } catch (error) {
           pending.current = { ...patch, ...pending.current };
           throw error;
         }
+        if (!response.ok) {
+          const body = (await response.json().catch(() => ({}))) as { error?: string };
+          const error = new Error(body.error ?? "Couldn't save Hugo settings.");
+          if (response.status === UNAUTHORIZED || response.status >= SERVER_ERROR) {
+            pending.current = { ...patch, ...pending.current };
+            throw response.status === UNAUTHORIZED ? new SessionExpiredError() : error;
+          }
+          // Discard rejected fields and drain any edits made while the server was validating them.
+          validationError = error;
+          continue;
+        }
+        const { hugo } = (await response.json()) as { hugo: HugoMeta };
+        setValue(applyHugoMetaPatch(hugo, pending.current));
       }
+      if (validationError) throw validationError;
     }
 
     saving.current = flush();
@@ -88,7 +97,7 @@ export function useHugoMeta(docId: string, initial: HugoMeta = EMPTY_HUGO_META) 
     try {
       await save();
     } catch {
-      return;
+      if (Object.keys(pending.current).length) return;
     }
     const response = await fetch(url, { cache: "no-store" });
     if (!response.ok) return;

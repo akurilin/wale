@@ -730,7 +730,7 @@ export function buildDocumentCapabilities(
       edit_document: tool({
         description:
           surface === "mcp"
-            ? "Apply atomic edits only on explicit user request. Use baseRevision from read_document on the destination. A move_blocks operation removes the specified source blocks in the same transaction without checking a source revision."
+            ? "Apply atomic edits only on explicit user request. Use replace_substring for targeted prose edits and reserve replace_text for full-block rewrites. Use semantic operations such as set_link, apply_mark, or move_blocks to preserve surrounding content. Use baseRevision from read_document on the destination. A move_blocks operation removes the specified source blocks in the same transaction without checking a source revision."
             : "Apply atomic semantic document operations to an article identified by documentId. Only call when the user explicitly asks to edit, modify, move, or propose changes. Set review: true only on the currently open article for interactive hunk-by-hunk diff review. Supports replace_substring, replace_text, set_block_type, apply_mark, set_link, remove_link, insert_block, insert_markdown, copy_blocks, move_blocks (atomic cross-article move preserving images and formatting), delete_block, and split_block.",
         inputSchema:
           surface === "app"

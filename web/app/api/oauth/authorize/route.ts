@@ -1,12 +1,12 @@
 import { constants as http } from "node:http2";
 import { withAuth } from "@/lib/auth/server";
-import { issueCode, validateConsent } from "@/lib/mcp/oauth";
+import { issueCode, validateConsent, verifyConsentClient } from "@/lib/mcp/oauth";
 import { noCache, OAuthError, oauthEndpoint, readOAuthBody } from "@/lib/mcp/oauth-http";
 
 export const POST = withAuth(
   oauthEndpoint(async (req) => {
     const body = await readOAuthBody(req);
-    const consent = await validateConsent(body);
+    const consent = validateConsent(body, await verifyConsentClient(body));
     const url = new URL(consent.redirectUri);
     if (body.decision === "approve") url.searchParams.set("code", await issueCode(consent));
     else if (body.decision === "deny") url.searchParams.set("error", "access_denied");

@@ -1,12 +1,12 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { once } from "node:events";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { constants as http } from "node:http2";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect, type Page } from "./helpers/test";
-import { E2E_APP_URL } from "./global-setup";
+import { E2E_APP_URL, E2E_AUTH_SECRET } from "./global-setup";
 import { waitForUiSettled } from "./helpers/ui";
 import { resetTestDatabase } from "./helpers/storage";
 import { getSql } from "../lib/db/client";
@@ -18,10 +18,12 @@ let callback: string;
 const name = "Wale desktop client";
 const bearer = (access: string) => ({ Authorization: "Bearer " + access });
 const tokenPath = "/api/oauth/token";
+const cursorCallback = "cursor://anysphere.cursor-mcp/oauth/callback";
+const reverseDnsCallback = "com.example.editor:/oauth/callback";
 
 async function authorize(page: Page, request: APIRequestContext) {
   const registration = await request.post("/api/oauth/register", {
-    data: { client_name: name, redirect_uris: [callback] },
+    data: { client_name: name, redirect_uris: [callback, cursorCallback, reverseDnsCallback] },
   });
   expect(registration.status()).toBe(http.HTTP_STATUS_CREATED);
   const { client_id } = await registration.json();
@@ -30,7 +32,8 @@ async function authorize(page: Page, request: APIRequestContext) {
     client_id,
     redirect_uri: callback,
     state: "return-state",
-    resource: endpoint,
+    resource: endpoint + "/",
+    scope: "mcp:tools offline_access",
     response_type: "code",
     code_challenge_method: "S256",
     code_challenge: createHash("sha256").update(verifier).digest("base64url"),
@@ -64,6 +67,7 @@ async function authorize(page: Page, request: APIRequestContext) {
   expect(await res.json()).toMatchObject({
     access_token: expect.stringMatching(/^wale_mcp_at_/),
     refresh_token: expect.stringMatching(/^wale_mcp_rt_/),
+    scope: "mcp:tools",
   });
   expect(res.headers()).toMatchObject({ "cache-control": "no-store", pragma: "no-cache" });
   return {
@@ -111,6 +115,12 @@ test("browser consent, discovery, legacy handshake and replay revocation", async
       "https://127.0.0.1/cb",
       "https://private.local/cb",
       callback + "#fragment",
+      "javascript:/callback",
+      "data://editor/callback",
+      "file:///callback",
+      "blob:/callback",
+      "cursor://editor/call back",
+      cursorCallback + "#fragment",
     ]) {
       const rejected = await request.post("/api/oauth/register", {
         data: { redirect_uris: [redirect_uri] },
@@ -135,12 +145,50 @@ test("browser consent, discovery, legacy handshake and replay revocation", async
     invalid.searchParams.set("redirect_uri", "https://other.example.org/callback");
     await page.goto(invalid.href);
     await expect(page.getByRole("heading", { name: "Connection unavailable" })).toBeVisible();
+    invalid.searchParams.set("client_id", "unregistered");
+    invalid.searchParams.set("redirect_uri", callback);
+    await page.goto(invalid.href);
+    await expect(page.getByRole("heading", { name: "Connection unavailable" })).toBeVisible();
     await page.goto(grant.consent);
     await page.getByRole("button", { name: "Deny" }).click();
     await page.waitForURL(callback + "?**");
     expect(new URL(page.url()).searchParams.get("error")).toBe("access_denied");
     const reused = await request.post(tokenPath, { form: grant.exchange });
     expect(await reused.json()).toMatchObject({ error: "invalid_grant" });
+  });
+  await test.step("Return validation errors only to the registered callback", async () => {
+    for (const [key, value, error] of [
+      ["code_challenge_method", "plain", "invalid_request"],
+      ["response_type", "token", "unsupported_response_type"],
+      ["scope", "admin", "invalid_scope"],
+      ["resource", E2E_APP_URL, "invalid_target"],
+      ["state", "x".repeat(1025), "invalid_request"],
+    ]) {
+      const url = new URL(grant.consent, E2E_APP_URL);
+      url.searchParams.set(key, value);
+      await page.goto(url.href);
+      const target = new URL(callback);
+      target.searchParams.set("error", error);
+      if (key !== "state") target.searchParams.set("state", "return-state");
+      await expect(page).toHaveURL(target.href);
+    }
+    for (const uri of [cursorCallback, reverseDnsCallback]) {
+      const url = new URL(grant.consent, E2E_APP_URL);
+      url.searchParams.set("redirect_uri", uri);
+      url.searchParams.set("scope", "  ");
+      await page.goto(url.href);
+      await expect(page.getByText(uri === cursorCallback ? "cursor://anysphere.cursor-mcp" : uri)).toBeVisible();
+      // Inspect the Location header without launching an OS protocol handler.
+      const res = await request.post("/api/oauth/authorize", {
+        headers: { origin: E2E_APP_URL },
+        form: { ...Object.fromEntries(url.searchParams), decision: "approve" },
+        maxRedirects: 0,
+      });
+      expect(res.status()).toBe(http.HTTP_STATUS_SEE_OTHER);
+      const returned = new URL(res.headers().location);
+      expect(returned.href.split("?")[0]).toBe(uri);
+      expect(returned.searchParams.get("code")).toMatch(/^wale_mcp_code_/);
+    }
   });
   await test.step("Serve legacy initialize and acknowledge initialized", async () => {
     const headers = { ...bearer(grant.access_token), Accept: "application/json, text/event-stream" };
@@ -165,20 +213,30 @@ test("browser consent, discovery, legacy handshake and replay revocation", async
     });
     expect(initialized.status()).toBe(http.HTTP_STATUS_ACCEPTED);
   });
-  await test.step("Rotate refresh tokens and revoke the whole family on replay", async () => {
+  await test.step("Allow concurrent rotation and revoke both sessions after the grace period", async () => {
     const form = {
       grant_type: "refresh_token",
       refresh_token: grant.refresh_token,
       client_id: grant.client_id,
+      scope: "  ",
     };
-    const fresh = await request.post(tokenPath, { form });
-    const next = await fresh.json();
-    expect(next.refresh_token).toMatch(/^wale_mcp_rt_/);
-    expect(next.refresh_token).not.toBe(grant.refresh_token);
+    const rotate = async (refresh_token: string) => {
+      const res = await request.post(tokenPath, { form: { ...form, refresh_token } });
+      expect(res.status()).toBe(http.HTTP_STATUS_OK);
+      const pair = await res.json();
+      expect(pair.refresh_token).toMatch(/^wale_mcp_rt_/);
+      expect(pair.refresh_token).not.toBe(refresh_token);
+      return pair;
+    };
+    const siblings = await Promise.all([rotate(grant.refresh_token), rotate(grant.refresh_token)]);
+    const descendants = await Promise.all(siblings.map(pair => rotate(pair.refresh_token)));
+    // Move only the shared parent past grace. Its HMAC also checks the persisted digest format.
+    const hash = createHmac("sha256", E2E_AUTH_SECRET).update(grant.refresh_token).digest("hex");
+    await getSql()`update mcp_oauth_tokens set used_at = now() - interval '61 seconds' where token_hash = ${hash}`;
     const replay = await request.post(tokenPath, { form });
     expect(replay.status()).toBe(http.HTTP_STATUS_BAD_REQUEST);
     expect(await replay.json()).toMatchObject({ error: "invalid_grant" });
-    for (const access of [grant.access_token, next.access_token]) {
+    for (const access of [grant.access_token, ...siblings.concat(descendants).map(pair => pair.access_token)]) {
       expect((await request.get(endpoint, { headers: bearer(access) })).status()).toBe(
         http.HTTP_STATUS_UNAUTHORIZED,
       );
@@ -304,11 +362,23 @@ test("SDK tools share article state, preserve browser drafts and restore reviewe
     });
     await test.step("Keep a Hugo field saved while an older refresh was in flight", async () => {
       const url = "**/api/document/hugo?id=" + documentId;
-      const description = page.getByRole("dialog", { name: "Hugo" }).locator('[name="description"]');
+      const panel = page.getByRole("dialog", { name: "Hugo" });
+      const description = panel.locator('[name="description"]');
       await page.getByRole("button", { name: "Hugo settings and export" }).click();
+      await page.route(url, (route) =>
+        route.request().method() === "PATCH" && "subtitle" in route.request().postDataJSON()
+          ? route.fulfill({ status: http.HTTP_STATUS_BAD_REQUEST, json: { error: "Subtitle rejected." } })
+          : route.continue(),
+      );
+      const subtitle = panel.locator('[name="subtitle"]');
+      await subtitle.fill("Rejected field");
+      await subtitle.press("Enter");
+      await expect(panel.getByRole("alert")).toHaveText("Subtitle rejected.");
       await success("update_hugo_metadata", { documentId, description: "External description" });
       await page.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect(description).toHaveValue("External description");
+      await expect(subtitle).toHaveValue("");
+      await page.unroute(url);
       let release!: () => void;
       const gate = new Promise<void>((resolve) => {
         release = resolve;
@@ -423,7 +493,7 @@ test("SDK tools share article state, preserve browser drafts and restore reviewe
       await page.goto("/settings");
       const card = page.getByRole("region", { name: "MCP Connections" });
       await expect(card).toContainText(name);
-      await card.getByRole("button", { name: "Revoke" }).click();
+      await card.getByRole("button", { name: `Revoke ${name}`, exact: true }).click();
       await expect(card).toContainText("No connected clients.");
       expect((await request.get(endpoint, { headers: bearer(grant.access_token) })).status()).toBe(
         http.HTTP_STATUS_UNAUTHORIZED,

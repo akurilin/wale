@@ -1,20 +1,23 @@
 import { Cable } from "lucide-react";
+import { redirect } from "next/navigation";
 import { requirePageAuth } from "@/lib/auth/server";
-import { validateConsent } from "@/lib/mcp/oauth";
+import { validateConsent, validState, verifyConsentClient } from "@/lib/mcp/oauth";
 import { OAuthError } from "@/lib/mcp/oauth-http";
 import { AUTHORIZE_PATH } from "@/lib/mcp/protocol";
 
 type Params = Record<string, string | string[] | undefined>;
+// Leave room for the PKCE verifier, nonce, signature and base64 encoding in the 4 KiB login cookie.
+const MAX_LOGIN_RETURN_LENGTH = 2600;
 
 export default async function ConsentPage({ searchParams }: { searchParams: Promise<Params> }) {
   const params = await searchParams;
   const fields = Object.entries(params).filter(
     (pair): pair is [string, string] => typeof pair[1] === "string",
   );
-  await requirePageAuth(AUTHORIZE_PATH + "?" + new URLSearchParams(fields));
-  let consent;
+  const returnPath = AUTHORIZE_PATH + "?" + new URLSearchParams(fields);
+  let client;
   try {
-    consent = await validateConsent(params);
+    client = await verifyConsentClient(params);
   } catch (err) {
     if (!(err instanceof OAuthError)) throw err;
     return (
@@ -24,6 +27,21 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
       </main>
     );
   }
+  let consent;
+  try {
+    consent = validateConsent(params, client);
+    if (returnPath.length > MAX_LOGIN_RETURN_LENGTH)
+      throw new OAuthError("invalid_request", "The authorization request is too long.");
+  } catch (err) {
+    if (!(err instanceof OAuthError)) throw err;
+    const callback = new URL(client.redirectUri);
+    callback.searchParams.set("error", err.code);
+    if (validState(params.state)) callback.searchParams.set("state", params.state);
+    redirect(callback.href);
+  }
+  await requirePageAuth(returnPath);
+  const callback = new URL(consent.redirectUri);
+  const destination = callback.host ? `${callback.protocol}//${callback.host}` : callback.protocol + callback.pathname;
   return (
     <main className="mx-auto flex min-h-svh max-w-lg flex-col justify-center px-5 py-12">
       <div className="rounded-xl border border-border bg-card p-6 shadow-sm sm:p-8">
@@ -32,9 +50,10 @@ export default async function ConsentPage({ searchParams }: { searchParams: Prom
         <p className="mt-3 break-words text-sm">
           <strong>{consent.clientName}</strong> is asking for access to your workspace.
         </p>
-        <p className="mt-2 break-all text-xs text-muted-foreground">
-          Return address · {new URL(consent.redirectUri).host}
-        </p>
+        <div className="mt-4 rounded-md border border-border bg-secondary/50 px-3 py-2">
+          <p className="text-xs text-muted-foreground">Return address</p>
+          <p className="break-all font-mono text-sm font-semibold">{destination}</p>
+        </div>
         <ul className="my-6 list-disc space-y-2 border-y border-border py-5 pl-5 text-sm">
           <li>Read, create, edit, rename, delete, and restore articles.</li>
           <li>Manage comments, checklists, and Hugo front matter. Read reviewer feedback.</li>

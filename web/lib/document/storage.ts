@@ -942,7 +942,7 @@ export async function restoreDocumentWithDetails(id: string) {
   try {
     return await getSql().begin(async (tx) => {
       const [row] = await tx`
-        select id, title, deleted_at, source_path from documents where id = ${id} for update
+        select id, title, deleted_at from documents where id = ${id} for update
       `;
       if (!row) throw new DocumentNotFoundError(id);
       const article = { ok: true as const, documentId: id, title: row.title as string };

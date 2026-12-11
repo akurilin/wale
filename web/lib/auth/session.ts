@@ -94,7 +94,7 @@ function readValidAuthSecret(): string | null {
   return secret;
 }
 
-function requireAuthSecret(): string {
+export function requireAuthSecret(): string {
   const secret = readValidAuthSecret();
   if (!secret) {
     throw new Error(

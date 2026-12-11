@@ -11,7 +11,9 @@ import {
   deleteComment,
   type DocumentComment,
   generateCommentId,
+  insertClonedComments,
   listComments,
+  listOpenCommentsByDocIds,
   readComment,
   updateCommentStatus,
 } from "./comments";
@@ -187,6 +189,7 @@ export type EditDocumentResult =
       revision: string;
       updatedBlocks: AssistantDocumentBlock[];
       affectedDocumentIds?: string[];
+      migratedComments?: Array<{ sourceCommentId: string; commentId: string }>;
       unanchoredCommentIds?: string[];
       danglingFootnotes?: string[];
     }
@@ -1075,27 +1078,44 @@ function assignFreshElementIds(node: unknown): void {
 }
 
 /**
- * Strips all inline comment anchor marks (`comment` and `comment_*`) from a
- * Plate subtree so blocks copied/moved into another article never carry
- * dangling comment highlights belonging to the source document.
+ * Rewrites comment anchor marks on a Plate subtree according to `commentRemap`
+ * (`oldCommentId -> newCommentId`). Any comment mark not present in the map
+ * (including all marks when the map is empty) is stripped cleanly.
  */
-function stripAllCommentMarksFromNodes(
+function remapCommentMarksInNodes(
   nodes: PlateBlock["children"],
+  commentRemap?: ReadonlyMap<string, string>,
 ): PlateBlock["children"] {
   const cleaned: PlateBlock["children"] = [];
   for (const node of nodes) {
     if (isTextLeaf(node)) {
       const nextLeaf: Record<string, unknown> = {};
+      let hasRemappedComment = false;
       for (const [key, value] of Object.entries(node)) {
-        if (key === "comment" || key.startsWith("comment_")) continue;
+        if (key === "comment") continue;
+        if (key.startsWith("comment_")) {
+          if (value === true && key !== "comment_draft" && commentRemap) {
+            const oldId = key.slice("comment_".length);
+            const newId = commentRemap.get(oldId);
+            if (newId) {
+              nextLeaf[`comment_${newId}`] = true;
+              hasRemappedComment = true;
+            }
+          }
+          continue;
+        }
         nextLeaf[key] = value;
+      }
+      if (hasRemappedComment) {
+        nextLeaf.comment = true;
       }
       cleaned.push(nextLeaf as PlateLeaf);
     } else if ("children" in node && Array.isArray(node.children)) {
       cleaned.push({
         ...node,
-        children: stripAllCommentMarksFromNodes(
+        children: remapCommentMarksInNodes(
           node.children as PlateBlock["children"],
+          commentRemap,
         ),
       } as typeof node);
     } else {
@@ -1106,14 +1126,18 @@ function stripAllCommentMarksFromNodes(
 }
 
 /**
- * Deep-clones a Plate block for cross-document copying: assigns fresh block
- * IDs (including nested elements carrying IDs) and strips comment anchor marks.
+ * Deep-clones a Plate block for cross-document copying or moving: assigns fresh
+ * block IDs (including nested elements carrying IDs) and either strips comment
+ * marks (`copy_blocks`) or remaps migrated open comments (`move_blocks`).
  */
-function cloneBlockForCrossDocCopy(block: PlateBlock): PlateBlock {
+function cloneBlockForCrossDocTransfer(
+  block: PlateBlock,
+  commentRemap?: ReadonlyMap<string, string>,
+): PlateBlock {
   const cloned = structuredClone(block);
   assignFreshElementIds(cloned);
   cloned.id = generateBlockId();
-  cloned.children = stripAllCommentMarksFromNodes(cloned.children);
+  cloned.children = remapCommentMarksInNodes(cloned.children, commentRemap);
   return cloned;
 }
 
@@ -1193,6 +1217,14 @@ type EditExecutionContext = {
   targetDocId: string;
   workingDocs: Map<string, PlateValue>;
   mutatedDocIds: Set<string>;
+  openCommentsBySource: Map<string, Map<string, DocumentComment>>;
+  migratedCommentRemapBySource: Map<string, Map<string, string>>;
+  pendingCommentClones: Array<{
+    sourceDocumentId: string;
+    sourceCommentId: string;
+    commentId: string;
+    source: DocumentComment;
+  }>;
   removedCommentIdsBySource: Map<string, Set<string>>;
   transferredFootnoteLabels: Map<string, string>;
 };
@@ -1549,20 +1581,43 @@ function applyOperation(
         return { ok: true, touchedIds: selectedBlocks.map((b) => b.id) };
       }
 
-      const clonedBlocks = selectedBlocks.map(cloneBlockForCrossDocCopy);
-      for (const [upper, raw] of collectFootnoteRefLabelsInBlocks(selectedBlocks)) {
-        if (!ctx.transferredFootnoteLabels.has(upper)) {
-          ctx.transferredFootnoteLabels.set(upper, raw);
-        }
-      }
-
+      let commentRemapForMove: Map<string, string> | undefined;
       if (op.type === "move_blocks") {
         const commentIds = collectCommentIdsInBlocks(selectedBlocks);
         if (commentIds.size > 0) {
-          const existing =
-            ctx.removedCommentIdsBySource.get(op.sourceDocumentId) ?? new Set<string>();
-          for (const id of commentIds) existing.add(id);
-          ctx.removedCommentIdsBySource.set(op.sourceDocumentId, existing);
+          const openSourceComments = ctx.openCommentsBySource.get(
+            op.sourceDocumentId,
+          );
+          let remap = ctx.migratedCommentRemapBySource.get(op.sourceDocumentId);
+          if (!remap) {
+            remap = new Map<string, string>();
+            ctx.migratedCommentRemapBySource.set(op.sourceDocumentId, remap);
+          }
+
+          const unmigrated =
+            ctx.removedCommentIdsBySource.get(op.sourceDocumentId) ??
+            new Set<string>();
+          for (const oldId of commentIds) {
+            const sourceComment = openSourceComments?.get(oldId);
+            if (sourceComment) {
+              if (!remap.has(oldId)) {
+                const newId = generateCommentId();
+                remap.set(oldId, newId);
+                ctx.pendingCommentClones.push({
+                  sourceDocumentId: op.sourceDocumentId,
+                  sourceCommentId: oldId,
+                  commentId: newId,
+                  source: sourceComment,
+                });
+              }
+            } else {
+              unmigrated.add(oldId);
+            }
+          }
+          if (unmigrated.size > 0) {
+            ctx.removedCommentIdsBySource.set(op.sourceDocumentId, unmigrated);
+          }
+          commentRemapForMove = remap;
         }
 
         const removedSet = new Set(selectedIndices);
@@ -1572,6 +1627,15 @@ function applyOperation(
         }
         sourceDoc.splice(0, sourceDoc.length, ...remainingSource);
         ctx.mutatedDocIds.add(op.sourceDocumentId);
+      }
+
+      const clonedBlocks = selectedBlocks.map((block) =>
+        cloneBlockForCrossDocTransfer(block, commentRemapForMove),
+      );
+      for (const [upper, raw] of collectFootnoteRefLabelsInBlocks(selectedBlocks)) {
+        if (!ctx.transferredFootnoteLabels.has(upper)) {
+          ctx.transferredFootnoteLabels.set(upper, raw);
+        }
       }
 
       doc.splice(op.index, 0, ...clonedBlocks);
@@ -2005,6 +2069,7 @@ export async function editDocument(
   input: EditDocumentInput,
 ): Promise<EditDocumentResult> {
   const lockIds = new Set<string>([documentId]);
+  const crossDocMoveSourceIds = new Set<string>();
   for (const op of input.operations) {
     if (op.type === "copy_blocks" || op.type === "move_blocks") {
       if (!isValidDocumentId(op.sourceDocumentId)) {
@@ -2016,13 +2081,16 @@ export async function editDocument(
         };
       }
       lockIds.add(op.sourceDocumentId);
+      if (op.type === "move_blocks" && op.sourceDocumentId !== documentId) {
+        crossDocMoveSourceIds.add(op.sourceDocumentId);
+      }
     }
   }
 
   return withLockedDocuments<EditDocumentResult>(
     [...lockIds],
     { revisionReason: "assistant" },
-    async ({ docs }) => {
+    async ({ docs, tx }) => {
       const targetEntry = docs.get(documentId)!;
       const currentRevision = getRevision(targetEntry.doc);
 
@@ -2037,6 +2105,11 @@ export async function editDocument(
         };
       }
 
+      const openCommentsBySource =
+        crossDocMoveSourceIds.size > 0
+          ? await listOpenCommentsByDocIds([...crossDocMoveSourceIds], tx)
+          : new Map<string, Map<string, DocumentComment>>();
+
       const workingDocs = new Map<string, PlateValue>();
       for (const [id, entry] of docs) {
         workingDocs.set(id, structuredClone(entry.doc));
@@ -2046,6 +2119,9 @@ export async function editDocument(
         targetDocId: documentId,
         workingDocs,
         mutatedDocIds: new Set<string>([documentId]),
+        openCommentsBySource,
+        migratedCommentRemapBySource: new Map(),
+        pendingCommentClones: [],
         removedCommentIdsBySource: new Map(),
         transferredFootnoteLabels: new Map(),
       };
@@ -2080,7 +2156,36 @@ export async function editDocument(
 
       const normalizedTarget = updates.get(documentId)!;
 
-      // Report any source comments that lost all inline anchors after move_blocks.
+      // Persist cloned open comment threads whose anchors survived in the target
+      // document (inside the same transaction as the document updates).
+      const migratedComments: Array<{
+        sourceCommentId: string;
+        commentId: string;
+      }> = [];
+      if (ctx.pendingCommentClones.length > 0) {
+        const targetAnchoredIds = collectCommentIdsInBlocks(normalizedTarget);
+        const survivingClones = ctx.pendingCommentClones.filter((entry) =>
+          targetAnchoredIds.has(entry.commentId),
+        );
+        if (survivingClones.length > 0) {
+          await insertClonedComments({
+            targetDocId: documentId,
+            clones: survivingClones.map((entry) => ({
+              id: entry.commentId,
+              source: entry.source,
+            })),
+            tx,
+          });
+          for (const entry of survivingClones) {
+            migratedComments.push({
+              sourceCommentId: entry.sourceCommentId,
+              commentId: entry.commentId,
+            });
+          }
+        }
+      }
+
+      // Report any non-migrated comments that lost all inline anchors on source.
       const unanchoredCommentIds: string[] = [];
       for (const [sourceId, removedIds] of ctx.removedCommentIdsBySource) {
         const remainingSourceDoc = updates.get(sourceId) ?? workingDocs.get(sourceId)!;
@@ -2117,6 +2222,7 @@ export async function editDocument(
             return block ? [toAssistantBlock(block)] : [];
           }),
           ...(affectedDocumentIds.length > 1 ? { affectedDocumentIds } : {}),
+          ...(migratedComments.length > 0 ? { migratedComments } : {}),
           ...(unanchoredCommentIds.length > 0 ? { unanchoredCommentIds } : {}),
           ...(danglingFootnotes.length > 0 ? { danglingFootnotes } : {}),
         },

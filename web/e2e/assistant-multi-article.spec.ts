@@ -1,5 +1,6 @@
 import sharp from "sharp";
 import { createImageAsset } from "../lib/assets/storage";
+import { createComment, listComments } from "../lib/document/comments";
 import {
   getNodeText,
   readStoredDocument,
@@ -34,6 +35,7 @@ test.describe("Assistant Multi-Article Tools", () => {
       originalFilename: "harbor.png",
     });
 
+    const migratedCommentId = "c_split_note1";
     const original = await seedDocument(
       [
         {
@@ -56,7 +58,12 @@ test.describe("Assistant Multi-Article Tools", () => {
           type: "p",
           children: [
             { text: "Deep dive paragraph with " },
-            { text: "important emphasis", bold: true },
+            {
+              text: "important emphasis",
+              bold: true,
+              comment: true,
+              [`comment_${migratedCommentId}`]: true,
+            },
             { text: " that moves to part two." },
           ],
         },
@@ -64,7 +71,15 @@ test.describe("Assistant Multi-Article Tools", () => {
       "Original Essay",
     );
 
-    await test.step("Split the trailing section and image into a new article", async () => {
+    await createComment({
+      id: migratedCommentId,
+      docId: original.id,
+      quotedText: "important emphasis",
+      initialMessage: "Keep this phrasing punchy.",
+      role: "user",
+    });
+
+    await test.step("Split the trailing section, image, and inline comment into a new article", async () => {
       await page.goto(`/d/${original.id}`);
       await page.waitForFunction(() => !!window.waleEditor);
       await expect(page.getByTestId("plate-editor")).toContainText(
@@ -73,6 +88,7 @@ test.describe("Assistant Multi-Article Tools", () => {
       await expect(
         page.locator(`[data-testid="image-block"][data-asset-id="${asset.id}"]`),
       ).toBeVisible();
+      await expect(page.getByText("Keep this phrasing punchy.")).toBeVisible();
 
       await page.getByLabel("Message input").fill('split into "Part Two"');
       await page.getByLabel("Send message").click();
@@ -87,7 +103,7 @@ test.describe("Assistant Multi-Article Tools", () => {
         page.getByRole("button", { name: "Part Two", exact: true }),
       ).toBeVisible();
 
-      // Open editor reflects the atomic move out of the source article.
+      // Open editor reflects the atomic move out of the source article (including comment).
       await expect(page.getByTestId("plate-editor")).toContainText(
         "Opening thesis that stays in the first article.",
       );
@@ -97,6 +113,7 @@ test.describe("Assistant Multi-Article Tools", () => {
       await expect(
         page.locator(`[data-testid="image-block"][data-asset-id="${asset.id}"]`),
       ).toHaveCount(0);
+      await expect(page.getByText("Keep this phrasing punchy.")).toHaveCount(0);
 
       // Click the in-chat article link to open the newly created article.
       await partTwoLink.click();
@@ -107,6 +124,23 @@ test.describe("Assistant Multi-Article Tools", () => {
       await expect(
         page.locator(`[data-testid="image-block"][data-asset-id="${asset.id}"]`),
       ).toBeVisible();
+      // Migrated open comment thread appears anchored in the new article's margin rail.
+      await expect(page.getByText("Keep this phrasing punchy.")).toBeVisible();
+
+      // Original source comment row remains intact for source Version History safety,
+      // while the target received its own distinct cloned comment ID.
+      const partTwoId = page.url().split("/d/")[1];
+      const [sourceComments, targetComments] = await Promise.all([
+        listComments(original.id),
+        listComments(partTwoId),
+      ]);
+      expect(sourceComments.map((c) => c.id)).toContain(migratedCommentId);
+      expect(targetComments).toHaveLength(1);
+      expect(targetComments[0].id).not.toBe(migratedCommentId);
+      expect(targetComments[0].quotedText).toBe("important emphasis");
+      expect(targetComments[0].messages[0]?.content).toBe(
+        "Keep this phrasing punchy.",
+      );
     });
 
     await test.step("Edit another article with insert_markdown, rename active article, and enforce delete guardrails", async () => {

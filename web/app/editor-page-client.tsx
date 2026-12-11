@@ -1123,7 +1123,7 @@ function EditorPageClientInner({
   // Auto-focus the editor only when starting at the top of an article;
   // focusing moves the caret to block 0 and scrolls a restored view back up.
   useEffect(() => {
-    if (readSavedScrollPosition(docId)) return;
+    if (editor.selection || readSavedScrollPosition(docId)) return;
     try {
       editor.tf.focus();
     } catch {

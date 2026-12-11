@@ -1291,6 +1291,10 @@ export function createMockAssistantModel() {
         });
       }
 
+      if (!Array.isArray(readResult.blocks)) {
+        return createTextStep("Could not read the document.");
+      }
+
       const editResult = getToolResultSinceLastUser<{ ok: boolean }>(
         prompt,
         "edit_document",

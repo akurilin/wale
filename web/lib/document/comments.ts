@@ -158,6 +158,66 @@ export async function readComment(commentId: string): Promise<DocumentComment | 
   return row ? toComment(row) : null;
 }
 
+/**
+ * Loads all open comment threads across a set of source documents inside the
+ * active transaction so cross-document `move_blocks` can migrate them cleanly.
+ */
+export async function listOpenCommentsByDocIds(
+  docIds: readonly string[],
+  tx: DbTransaction,
+): Promise<Map<string, Map<string, DocumentComment>>> {
+  const uniqueIds = [...new Set(docIds)];
+  const byDoc = new Map<string, Map<string, DocumentComment>>();
+  if (uniqueIds.length === 0) return byDoc;
+
+  const rows = await tx<CommentRow[]>`
+    select id, document_id, status, quoted_text, messages, created_at, updated_at
+    from document_comments
+    where document_id in ${tx(uniqueIds)} and status = 'open'
+    order by created_at asc, id asc
+  `;
+
+  for (const row of rows) {
+    const comment = toComment(row);
+    let docMap = byDoc.get(comment.documentId);
+    if (!docMap) {
+      docMap = new Map();
+      byDoc.set(comment.documentId, docMap);
+    }
+    docMap.set(comment.id, comment);
+  }
+  return byDoc;
+}
+
+/**
+ * Persists cloned comment threads onto `targetDocId` inside the active
+ * transaction, preserving original quoted text, messages, and creation time.
+ */
+export async function insertClonedComments({
+  targetDocId,
+  clones,
+  tx,
+}: {
+  targetDocId: string;
+  clones: ReadonlyArray<{ id: string; source: DocumentComment }>;
+  tx: DbTransaction;
+}): Promise<void> {
+  for (const { id, source } of clones) {
+    await tx`
+      insert into document_comments (id, document_id, status, quoted_text, messages, created_at, updated_at)
+      values (
+        ${id},
+        ${targetDocId},
+        'open',
+        ${source.quotedText},
+        ${tx.json(source.messages as never)},
+        ${source.createdAt},
+        now()
+      )
+    `;
+  }
+}
+
 /** Creates a new open comment thread with an initial message. */
 export async function createComment({
   id = generateCommentId(),

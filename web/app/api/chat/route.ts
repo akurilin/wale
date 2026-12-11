@@ -7,6 +7,7 @@ import {
   AssistantRequestError,
   parseAssistantRequest,
 } from "@/lib/assistant/types";
+import { DocumentNotFoundError } from "@/lib/document/errors";
 
 export const maxDuration = 120;
 
@@ -46,6 +47,17 @@ export const POST = withAuth(async (req: Request) => {
         },
         {
           status: 400,
+        },
+      );
+    }
+
+    if (error instanceof DocumentNotFoundError) {
+      return Response.json(
+        {
+          error: "Article not found or deleted.",
+        },
+        {
+          status: 404,
         },
       );
     }

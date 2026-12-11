@@ -15,12 +15,15 @@ import {
   readComment,
   updateCommentStatus,
 } from "./comments";
+import { getFootnotes } from "./footnotes";
 import { normalizeLinkUrl } from "./link-utils";
+import { parseMarkdownToPlate } from "./markdown-to-plate";
 import {
   createEmptyDocument,
   generateBlockId,
   getNodeText,
   isTextLeaf,
+  normalizeDocument,
   type PlateBlock,
   type PlateLeaf,
   type PlateValue,
@@ -31,8 +34,11 @@ import {
 } from "./split-blocks";
 import {
   getDocumentRevision,
+  isValidDocumentId,
+  readDocumentTitleAndValue,
   readDocumentValue,
   withLockedDocument,
+  withLockedDocuments,
 } from "./storage";
 
 export type EditableBlockType = "p" | "h1" | "h2" | "h3" | "blockquote";
@@ -85,8 +91,13 @@ export type AssistantDocumentBlock = {
 };
 
 export type ReadDocumentForAssistantResult = {
+  ok: true;
+  documentId: string;
+  title: string;
   revision: string;
   blocks: AssistantDocumentBlock[];
+  deleted?: true;
+  deletedAt?: string;
 };
 
 export type DocumentOperation =
@@ -135,6 +146,23 @@ export type DocumentOperation =
       text: string;
     }
   | {
+      type: "insert_markdown";
+      index: number;
+      markdown: string;
+    }
+  | {
+      type: "copy_blocks";
+      index: number;
+      sourceDocumentId: string;
+      blockIds: string[];
+    }
+  | {
+      type: "move_blocks";
+      index: number;
+      sourceDocumentId: string;
+      blockIds: string[];
+    }
+  | {
       type: "delete_block";
       blockId: string;
     }
@@ -153,11 +181,17 @@ export type EditDocumentInput = {
 export type EditDocumentResult =
   | {
       ok: true;
+      documentId: string;
+      title: string;
       revision: string;
       updatedBlocks: AssistantDocumentBlock[];
+      affectedDocumentIds?: string[];
+      unanchoredCommentIds?: string[];
+      danglingFootnotes?: string[];
     }
   | {
       ok: false;
+      documentId: string;
       revision: string;
       conflict: string;
     };
@@ -1022,9 +1056,150 @@ function findBlock(doc: PlateValue, blockId: string): PlateBlock | undefined {
   return doc.find((block) => block.id === blockId);
 }
 
+const FOOTNOTE_REF_RE = /\[\^([^\]\s]+)\]/g;
+
+function assignFreshElementIds(node: unknown): void {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) {
+    for (const item of node) assignFreshElementIds(item);
+    return;
+  }
+  const record = node as Record<string, unknown>;
+  if ("id" in record && typeof record.id === "string") {
+    record.id = generateBlockId();
+  }
+  if (Array.isArray(record.children)) {
+    assignFreshElementIds(record.children);
+  }
+}
+
+/**
+ * Strips all inline comment anchor marks (`comment` and `comment_*`) from a
+ * Plate subtree so blocks copied/moved into another article never carry
+ * dangling comment highlights belonging to the source document.
+ */
+function stripAllCommentMarksFromNodes(
+  nodes: PlateBlock["children"],
+): PlateBlock["children"] {
+  const cleaned: PlateBlock["children"] = [];
+  for (const node of nodes) {
+    if (isTextLeaf(node)) {
+      const nextLeaf: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "comment" || key.startsWith("comment_")) continue;
+        nextLeaf[key] = value;
+      }
+      cleaned.push(nextLeaf as PlateLeaf);
+    } else if ("children" in node && Array.isArray(node.children)) {
+      cleaned.push({
+        ...node,
+        children: stripAllCommentMarksFromNodes(
+          node.children as PlateBlock["children"],
+        ),
+      } as typeof node);
+    } else {
+      cleaned.push(node);
+    }
+  }
+  return normalizeLeaves(cleaned);
+}
+
+/**
+ * Deep-clones a Plate block for cross-document copying: assigns fresh block
+ * IDs (including nested elements carrying IDs) and strips comment anchor marks.
+ */
+function cloneBlockForCrossDocCopy(block: PlateBlock): PlateBlock {
+  const cloned = structuredClone(block);
+  assignFreshElementIds(cloned);
+  cloned.id = generateBlockId();
+  cloned.children = stripAllCommentMarksFromNodes(cloned.children);
+  return cloned;
+}
+
+/**
+ * Parses Markdown into normalized Plate blocks with fresh random block IDs so
+ * the revision computed before persistence matches Postgres byte-for-byte.
+ */
+export function materializeMarkdownBlocks(markdown: string): PlateValue {
+  const { nodes } = parseMarkdownToPlate(markdown);
+  if (nodes.length === 0) return [];
+  const blocks: PlateBlock[] = nodes.map((node) => {
+    const cloned = structuredClone(node) as PlateBlock;
+    assignFreshElementIds(cloned);
+    cloned.id = generateBlockId();
+    if (!Array.isArray(cloned.children) || cloned.children.length === 0) {
+      cloned.children = [{ text: "" }];
+    }
+    return cloned;
+  });
+  return normalizeDocument(blocks);
+}
+
+function collectCommentIdsInBlocks(blocks: readonly PlateBlock[]): Set<string> {
+  const ids = new Set<string>();
+  const walk = (nodes: unknown[]) => {
+    for (const node of nodes) {
+      if (!node || typeof node !== "object") continue;
+      if (isTextLeaf(node)) {
+        for (const [key, value] of Object.entries(node)) {
+          if (
+            key.startsWith("comment_") &&
+            key !== "comment_draft" &&
+            value === true
+          ) {
+            ids.add(key.slice("comment_".length));
+          }
+        }
+      } else if ("children" in node && Array.isArray(node.children)) {
+        walk(node.children);
+      }
+    }
+  };
+  for (const block of blocks) {
+    walk(block.children);
+  }
+  return ids;
+}
+
+function collectFootnoteRefLabelsInBlocks(
+  blocks: readonly PlateBlock[],
+): Map<string, string> {
+  const labels = new Map<string, string>();
+  const walk = (nodes: unknown[]) => {
+    for (const node of nodes) {
+      if (!node || typeof node !== "object") continue;
+      if (isTextLeaf(node)) {
+        if (node.code || !node.text.includes("[^")) continue;
+        for (const match of node.text.matchAll(FOOTNOTE_REF_RE)) {
+          const upper = match[1].toUpperCase();
+          if (!labels.has(upper)) {
+            labels.set(upper, match[1]);
+          }
+        }
+      } else if ("children" in node && Array.isArray(node.children)) {
+        walk(node.children);
+      }
+    }
+  };
+  for (const block of blocks) {
+    if (block.type === "code_block") continue;
+    walk(block.children);
+  }
+  return labels;
+}
+
+type EditExecutionContext = {
+  targetDocId: string;
+  workingDocs: Map<string, PlateValue>;
+  mutatedDocIds: Set<string>;
+  removedCommentIdsBySource: Map<string, Set<string>>;
+  transferredFootnoteLabels: Map<string, string>;
+};
+
 function applyOperation(
   doc: PlateValue,
   op: DocumentOperation,
+  ctx: EditExecutionContext,
 ): OperationOutcome {
   switch (op.type) {
     case "replace_substring": {
@@ -1283,6 +1458,125 @@ function applyOperation(
       return { ok: true, touchedIds: [newBlock.id] };
     }
 
+    case "insert_markdown": {
+      if (
+        !Number.isInteger(op.index) ||
+        op.index < 0 ||
+        op.index > doc.length
+      ) {
+        return {
+          ok: false,
+          conflict: `Insert index ${op.index} is out of bounds.`,
+        };
+      }
+
+      const blocks = materializeMarkdownBlocks(op.markdown);
+      if (blocks.length === 0) {
+        return {
+          ok: false,
+          conflict: "insert_markdown produced no blocks.",
+        };
+      }
+
+      doc.splice(op.index, 0, ...blocks);
+      return { ok: true, touchedIds: blocks.map((block) => block.id) };
+    }
+
+    case "copy_blocks":
+    case "move_blocks": {
+      if (
+        !Number.isInteger(op.index) ||
+        op.index < 0 ||
+        op.index > doc.length
+      ) {
+        return {
+          ok: false,
+          conflict: `Insert index ${op.index} is out of bounds.`,
+        };
+      }
+
+      if (op.blockIds.length === 0) {
+        return {
+          ok: false,
+          conflict: `${op.type} requires at least one blockId.`,
+        };
+      }
+
+      const seenIds = new Set<string>();
+      for (const blockId of op.blockIds) {
+        if (seenIds.has(blockId)) {
+          return {
+            ok: false,
+            conflict: `Duplicate blockId "${blockId}" in ${op.type}.`,
+          };
+        }
+        seenIds.add(blockId);
+      }
+
+      const sourceDoc = ctx.workingDocs.get(op.sourceDocumentId);
+      if (!sourceDoc) {
+        return {
+          ok: false,
+          conflict: `Source document "${op.sourceDocumentId}" was not found.`,
+        };
+      }
+
+      const selectedBlocks: PlateBlock[] = [];
+      const selectedIndices: number[] = [];
+      for (const blockId of op.blockIds) {
+        const sourceIdx = sourceDoc.findIndex((b) => b.id === blockId);
+        if (sourceIdx === -1) {
+          return {
+            ok: false,
+            conflict: `Block "${blockId}" does not exist in source document "${op.sourceDocumentId}".`,
+          };
+        }
+        selectedBlocks.push(sourceDoc[sourceIdx]);
+        selectedIndices.push(sourceIdx);
+      }
+
+      const isSameDoc = op.sourceDocumentId === ctx.targetDocId;
+
+      if (op.type === "move_blocks" && isSameDoc) {
+        // Reorder within the same document while preserving block IDs and comment marks.
+        const removedSet = new Set(selectedIndices);
+        const shiftBefore = selectedIndices.filter((idx) => idx < op.index).length;
+        const remaining = doc.filter((_, idx) => !removedSet.has(idx));
+        const adjustedIndex = Math.max(0, Math.min(op.index - shiftBefore, remaining.length));
+        remaining.splice(adjustedIndex, 0, ...selectedBlocks);
+        doc.splice(0, doc.length, ...remaining);
+        return { ok: true, touchedIds: selectedBlocks.map((b) => b.id) };
+      }
+
+      const clonedBlocks = selectedBlocks.map(cloneBlockForCrossDocCopy);
+      for (const [upper, raw] of collectFootnoteRefLabelsInBlocks(selectedBlocks)) {
+        if (!ctx.transferredFootnoteLabels.has(upper)) {
+          ctx.transferredFootnoteLabels.set(upper, raw);
+        }
+      }
+
+      if (op.type === "move_blocks") {
+        const commentIds = collectCommentIdsInBlocks(selectedBlocks);
+        if (commentIds.size > 0) {
+          const existing =
+            ctx.removedCommentIdsBySource.get(op.sourceDocumentId) ?? new Set<string>();
+          for (const id of commentIds) existing.add(id);
+          ctx.removedCommentIdsBySource.set(op.sourceDocumentId, existing);
+        }
+
+        const removedSet = new Set(selectedIndices);
+        const remainingSource = sourceDoc.filter((_, idx) => !removedSet.has(idx));
+        if (remainingSource.length === 0) {
+          remainingSource.push(...createEmptyDocument());
+        }
+        sourceDoc.splice(0, sourceDoc.length, ...remainingSource);
+        ctx.mutatedDocIds.add(op.sourceDocumentId);
+      }
+
+      doc.splice(op.index, 0, ...clonedBlocks);
+      return { ok: true, touchedIds: clonedBlocks.map((b) => b.id) };
+    }
+
     case "delete_block": {
       const idx = doc.findIndex((block) => block.id === op.blockId);
       if (idx === -1) {
@@ -1393,72 +1687,155 @@ function applyOperation(
   }
 }
 
-/** Exposes a revision token and all top-level blocks with stable IDs. */
-export async function readDocumentForAssistant(filename: string): Promise<ReadDocumentForAssistantResult> {
-  const doc = await readDocumentValue(filename);
+/** Exposes a revision token, title, and all top-level blocks with stable IDs. */
+export async function readDocumentForAssistant(
+  documentId: string,
+  options?: { includeDeleted?: boolean },
+): Promise<ReadDocumentForAssistantResult> {
+  const { id, title, doc, deletedAt } = await readDocumentTitleAndValue(
+    documentId,
+    options,
+  );
 
   return {
+    ok: true,
+    documentId: id,
+    title,
     revision: getRevision(doc),
     blocks: doc.map(toAssistantBlock),
+    ...(deletedAt ? { deleted: true as const, deletedAt } : {}),
   };
 }
 
 /**
  * Applies semantic operations atomically against a specific base revision
  * inside a row-locked Postgres transaction so concurrent tool calls never
- * clobber each other. Any conflict aborts the whole batch before writing.
+ * clobber each other. Cross-document `copy_blocks`/`move_blocks` lock all
+ * involved rows in ascending ID order so moves are atomic and deadlock-free.
  */
 export async function editDocument(
-  filename: string,
+  documentId: string,
   input: EditDocumentInput,
 ): Promise<EditDocumentResult> {
-  return withLockedDocument<EditDocumentResult>(
-    filename,
-    { revisionReason: "assistant" },
-    async ({ doc }) => {
-    const currentRevision = getRevision(doc);
-
-    if (currentRevision !== input.baseRevision) {
-      return {
-        result: {
+  const lockIds = new Set<string>([documentId]);
+  for (const op of input.operations) {
+    if (op.type === "copy_blocks" || op.type === "move_blocks") {
+      if (!isValidDocumentId(op.sourceDocumentId)) {
+        return {
           ok: false,
-          revision: currentRevision,
-          conflict: "Document changed before the edit could be applied.",
-        },
-      };
+          documentId,
+          revision: "",
+          conflict: `Invalid sourceDocumentId "${op.sourceDocumentId}".`,
+        };
+      }
+      lockIds.add(op.sourceDocumentId);
     }
+  }
 
-    const nextDoc = structuredClone(doc);
-    const touchedIds = new Set<string>();
+  return withLockedDocuments<EditDocumentResult>(
+    [...lockIds],
+    { revisionReason: "assistant" },
+    async ({ docs }) => {
+      const targetEntry = docs.get(documentId)!;
+      const currentRevision = getRevision(targetEntry.doc);
 
-    for (const op of input.operations) {
-      const outcome = applyOperation(nextDoc, op);
-      if (!outcome.ok) {
+      if (currentRevision !== input.baseRevision) {
         return {
           result: {
             ok: false,
+            documentId,
             revision: currentRevision,
-            conflict: outcome.conflict,
+            conflict: "Document changed before the edit could be applied.",
           },
         };
       }
-      for (const id of outcome.touchedIds) {
-        touchedIds.add(id);
-      }
-    }
 
-    return {
-      nextDoc,
-      result: {
-        ok: true,
-        revision: getRevision(nextDoc),
-        updatedBlocks: [...touchedIds].flatMap((id) => {
-          const block = findBlock(nextDoc, id);
-          return block ? [toAssistantBlock(block)] : [];
-        }),
-      },
-    };
-  });
+      const workingDocs = new Map<string, PlateValue>();
+      for (const [id, entry] of docs) {
+        workingDocs.set(id, structuredClone(entry.doc));
+      }
+
+      const ctx: EditExecutionContext = {
+        targetDocId: documentId,
+        workingDocs,
+        mutatedDocIds: new Set<string>([documentId]),
+        removedCommentIdsBySource: new Map(),
+        transferredFootnoteLabels: new Map(),
+      };
+
+      const nextTargetDoc = workingDocs.get(documentId)!;
+      const touchedIds = new Set<string>();
+
+      for (const op of input.operations) {
+        const outcome = applyOperation(nextTargetDoc, op, ctx);
+        if (!outcome.ok) {
+          return {
+            result: {
+              ok: false,
+              documentId,
+              revision: currentRevision,
+              conflict: outcome.conflict,
+            },
+          };
+        }
+        for (const id of outcome.touchedIds) {
+          touchedIds.add(id);
+        }
+      }
+
+      // Normalize before computing the returned revision so it matches what
+      // `withLockedDocuments` persists to Postgres byte-for-byte.
+      const updates = new Map<string, PlateValue>();
+      for (const mutatedId of ctx.mutatedDocIds) {
+        const normalized = normalizeDocument(workingDocs.get(mutatedId)!);
+        updates.set(mutatedId, normalized);
+      }
+
+      const normalizedTarget = updates.get(documentId)!;
+
+      // Report any source comments that lost all inline anchors after move_blocks.
+      const unanchoredCommentIds: string[] = [];
+      for (const [sourceId, removedIds] of ctx.removedCommentIdsBySource) {
+        const remainingSourceDoc = updates.get(sourceId) ?? workingDocs.get(sourceId)!;
+        const stillAnchored = collectCommentIdsInBlocks(remainingSourceDoc);
+        for (const commentId of removedIds) {
+          if (!stillAnchored.has(commentId)) {
+            unanchoredCommentIds.push(commentId);
+          }
+        }
+      }
+
+      // Report any footnote references in copied/moved blocks missing definitions in target.
+      const danglingFootnotes: string[] = [];
+      if (ctx.transferredFootnoteLabels.size > 0) {
+        const { definitions } = getFootnotes(normalizedTarget);
+        for (const [upper, raw] of ctx.transferredFootnoteLabels) {
+          if (!definitions.has(upper)) {
+            danglingFootnotes.push(raw);
+          }
+        }
+      }
+
+      const affectedDocumentIds = [...ctx.mutatedDocIds];
+
+      return {
+        updates,
+        result: {
+          ok: true,
+          documentId,
+          title: targetEntry.title,
+          revision: getRevision(normalizedTarget),
+          updatedBlocks: [...touchedIds].flatMap((id) => {
+            const block = findBlock(normalizedTarget, id);
+            return block ? [toAssistantBlock(block)] : [];
+          }),
+          ...(affectedDocumentIds.length > 1 ? { affectedDocumentIds } : {}),
+          ...(unanchoredCommentIds.length > 0 ? { unanchoredCommentIds } : {}),
+          ...(danglingFootnotes.length > 0 ? { danglingFootnotes } : {}),
+        },
+      };
+    },
+  );
 }
 
 export type AssistantCommentView = DocumentComment & {

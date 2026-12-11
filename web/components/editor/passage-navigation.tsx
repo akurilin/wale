@@ -251,6 +251,8 @@ export type PassageNavigation = {
   resolve: (quote: string, options?: ResolvePassageOptions) => PassageTarget | null;
   /** Re-resolves at click time and jumps there; false if it's gone. */
   navigate: (quote: string, options?: ResolvePassageOptions) => boolean;
+  /** Navigates to another article in Wale through the editor's save/review guard. */
+  navigateToDoc?: (docId: string) => void;
 };
 
 const PassageNavigationContext = createContext<PassageNavigation | null>(null);

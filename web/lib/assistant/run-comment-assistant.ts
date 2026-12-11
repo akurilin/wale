@@ -22,7 +22,7 @@ import {
   fitEssayMarkdownToBudget,
   isAnthropicModelId,
 } from "./context-window";
-import { buildDocumentTools } from "./document-tools";
+import { buildCommentDocumentTools } from "./document-tools";
 import { resolveAssistantModel, resolveAssistantModelId } from "./model";
 import { getModelContextLimits } from "./model-catalog";
 import { getReasoningEffortForTier } from "./model-ids";
@@ -119,7 +119,7 @@ export async function runCommentAssistant({
   let appliedEdit: CommentEdit | undefined;
   let documentEdited = false;
 
-  const { read_document, edit_document } = buildDocumentTools(
+  const { read_document, edit_document } = buildCommentDocumentTools(
     { id: comment.documentId },
     {
       onDocumentEdited: () => {
@@ -196,6 +196,7 @@ export async function runCommentAssistant({
   const fixedOverheadInstructions = buildCommentSystemPrompt({
     modelId,
     capabilityInstructions: sharedCapabilities.instructions,
+    activeDocumentId: comment.documentId,
     highlightedText,
     essayMarkdown: "",
     sidebarContext,
@@ -226,6 +227,7 @@ export async function runCommentAssistant({
     buildCommentSystemPromptParts({
       modelId,
       capabilityInstructions: sharedCapabilities.instructions,
+      activeDocumentId: comment.documentId,
       highlightedText,
       essayMarkdown: fittedEssay.markdown,
       essayTruncated: fittedEssay.truncated,

@@ -119,6 +119,39 @@ const PassageLink: FC<{
   );
 };
 
+const INTERNAL_DOC_HREF_RE = /^\/d\/([a-zA-Z0-9_-]{4,64})(?:[?#].*)?$/;
+
+const ArticleLink: FC<
+  AnchorHTMLAttributes<HTMLAnchorElement> & { docId: string }
+> = ({ docId, className, onClick, ...props }) => {
+  const navigation = usePassageNavigation();
+  return (
+    <a
+      className={cn(
+        "aui-md-a text-primary underline underline-offset-2 hover:text-primary/80",
+        className,
+      )}
+      onClick={(event) => {
+        onClick?.(event);
+        if (
+          event.defaultPrevented ||
+          !navigation?.navigateToDoc ||
+          event.button !== 0 ||
+          event.metaKey ||
+          event.ctrlKey ||
+          event.shiftKey ||
+          event.altKey
+        ) {
+          return;
+        }
+        event.preventDefault();
+        navigation.navigateToDoc(docId);
+      }}
+      {...props}
+    />
+  );
+};
+
 /**
  * Adds a copy affordance above fenced code blocks rendered in assistant output.
  */
@@ -239,6 +272,17 @@ const defaultComponents = memoizeMarkdownComponents({
         <PassageLink blockId={passage.blockId} className={className}>
           {props.children}
         </PassageLink>
+      );
+    }
+    const internalDocMatch = href ? INTERNAL_DOC_HREF_RE.exec(href) : null;
+    if (internalDocMatch) {
+      return (
+        <ArticleLink
+          docId={internalDocMatch[1]}
+          href={href}
+          className={className}
+          {...props}
+        />
       );
     }
     return (

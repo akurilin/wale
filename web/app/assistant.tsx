@@ -33,6 +33,7 @@ import {
 import type { AssistantModelTier } from "@/lib/assistant/model-ids";
 import { buildRequestContextSuffix } from "@/lib/assistant/request-context";
 import {
+  type DocumentToolCompletion,
   useChatSessionSync,
   useMultiSessionPersistence,
 } from "@/lib/assistant/use-chat-persistence";
@@ -115,10 +116,7 @@ const AssistantSession = ({
   onSessionChange: (sessionId: string, session: PersistedChatSession) => void;
   onAssistantRunEnd?: () => void;
   onRunningChange: (sessionId: string, running: boolean) => void;
-  onDocumentToolComplete?: (
-    toolName: string,
-    options?: { review?: boolean },
-  ) => void;
+  onDocumentToolComplete?: (completion: DocumentToolCompletion) => void;
   onRegisterRuntime: (
     sessionId: string,
     runtime: AssistantRuntime | null,
@@ -338,10 +336,7 @@ export const Assistant = ({
   onBeforeAssistantRun?: (review: boolean) => void;
   onAssistantRunEnd?: () => void;
   onAssistantRunningChange?: (running: boolean) => void;
-  onDocumentToolComplete?: (
-    toolName: string,
-    options?: { review?: boolean },
-  ) => void;
+  onDocumentToolComplete?: (completion: DocumentToolCompletion) => void;
   onOpenSettings?: () => void;
   /** Spend indicator shown beside the model toggle of the visible tab. */
   usageIndicator?: ReactNode;

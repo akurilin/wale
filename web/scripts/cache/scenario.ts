@@ -50,12 +50,18 @@ export function expectedText(turn: number) {
 
 // Feed scripted decisions through the real streaming SDK and database tools.
 // In replay mode provider completions are billed but cannot change the next step.
-export function scriptedResponse(turn: number, step: number, revision: string) {
+export function scriptedResponse(
+  turn: number,
+  step: number,
+  revision: string,
+  documentId: string,
+) {
   const edit = edits[turn - 1];
   const name = !edit ? null : ["read_document", "edit_document"][step];
   const input =
     name === "edit_document"
       ? {
+          documentId,
           baseRevision: revision,
           operations: [
             {
@@ -66,7 +72,7 @@ export function scriptedResponse(turn: number, step: number, revision: string) {
             },
           ],
         }
-      : {};
+      : { documentId };
   const delta = name
     ? {
         tool_calls: [

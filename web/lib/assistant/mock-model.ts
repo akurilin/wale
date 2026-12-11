@@ -4,7 +4,11 @@ import type {
 } from "@ai-sdk/provider";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import { HIGHLIGHTED_TEXT_HEADING, REQUEST_CONTEXT_HEADER } from "./prompt";
+import {
+  ACTIVE_DOCUMENT_ID_PREFIX,
+  HIGHLIGHTED_TEXT_HEADING,
+  REQUEST_CONTEXT_HEADER,
+} from "./prompt";
 
 /**
  * Builds the minimal token accounting payload the mock streaming responses need
@@ -242,10 +246,260 @@ function getToolResultSinceLastUser<T>(
   return undefined;
 }
 
+function getActiveDocumentId(prompt: LanguageModelV4Prompt): string {
+  const escaped = ACTIVE_DOCUMENT_ID_PREFIX.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`${escaped}([a-zA-Z0-9_-]+)`);
+  const fromUser = getLastUserRawText(prompt).match(pattern)?.[1];
+  if (fromUser) return fromUser;
+  const fromSystem = getSystemText(prompt).match(pattern)?.[1];
+  if (fromSystem) return fromSystem;
+  return "";
+}
+
 type ReadDocumentResult = {
+  ok?: boolean;
+  documentId?: string;
+  title?: string;
   revision: string;
   blocks: Array<{ id: string; type: string; text: string }>;
 };
+
+type ListArticlesResult = {
+  ok: boolean;
+  articles: Array<{
+    documentId: string;
+    title: string;
+    isCurrent: boolean;
+    deleted?: boolean;
+  }>;
+};
+
+type CreateArticleResult = {
+  ok: boolean;
+  documentId: string;
+  title: string;
+  revision: string;
+  url: string;
+  emptyBlockId?: string;
+};
+
+function mockMultiArticleStep(
+  prompt: LanguageModelV4Prompt,
+  userText: string,
+  activeDocId: string,
+) {
+  const splitMatch = userText.match(/^split into "([^"]+)"/i);
+  if (splitMatch) {
+    const newTitle = splitMatch[1];
+    const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
+      prompt,
+      "read_document",
+    );
+    if (!readResult) {
+      return createToolStep("tool-read-document", "read_document", {
+        documentId: activeDocId,
+      });
+    }
+    const created = getToolResultSinceLastUser<CreateArticleResult>(
+      prompt,
+      "create_article",
+    );
+    if (!created) {
+      return createToolStep("tool-create-article", "create_article", {
+        title: newTitle,
+      });
+    }
+    const editResult = getToolResultSinceLastUser<{ ok: boolean }>(
+      prompt,
+      "edit_document",
+    );
+    if (!editResult) {
+      const blocksToMove = readResult.blocks.slice(1).map((b) => b.id);
+      return createToolStep("tool-move-blocks", "edit_document", {
+        documentId: created.documentId,
+        baseRevision: created.revision,
+        operations: [
+          {
+            type: "move_blocks",
+            index: 0,
+            sourceDocumentId: activeDocId,
+            blockIds: blocksToMove.length > 0 ? blocksToMove : [readResult.blocks[0].id],
+          },
+          ...(created.emptyBlockId
+            ? [{ type: "delete_block" as const, blockId: created.emptyBlockId }]
+            : []),
+        ],
+      });
+    }
+    return createTextStep(
+      `Split the rest of the draft into [${created.title}](${created.url}).`,
+    );
+  }
+
+  const renameActiveMatch = userText.match(/^rename this article to "([^"]+)"/i);
+  if (renameActiveMatch) {
+    const renamed = getToolResultSinceLastUser<{ ok: boolean; title?: string }>(
+      prompt,
+      "rename_article",
+    );
+    if (!renamed) {
+      return createToolStep("tool-rename-article", "rename_article", {
+        documentId: activeDocId,
+        title: renameActiveMatch[1],
+      });
+    }
+    return createTextStep(`Renamed this article to "${renamed.title ?? renameActiveMatch[1]}".`);
+  }
+
+  const renameOtherMatch = userText.match(
+    /^rename article "([^"]+)" to "([^"]+)"/i,
+  );
+  if (renameOtherMatch) {
+    const list = getToolResultSinceLastUser<ListArticlesResult>(
+      prompt,
+      "list_articles",
+    );
+    if (!list) {
+      return createToolStep("tool-list-articles", "list_articles", {});
+    }
+    const renamed = getToolResultSinceLastUser<{
+      ok: boolean;
+      documentId?: string;
+      title?: string;
+    }>(prompt, "rename_article");
+    if (!renamed) {
+      const target = list.articles.find((a) => a.title === renameOtherMatch[1]);
+      return createToolStep("tool-rename-article", "rename_article", {
+        documentId: target?.documentId ?? "missing",
+        title: renameOtherMatch[2],
+      });
+    }
+    return createTextStep(
+      `Renamed it to [${renamed.title}](/d/${renamed.documentId}).`,
+    );
+  }
+
+  if (/^delete this article\b/i.test(userText)) {
+    const deleted = getToolResultSinceLastUser<{ ok: boolean; error?: string }>(
+      prompt,
+      "delete_article",
+    );
+    if (!deleted) {
+      return createToolStep("tool-delete-article", "delete_article", {
+        documentId: activeDocId,
+      });
+    }
+    return createTextStep(
+      deleted.ok
+        ? "Deleted the article."
+        : `Could not delete: ${deleted.error ?? "not allowed"}`,
+    );
+  }
+
+  const deleteOtherMatch = userText.match(/^delete article "([^"]+)"/i);
+  if (deleteOtherMatch) {
+    const list = getToolResultSinceLastUser<ListArticlesResult>(
+      prompt,
+      "list_articles",
+    );
+    if (!list) {
+      return createToolStep("tool-list-articles", "list_articles", {});
+    }
+    const deleted = getToolResultSinceLastUser<{
+      ok: boolean;
+      title?: string;
+      error?: string;
+    }>(prompt, "delete_article");
+    if (!deleted) {
+      const target = list.articles.find((a) => a.title === deleteOtherMatch[1]);
+      return createToolStep("tool-delete-article", "delete_article", {
+        documentId: target?.documentId ?? "missing",
+      });
+    }
+    return createTextStep(
+      deleted.ok
+        ? `Deleted "${deleted.title ?? deleteOtherMatch[1]}".`
+        : `Could not delete: ${deleted.error ?? "failed"}`,
+    );
+  }
+
+  const inspectDeletedMatch = userText.match(
+    /^inspect deleted article "([^"]+)"/i,
+  );
+  if (inspectDeletedMatch) {
+    const list = getToolResultSinceLastUser<ListArticlesResult>(
+      prompt,
+      "list_articles",
+    );
+    if (!list) {
+      return createToolStep("tool-list-articles", "list_articles", {
+        includeDeleted: true,
+      });
+    }
+    const read = getToolResultSinceLastUser<ReadDocumentResult>(
+      prompt,
+      "read_document",
+    );
+    if (!read) {
+      const target = list.articles.find(
+        (a) => a.title === inspectDeletedMatch[1] && a.deleted,
+      );
+      return createToolStep("tool-read-document", "read_document", {
+        documentId: target?.documentId ?? "missing",
+        includeDeleted: true,
+      });
+    }
+    return createTextStep(
+      `Deleted article "${read.title}" contains: ${read.blocks.map((b) => b.text).join(" ")}`,
+    );
+  }
+
+  const appendOtherMatch = userText.match(
+    /^append markdown to "([^"]+)":\s*([\s\S]+)$/i,
+  );
+  if (appendOtherMatch) {
+    const list = getToolResultSinceLastUser<ListArticlesResult>(
+      prompt,
+      "list_articles",
+    );
+    if (!list) {
+      return createToolStep("tool-list-articles", "list_articles", {});
+    }
+    const target = list.articles.find((a) => a.title === appendOtherMatch[1]);
+    const read = getToolResultSinceLastUser<ReadDocumentResult>(
+      prompt,
+      "read_document",
+    );
+    if (!read) {
+      return createToolStep("tool-read-document", "read_document", {
+        documentId: target?.documentId ?? "missing",
+      });
+    }
+    const edit = getToolResultSinceLastUser<{
+      ok: boolean;
+      documentId?: string;
+      title?: string;
+    }>(prompt, "edit_document");
+    if (!edit) {
+      return createToolStep("tool-edit-document", "edit_document", {
+        documentId: target?.documentId ?? "missing",
+        baseRevision: read.revision,
+        operations: [
+          {
+            type: "insert_markdown",
+            index: read.blocks.length,
+            markdown: appendOtherMatch[2].trim(),
+          },
+        ],
+      });
+    }
+    return createTextStep(
+      `Appended markdown to [${edit.title ?? appendOtherMatch[1]}](/d/${edit.documentId}).`,
+    );
+  }
+
+  return undefined;
+}
 
 type ChecklistResult = {
   ok: boolean;
@@ -259,13 +513,18 @@ type ChecklistResult = {
  * - "add checklist tasks: A; B" appends A and B;
  * - "remove the checklist task X" reads the list and deletes X.
  */
-function mockChecklistStep(prompt: LanguageModelV4Prompt, userText: string) {
+function mockChecklistStep(
+  prompt: LanguageModelV4Prompt,
+  userText: string,
+  activeDocId: string,
+) {
   const sentTaskId = getLastUserRawText(prompt).match(
     /Checklist task: .*\(task id "([^"]+)"\)/,
   )?.[1];
   if (sentTaskId) {
     if (!getToolResultSinceLastUser(prompt, "update_checklist_task")) {
       return createToolStep("tool-complete-task", "update_checklist_task", {
+        documentId: activeDocId,
         taskId: sentTaskId,
         done: true,
       });
@@ -277,6 +536,7 @@ function mockChecklistStep(prompt: LanguageModelV4Prompt, userText: string) {
   if (addMatch) {
     if (!getToolResultSinceLastUser(prompt, "add_checklist_tasks")) {
       return createToolStep("tool-add-tasks", "add_checklist_tasks", {
+        documentId: activeDocId,
         tasks: addMatch[1].split(";").map((text) => text.trim()),
       });
     }
@@ -286,10 +546,15 @@ function mockChecklistStep(prompt: LanguageModelV4Prompt, userText: string) {
   const removeMatch = userText.match(/^remove the checklist task "([^"]+)"/i);
   if (removeMatch) {
     const list = getToolResultSinceLastUser<ChecklistResult>(prompt, "read_checklist");
-    if (!list) return createToolStep("tool-read-checklist", "read_checklist", {});
+    if (!list) {
+      return createToolStep("tool-read-checklist", "read_checklist", {
+        documentId: activeDocId,
+      });
+    }
     if (!getToolResultSinceLastUser(prompt, "delete_checklist_task")) {
       const task = list.tasks.find((item) => item.text === removeMatch[1]);
       return createToolStep("tool-delete-task", "delete_checklist_task", {
+        documentId: activeDocId,
         taskId: task?.id ?? "missing",
       });
     }
@@ -308,13 +573,22 @@ export const MOCK_HUGO_FILL = {
   tags: ["writing", "hugo"],
 };
 
-function mockHugoStep(prompt: LanguageModelV4Prompt, userText: string) {
+function mockHugoStep(
+  prompt: LanguageModelV4Prompt,
+  userText: string,
+  activeDocId: string,
+) {
   if (!/^fill in the hugo metadata/i.test(userText)) return undefined;
   if (!getToolResultSinceLastUser(prompt, "read_hugo_metadata")) {
-    return createToolStep("tool-read-hugo", "read_hugo_metadata", {});
+    return createToolStep("tool-read-hugo", "read_hugo_metadata", {
+      documentId: activeDocId,
+    });
   }
   if (!getToolResultSinceLastUser(prompt, "update_hugo_metadata")) {
-    return createToolStep("tool-update-hugo", "update_hugo_metadata", MOCK_HUGO_FILL);
+    return createToolStep("tool-update-hugo", "update_hugo_metadata", {
+      documentId: activeDocId,
+      ...MOCK_HUGO_FILL,
+    });
   }
   return createTextStep("Filled in the Hugo front matter.");
 }
@@ -509,6 +783,7 @@ export function createMockAssistantModel() {
         };
       }
       if (/merge this into the paragraph above/i.test(userText)) {
+        const activeDocId = getActiveDocumentId(prompt);
         const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
           prompt,
           "read_document",
@@ -520,7 +795,7 @@ export function createMockAssistantModel() {
                 type: "tool-call" as const,
                 toolCallId: nextMockToolCallId("tool-comment-read-doc"),
                 toolName: "read_document",
-                input: JSON.stringify({}),
+                input: JSON.stringify({ documentId: activeDocId }),
               },
             ],
             finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
@@ -539,6 +814,7 @@ export function createMockAssistantModel() {
                 toolCallId: nextMockToolCallId("tool-comment-edit-doc"),
                 toolName: "edit_document",
                 input: JSON.stringify({
+                  documentId: activeDocId,
                   baseRevision: readResult.revision,
                   operations: [
                     {
@@ -747,10 +1023,15 @@ export function createMockAssistantModel() {
         };
       }
 
-      const checklistStep = mockChecklistStep(prompt, userText);
+      const activeDocId = getActiveDocumentId(prompt);
+
+      const multiArticleStep = mockMultiArticleStep(prompt, userText, activeDocId);
+      if (multiArticleStep) return multiArticleStep;
+
+      const checklistStep = mockChecklistStep(prompt, userText, activeDocId);
       if (checklistStep) return checklistStep;
 
-      const hugoStep = mockHugoStep(prompt, userText);
+      const hugoStep = mockHugoStep(prompt, userText, activeDocId);
       if (hugoStep) return hugoStep;
 
       if (/^note that\b/i.test(userText)) {
@@ -766,7 +1047,7 @@ export function createMockAssistantModel() {
           return createTextStep("The ending revisits the promise of the opening.");
         }
         const doc = getToolResultSinceLastUser<ReadDocumentResult>(prompt, "read_document");
-        if (!doc) return createToolStep("read", "read_document", {});
+        if (!doc) return createToolStep("read", "read_document", { documentId: activeDocId });
         const refs = doc.blocks.filter(block => block.text).map(block => ({
           blockId: block.id, quotedText: block.text,
         }));
@@ -790,7 +1071,9 @@ export function createMockAssistantModel() {
           "read_document",
         );
         if (!readResult) {
-          return createToolStep("tool-read-document", "read_document", {});
+          return createToolStep("tool-read-document", "read_document", {
+            documentId: activeDocId,
+          });
         }
         const [, cited, quoted] = citeMatch;
         const block = readResult.blocks.findLast((b) => b.text.includes(cited));
@@ -818,7 +1101,9 @@ export function createMockAssistantModel() {
           "read_document",
         );
         if (!readResult) {
-          return createToolStep("tool-read-document", "read_document", {});
+          return createToolStep("tool-read-document", "read_document", {
+            documentId: activeDocId,
+          });
         }
 
         const addResult = getToolResultSinceLastUser<{ ok: boolean }>(
@@ -831,6 +1116,7 @@ export function createMockAssistantModel() {
               toolCallId: `tool-add-comment-${index + 1}`,
               toolName: "add_comment",
               input: {
+                documentId: activeDocId,
                 blockId: block.id,
                 quotedText: block.text,
                 comment: `Parallel note ${index + 1}`,
@@ -850,7 +1136,9 @@ export function createMockAssistantModel() {
           "read_comments",
         );
         if (!commentsResult) {
-          return createToolStep("tool-read-comments", "read_comments", {});
+          return createToolStep("tool-read-comments", "read_comments", {
+            documentId: activeDocId,
+          });
         }
 
         const deleteResult = getToolResultSinceLastUser<{ ok: boolean }>(
@@ -859,6 +1147,7 @@ export function createMockAssistantModel() {
         );
         if (!deleteResult && commentsResult.comments[0]) {
           return createToolStep("tool-delete-comment", "delete_comment", {
+            documentId: activeDocId,
             commentId: commentsResult.comments[0].id,
           });
         }
@@ -878,7 +1167,9 @@ export function createMockAssistantModel() {
           "read_document",
         );
         if (!readResult) {
-          return createToolStep("tool-read-document", "read_document", {});
+          return createToolStep("tool-read-document", "read_document", {
+            documentId: activeDocId,
+          });
         }
 
         const addResult = getToolResultSinceLastUser<{ ok: boolean }>(
@@ -891,6 +1182,7 @@ export function createMockAssistantModel() {
               block.text.includes(quotedText),
             ) ?? readResult.blocks[0];
           return createToolStep("tool-add-comment", "add_comment", {
+            documentId: activeDocId,
             blockId: targetBlock?.id ?? "0",
             quotedText,
             comment: commentBody,
@@ -906,7 +1198,9 @@ export function createMockAssistantModel() {
           "read_comments",
         );
         if (!commentsResult) {
-          return createToolStep("tool-read-comments", "read_comments", {});
+          return createToolStep("tool-read-comments", "read_comments", {
+            documentId: activeDocId,
+          });
         }
 
         const summary = commentsResult.comments
@@ -926,7 +1220,9 @@ export function createMockAssistantModel() {
       );
 
       if (!readResult) {
-        return createToolStep("tool-read-document", "read_document", {});
+        return createToolStep("tool-read-document", "read_document", {
+          documentId: activeDocId,
+        });
       }
 
       const editResult = getToolResultSinceLastUser<{ ok: boolean }>(
@@ -940,6 +1236,7 @@ export function createMockAssistantModel() {
           lastUserRaw.includes("Review mode:") ||
           /\b(?:diff review|as a diff|for review)\b/i.test(userText);
         return createToolStep("tool-edit-document", "edit_document", {
+          documentId: activeDocId,
           baseRevision: readResult.revision,
           operations: buildRequestedOperations(userText, readResult),
           ...(wantsReview ? { review: true } : {}),

@@ -66,6 +66,15 @@ export type ListedDocument = DocumentSummary & {
   hugoSlug: string | null;
 };
 
+export type AssistantListedArticle = {
+  id: string;
+  title: string;
+  hugoSlug: string | null;
+  modifiedAt: string;
+  createdAt: string;
+  deletedAt: string | null;
+};
+
 type DocumentRow = {
   id: string;
   title: string;
@@ -342,6 +351,38 @@ export async function createDocument({
   return row;
 }
 
+/** Creates a new document and returns its normalized value, revision, and summary. */
+export async function createDocumentWithRevision({
+  id = generateDocumentId(),
+  title,
+  content,
+}: {
+  id?: string;
+  title?: string;
+  content?: unknown;
+} = {}): Promise<{
+  id: string;
+  title: string;
+  doc: PlateValue;
+  revision: string;
+}> {
+  const sql = getSql();
+  const doc = content ? normalizeDocument(content) : createEmptyDocument();
+  const cleanTitle = normalizeTitle(title);
+
+  const [row] = await sql<DocumentSummary[]>`
+    insert into documents (id, title, doc)
+    values (${id}, ${cleanTitle}, ${sql.json(doc as never)})
+    returning id, title
+  `;
+  return {
+    id: row.id,
+    title: row.title,
+    doc,
+    revision: getDocumentRevision(doc),
+  };
+}
+
 /** Checks whether a document exists. */
 export async function documentExists(id: string): Promise<boolean> {
   const sql = getSql();
@@ -390,6 +431,45 @@ export async function readDocumentRecord(id: string): Promise<{
 export async function readDocumentValue(id: string): Promise<PlateValue> {
   const doc = await loadColumn("doc", id);
   return normalizeDocument(doc);
+}
+
+/**
+ * Loads a document's title, normalized Plate value, and optional soft-delete
+ * timestamp. Set `includeDeleted: true` for explicit read-only inspection of
+ * soft-deleted articles.
+ */
+export async function readDocumentTitleAndValue(
+  id: string,
+  options: { includeDeleted?: boolean } = {},
+): Promise<{
+  id: string;
+  title: string;
+  doc: PlateValue;
+  deletedAt: string | null;
+}> {
+  const sql = getSql();
+  const [row] = options.includeDeleted
+    ? await sql<
+        { id: string; title: string; doc: unknown; deleted_at: Date | string | null }[]
+      >`
+        select id, title, doc, deleted_at from documents
+        where id = ${id}
+        limit 1
+      `
+    : await sql<
+        { id: string; title: string; doc: unknown; deleted_at: Date | string | null }[]
+      >`
+        select id, title, doc, deleted_at from documents
+        where id = ${id} and deleted_at is null
+        limit 1
+      `;
+  if (!row) throw new DocumentNotFoundError(id);
+  return {
+    id: row.id,
+    title: row.title,
+    doc: normalizeDocument(row.doc),
+    deletedAt: row.deleted_at ? toIsoString(row.deleted_at) : null,
+  };
 }
 
 /** Returns a document's Plate JSON as a pretty-printed string. */
@@ -542,6 +622,77 @@ export async function withLockedDocument<T>(
 }
 
 /**
+ * Atomically locks multiple active documents in ascending ID order (`FOR UPDATE`)
+ * so cross-document moves/copies can never deadlock with each other or with
+ * single-document `withLockedDocument` calls. Records revisions and persists
+ * every updated document inside the same transaction.
+ */
+export async function withLockedDocuments<T>(
+  ids: readonly string[],
+  options: { revisionReason?: RevisionReason },
+  fn: (ctx: {
+    docs: Map<string, { id: string; title: string; doc: PlateValue }>;
+    tx: DbTransaction;
+  }) => Promise<{ updates?: Map<string, PlateValue>; result: T }>,
+): Promise<T> {
+  const sortedIds = [...new Set(ids)].sort();
+  if (sortedIds.length === 0) {
+    throw new Error("withLockedDocuments requires at least one document ID.");
+  }
+  const revisionReason = options.revisionReason ?? "autosave";
+  return getSql().begin(async (tx) => {
+    const rows = await tx<Pick<DocumentRow, "id" | "title" | "doc">[]>`
+      select id, title, doc from documents
+      where id in ${tx(sortedIds)} and deleted_at is null
+      order by id asc
+      for update
+    `;
+    const docs = new Map<string, { id: string; title: string; doc: PlateValue }>();
+    for (const row of rows) {
+      docs.set(row.id, {
+        id: row.id,
+        title: row.title,
+        doc: normalizeDocument(row.doc),
+      });
+    }
+    for (const id of sortedIds) {
+      if (!docs.has(id)) {
+        throw new DocumentNotFoundError(id);
+      }
+    }
+
+    const { updates, result } = await fn({ docs, tx });
+
+    if (updates) {
+      for (const id of sortedIds) {
+        const nextDoc = updates.get(id);
+        if (!nextDoc) continue;
+        const entry = docs.get(id)!;
+        const normalized = normalizeDocument(nextDoc);
+        if (canonicalJsonString(entry.doc) === canonicalJsonString(normalized)) {
+          continue;
+        }
+        await maybeRecordRevision(tx, {
+          documentId: id,
+          title: entry.title,
+          previousDoc: entry.doc,
+          nextDoc: normalized,
+          reason: revisionReason,
+        });
+        await tx`
+          update documents
+          set doc = ${tx.json(normalized as never)}, updated_at = now(),
+              content_modified_at = now()
+          where id = ${id} and deleted_at is null
+        `;
+      }
+    }
+
+    return result;
+  });
+}
+
+/**
  * Reads, mutates, and writes back a document's metadata inside a row-locked
  * transaction so concurrent usage increments never clobber each other.
  */
@@ -609,6 +760,63 @@ export async function renameDocument(
 }
 
 /**
+ * Lists articles for the assistant ordered by most recent content edit.
+ * Excludes soft-deleted articles by default unless `includeDeleted` is true.
+ */
+export async function listArticlesForAssistant({
+  includeDeleted = false,
+  limit = 100,
+}: {
+  includeDeleted?: boolean;
+  limit?: number;
+} = {}): Promise<{
+  articles: AssistantListedArticle[];
+  truncated: boolean;
+}> {
+  const sql = getSql();
+  const capped = Math.min(Math.max(limit, 1), 200);
+  const fetchLimit = capped + 1;
+  type Row = {
+    id: string;
+    title: string;
+    hugoSlug: string | null;
+    modifiedAt: Date | string;
+    createdAt: Date | string;
+    deletedAt: Date | string | null;
+  };
+  const rows = includeDeleted
+    ? await sql<Row[]>`
+        select id, title, hugo_slug as "hugoSlug",
+               content_modified_at as "modifiedAt",
+               created_at as "createdAt",
+               deleted_at as "deletedAt"
+        from documents
+        order by deleted_at is not null asc, content_modified_at desc, id asc
+        limit ${fetchLimit}
+      `
+    : await sql<Row[]>`
+        select id, title, hugo_slug as "hugoSlug",
+               content_modified_at as "modifiedAt",
+               created_at as "createdAt",
+               deleted_at as "deletedAt"
+        from documents
+        where deleted_at is null
+        order by content_modified_at desc, id asc
+        limit ${fetchLimit}
+      `;
+  const truncated = rows.length > capped;
+  const articles = rows.slice(0, capped).map((row) => ({
+    id: row.id,
+    title: row.title,
+    hugoSlug: row.hugoSlug,
+    modifiedAt: toIsoString(row.modifiedAt),
+    createdAt: toIsoString(row.createdAt),
+    deletedAt: row.deletedAt ? toIsoString(row.deletedAt) : null,
+  }));
+  return { articles, truncated };
+}
+
+/**
  * Soft-deletes a document by setting `deleted_at`, keeping its content,
  * revisions, and comment rows intact for recovery. Throws DocumentNotFoundError
  * if missing or already deleted.
@@ -622,6 +830,35 @@ export async function deleteDocument(id: string): Promise<void> {
     returning 1
   `;
   if (rows.length === 0) throw new DocumentNotFoundError(id);
+}
+
+/**
+ * Soft-deletes an active document and returns its title plus the number of
+ * active share links that were disabled by the deletion.
+ */
+export async function deleteDocumentWithDetails(id: string): Promise<{
+  id: string;
+  title: string;
+  disabledShareLinkCount: number;
+}> {
+  return getSql().begin(async (tx) => {
+    const [row] = await tx<{ id: string; title: string }[]>`
+      update documents
+      set deleted_at = now(), updated_at = now()
+      where id = ${id} and deleted_at is null
+      returning id, title
+    `;
+    if (!row) throw new DocumentNotFoundError(id);
+    const [shareCount] = await tx<{ count: string | number }[]>`
+      select count(*) as count from share_links
+      where document_id = ${id} and revoked_at is null
+    `;
+    return {
+      id: row.id,
+      title: row.title,
+      disabledShareLinkCount: Number(shareCount?.count ?? 0),
+    };
+  });
 }
 
 /** Returns all persisted AI chat sessions for a document. */

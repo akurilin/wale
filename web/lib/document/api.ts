@@ -2,6 +2,7 @@ import type { CommentAction, DocumentComment } from "./comments";
 import type { Value } from "platejs";
 
 const UNAUTHORIZED = 401;
+const NOT_FOUND = 404;
 const CONFLICT = 409;
 
 /** Thrown when an API request fails with 401 because the auth session expired. */
@@ -9,6 +10,14 @@ export class SessionExpiredError extends Error {
   constructor() {
     super("Session expired.");
     this.name = "SessionExpiredError";
+  }
+}
+
+/** Thrown when an API request fails with 404 because the article was deleted. */
+export class DocumentDeletedError extends Error {
+  constructor() {
+    super("Document was deleted.");
+    this.name = "DocumentDeletedError";
   }
 }
 
@@ -67,6 +76,10 @@ export async function fetchDocumentFromApi(
     throw new SessionExpiredError();
   }
 
+  if (response.status === NOT_FOUND) {
+    throw new DocumentDeletedError();
+  }
+
   if (!response.ok) {
     return null;
   }
@@ -107,6 +120,10 @@ export async function saveDocumentToApi(
 
   if (response.status === UNAUTHORIZED) {
     throw new SessionExpiredError();
+  }
+
+  if (response.status === NOT_FOUND) {
+    throw new DocumentDeletedError();
   }
 
   if (response.status === CONFLICT) {

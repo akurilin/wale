@@ -42,6 +42,7 @@ export type Presentation = {
 };
 
 export const WalkthroughContext = createContext<{
+  docId: string;
   active: Presentation | null;
   start: (presentation: Presentation) => void;
   exit: () => void;
@@ -58,13 +59,27 @@ export const WalkthroughCard: ToolCallMessagePartComponent = ({
   status,
 }) => {
   const host = useContext(WalkthroughContext);
+  const hostDocId = host?.docId;
   // A later read in this reply must not change the baseline of an earlier card.
+  // Only select successful reads targeting the currently open article (legacy
+  // persisted calls without a `documentId` arg are treated as active-article).
   const snapshot = useAuiState(({ message }) => {
     let latest: unknown;
     for (const part of message.parts) {
       if (part.type !== "tool-call") continue;
       if (part.toolCallId === toolCallId) break;
-      if (part.toolName === "read_document") latest = part.result;
+      if (part.toolName !== "read_document") continue;
+      const res = part.result as { ok?: unknown; documentId?: unknown; deleted?: unknown } | undefined;
+      if (!res || res.ok === false || res.deleted === true) continue;
+      const argDocId = (part.args as { documentId?: unknown } | undefined)?.documentId;
+      const targetDocId =
+        typeof res.documentId === "string"
+          ? res.documentId
+          : typeof argDocId === "string"
+            ? argDocId
+            : undefined;
+      if (targetDocId && hostDocId && targetDocId !== hostDocId) continue;
+      latest = part.result;
     }
     return latest;
   });

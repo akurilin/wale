@@ -1,4 +1,4 @@
-import { WalkthroughCard } from "./walkthrough";
+import { WalkthroughCard, WalkthroughContext } from "./walkthrough";
 import { WALKTHROUGH_TOOL } from "@/lib/assistant/walkthrough";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import {
@@ -28,7 +28,9 @@ import {
   ChevronRightIcon,
   CopyIcon,
   FileDiffIcon,
+  FilePlus2Icon,
   FileTextIcon,
+  FolderOpenIcon,
   GlobeIcon,
   ListChecksIcon,
   ListPlusIcon,
@@ -53,6 +55,7 @@ import {
   type FC,
   type PropsWithChildren,
   type ReactNode,
+  useContext,
   useEffect,
   useRef,
   useState,
@@ -683,12 +686,19 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
   result,
   status,
 }) => {
+  const activeDocId = useContext(WalkthroughContext)?.docId;
   const isRunning = status?.type === "running";
   const cachedCopy =
     !isRunning && toolName === "read_webpage"
       ? formatFirecrawlCachedCopy(result)
       : null;
-  const { label, Icon } = describeToolCall(toolName, args, isRunning);
+  const { label, Icon } = describeToolCall(
+    toolName,
+    args,
+    result,
+    isRunning,
+    activeDocId,
+  );
 
   return (
     <div
@@ -720,6 +730,29 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
   );
 };
 
+function extractToolResultTitle(result: unknown): string {
+  if (!result || typeof result !== "object") return "";
+  const title = (result as { title?: unknown }).title;
+  return typeof title === "string" ? title.trim() : "";
+}
+
+function isToolResultFailed(result: unknown, isRunning: boolean): boolean {
+  if (isRunning || !result || typeof result !== "object") return false;
+  return (result as { ok?: unknown }).ok === false;
+}
+
+function extractToolTargetDocId(args: unknown, result: unknown): string {
+  if (result && typeof result === "object") {
+    const id = (result as { documentId?: unknown }).documentId;
+    if (typeof id === "string" && id.trim()) return id;
+  }
+  if (args && typeof args === "object") {
+    const id = (args as { documentId?: unknown }).documentId;
+    if (typeof id === "string" && id.trim()) return id;
+  }
+  return "";
+}
+
 /**
  * Human label + icon for a tool call, shared by the per-call pill and the
  * collapsed activity summary (which shows the live step while streaming).
@@ -727,10 +760,18 @@ const ToolStatusPill: ToolCallMessagePartComponent = ({
 function describeToolCall(
   toolName: string,
   args: unknown,
+  result: unknown,
   isRunning: boolean,
+  activeDocId?: string,
 ): { label: string; Icon: typeof CheckIcon } {
   const record =
     args && typeof args === "object" ? (args as Record<string, unknown>) : {};
+  const failed = isToolResultFailed(result, isRunning);
+  const resultTitle = extractToolResultTitle(result);
+  const argTitle = typeof record.title === "string" ? record.title.trim() : "";
+  const title = resultTitle || argTitle;
+  const targetDocId = extractToolTargetDocId(args, result);
+  const isOtherDoc = Boolean(targetDocId && activeDocId && targetDocId !== activeDocId);
 
   let label = isRunning ? `Running ${toolName}…` : `Used ${toolName}`;
   let Icon = CheckIcon;
@@ -767,16 +808,66 @@ function describeToolCall(
       : url
         ? `Mapped ${url}`
         : "Mapped website";
+  } else if (toolName === "list_articles") {
+    Icon = FolderOpenIcon;
+    label = isRunning ? "Listing articles…" : "Listed articles";
+  } else if (toolName === "create_article") {
+    Icon = FilePlus2Icon;
+    label = isRunning
+      ? title
+        ? `Creating “${title}”…`
+        : "Creating article…"
+      : failed
+        ? "Couldn’t create article"
+        : title
+          ? `Created “${title}”`
+          : "Created article";
+  } else if (toolName === "rename_article") {
+    Icon = PencilIcon;
+    label = isRunning
+      ? title
+        ? `Renaming to “${title}”…`
+        : "Renaming article…"
+      : failed
+        ? "Couldn’t rename article"
+        : title
+          ? `Renamed to “${title}”`
+          : "Renamed article";
+  } else if (toolName === "delete_article") {
+    Icon = Trash2Icon;
+    label = isRunning
+      ? "Deleting article…"
+      : failed
+        ? "Couldn’t delete article"
+        : title
+          ? `Deleted “${title}”`
+          : "Deleted article";
   } else if (toolName === "read_document") {
     Icon = FileTextIcon;
-    label = isRunning ? "Reading document…" : "Read document";
+    label = isRunning
+      ? "Reading document…"
+      : failed
+        ? "Couldn’t read document"
+        : isOtherDoc && title
+          ? `Read “${title}”`
+          : "Read document";
   } else if (toolName === "edit_document") {
     if (record.review === true) {
       Icon = FileDiffIcon;
-      label = isRunning ? "Proposing edits…" : "Proposed edits for review";
+      label = isRunning
+        ? "Proposing edits…"
+        : failed
+          ? "Couldn’t propose edits"
+          : "Proposed edits for review";
     } else {
       Icon = PencilIcon;
-      label = isRunning ? "Editing document…" : "Edited document";
+      label = isRunning
+        ? "Editing document…"
+        : failed
+          ? "Couldn’t edit document"
+          : isOtherDoc && title
+            ? `Edited “${title}”`
+            : "Edited document";
     }
   } else if (toolName === "read_comments") {
     Icon = MessageSquareIcon;
@@ -816,7 +907,9 @@ function describeToolCall(
     label = isRunning ? "Reading Hugo settings…" : "Read Hugo settings";
   } else if (toolName === "update_hugo_metadata") {
     Icon = PencilIcon;
-    const fields = Object.keys(record).join(", ");
+    const fields = Object.keys(record)
+      .filter((key) => key !== "documentId")
+      .join(", ");
     label = isRunning ? "Updating Hugo settings…" : `Updated Hugo ${fields || "settings"}`;
   }
 
@@ -856,8 +949,13 @@ const ACTIVITY_NOUNS: Record<ActivityKind, [singular: string, plural: string]> =
   tool: ["tool call", "tool calls"],
 };
 const TOOL_ACTIVITY_KIND: Record<string, ActivityKind> = {
+  list_articles: "read",
+  create_article: "edit",
+  rename_article: "edit",
+  delete_article: "edit",
   read_document: "read",
   read_comments: "read",
+  read_feedback: "read",
   read_webpage: "read",
   map_website: "read",
   web_search: "search",
@@ -973,7 +1071,7 @@ const ActivityGroup: FC<PropsWithChildren<{ indices: readonly number[] }>> = ({
     ? null
     : !running || running.kind === "thought"
       ? PENDING_LABEL
-      : describeToolCall(running.toolName, running.args, true).label;
+      : describeToolCall(running.toolName, running.args, undefined, true).label;
   const stepCount = `${steps.length} steps`;
 
   return (

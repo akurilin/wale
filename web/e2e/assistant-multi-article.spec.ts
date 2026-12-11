@@ -1,0 +1,170 @@
+import sharp from "sharp";
+import { createImageAsset } from "../lib/assets/storage";
+import {
+  getNodeText,
+  readStoredDocument,
+  resetTestDatabase,
+  seedDocument,
+} from "./helpers/storage";
+import { expect, test } from "./helpers/test";
+
+async function makeTestPng(): Promise<Buffer> {
+  return sharp({
+    create: {
+      width: 64,
+      height: 40,
+      channels: 4,
+      background: { r: 30, g: 130, b: 190, alpha: 1 },
+    },
+  })
+    .png()
+    .toBuffer();
+}
+
+test.describe("Assistant Multi-Article Tools", () => {
+  test.afterEach(async () => {
+    await resetTestDatabase();
+  });
+
+  test("splits an article with an embedded image, edits/renames/deletes across articles, and inspects deleted articles on opt-in", async ({
+    page,
+  }) => {
+    const asset = await createImageAsset({
+      rawBytes: new Uint8Array(await makeTestPng()),
+      originalFilename: "harbor.png",
+    });
+
+    const original = await seedDocument(
+      [
+        {
+          id: "intro-1",
+          type: "p",
+          children: [{ text: "Opening thesis that stays in the first article." }],
+        },
+        {
+          id: "img-1",
+          type: "img",
+          assetId: asset.id,
+          alt: "Harbor lighthouse",
+          caption: "Figure 1: Fog rolling in",
+          width: asset.width,
+          height: asset.height,
+          children: [{ text: "" }],
+        },
+        {
+          id: "tail-1",
+          type: "p",
+          children: [
+            { text: "Deep dive paragraph with " },
+            { text: "important emphasis", bold: true },
+            { text: " that moves to part two." },
+          ],
+        },
+      ],
+      "Original Essay",
+    );
+
+    await test.step("Split the trailing section and image into a new article", async () => {
+      await page.goto(`/d/${original.id}`);
+      await page.waitForFunction(() => !!window.waleEditor);
+      await expect(page.getByTestId("plate-editor")).toContainText(
+        "Opening thesis that stays in the first article.",
+      );
+      await expect(
+        page.locator(`[data-testid="image-block"][data-asset-id="${asset.id}"]`),
+      ).toBeVisible();
+
+      await page.getByLabel("Message input").fill('split into "Part Two"');
+      await page.getByLabel("Send message").click();
+
+      const partTwoLink = page
+        .getByTestId("assistant-panel")
+        .getByRole("link", { name: "Part Two" });
+      await expect(partTwoLink).toBeVisible();
+
+      // Sidebar refreshes live with the newly created article.
+      await expect(
+        page.getByRole("button", { name: "Part Two", exact: true }),
+      ).toBeVisible();
+
+      // Open editor reflects the atomic move out of the source article.
+      await expect(page.getByTestId("plate-editor")).toContainText(
+        "Opening thesis that stays in the first article.",
+      );
+      await expect(page.getByTestId("plate-editor")).not.toContainText(
+        "Deep dive paragraph",
+      );
+      await expect(
+        page.locator(`[data-testid="image-block"][data-asset-id="${asset.id}"]`),
+      ).toHaveCount(0);
+
+      // Click the in-chat article link to open the newly created article.
+      await partTwoLink.click();
+      await expect(page).not.toHaveURL(`/d/${original.id}`);
+      await expect(page.getByTestId("plate-editor")).toContainText(
+        "Deep dive paragraph with important emphasis that moves to part two.",
+      );
+      await expect(
+        page.locator(`[data-testid="image-block"][data-asset-id="${asset.id}"]`),
+      ).toBeVisible();
+    });
+
+    await test.step("Edit another article with insert_markdown, rename active article, and enforce delete guardrails", async () => {
+      await page
+        .getByLabel("Message input")
+        .fill('append markdown to "Original Essay": ## Follow-up\n\nAdded **bold** note.');
+      await page.getByLabel("Send message").click();
+      await expect(
+        page.getByText(/Appended markdown to/i),
+      ).toBeVisible();
+
+      // Persisted background article received the markdown blocks.
+      const updatedOriginal = await readStoredDocument(original.id);
+      expect(getNodeText(updatedOriginal)).toContain("Follow-up");
+      expect(getNodeText(updatedOriginal)).toContain("Added bold note.");
+
+      // Active editor stays untouched.
+      await expect(page.getByTestId("plate-editor")).not.toContainText("Follow-up");
+
+      // Rename the currently open article and verify top bar + sidebar update live.
+      await page
+        .getByLabel("Message input")
+        .fill('rename this article to "Part Two Revised"');
+      await page.getByLabel("Send message").click();
+      await expect(
+        page.getByText('Renamed this article to "Part Two Revised".'),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Part Two Revised", exact: true }),
+      ).toBeVisible();
+
+      // Deleting the currently open article is refused.
+      await page.getByLabel("Message input").fill("delete this article");
+      await page.getByLabel("Send message").click();
+      await expect(
+        page.getByText(/Cannot delete the currently open article/i),
+      ).toBeVisible();
+
+      // Deleting another article removes it from the sidebar live, yet remains
+      // inspectable when explicitly requested with includeDeleted: true.
+      await page
+        .getByLabel("Message input")
+        .fill('delete article "Original Essay"');
+      await page.getByLabel("Send message").click();
+      await expect(
+        page.getByText('Deleted "Original Essay".'),
+      ).toBeVisible();
+      await expect(
+        page.getByRole("button", { name: "Original Essay", exact: true }),
+      ).toHaveCount(0);
+
+      await page
+        .getByLabel("Message input")
+        .fill('inspect deleted article "Original Essay"');
+      await page.getByLabel("Send message").click();
+      await expect(
+        page.getByText(/Deleted article "Original Essay" contains:.*Opening thesis/i),
+      ).toBeVisible();
+    });
+  });
+});

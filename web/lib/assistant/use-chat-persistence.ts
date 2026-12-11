@@ -15,6 +15,7 @@ import {
   type PersistedChatSessions,
   type PersistedChatThread,
 } from "./chat-session";
+import { WORKSPACE_MUTATING_TOOLS } from "./article-tool-names";
 import { CHECKLIST_MUTATING_TOOLS } from "./checklist-tool-names";
 import { HUGO_MUTATING_TOOLS } from "./hugo-tool-names";
 
@@ -29,9 +30,17 @@ const DOCUMENT_MUTATING_TOOLS = new Set([
   "reply_to_comment",
   "resolve_comment",
   "delete_comment",
+  ...WORKSPACE_MUTATING_TOOLS,
   ...CHECKLIST_MUTATING_TOOLS,
   ...HUGO_MUTATING_TOOLS,
 ]);
+
+export type DocumentToolCompletion = {
+  toolName: string;
+  documentId?: string;
+  affectedDocumentIds?: string[];
+  review: boolean;
+};
 
 function isReviewRequestedToolCall(args: unknown, result: unknown): boolean {
   if (!result || typeof result !== "object") return false;
@@ -45,14 +54,32 @@ function isReviewRequestedToolCall(args: unknown, result: unknown): boolean {
   );
 }
 
+function extractTargetDocumentId(args: unknown, result: unknown): string | undefined {
+  if (result && typeof result === "object") {
+    const resDocId = (result as { documentId?: unknown }).documentId;
+    if (typeof resDocId === "string" && resDocId.trim()) return resDocId;
+  }
+  if (args && typeof args === "object") {
+    const argDocId = (args as { documentId?: unknown }).documentId;
+    if (typeof argDocId === "string" && argDocId.trim()) return argDocId;
+  }
+  return undefined;
+}
+
+function extractAffectedDocumentIds(result: unknown): string[] | undefined {
+  if (!result || typeof result !== "object") return undefined;
+  const raw = (result as { affectedDocumentIds?: unknown }).affectedDocumentIds;
+  if (!Array.isArray(raw)) return undefined;
+  const ids = raw.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
+  return ids.length > 0 ? ids : undefined;
+}
+
 function collectCompletedDocumentToolIds(
   messages: readonly { role?: string; content?: readonly unknown[] }[],
-): Array<{ toolCallId: string; toolName: string; review: boolean }> {
-  const completed: Array<{
-    toolCallId: string;
-    toolName: string;
-    review: boolean;
-  }> = [];
+): Array<DocumentToolCompletion & { toolCallId: string; ok: boolean }> {
+  const completed: Array<
+    DocumentToolCompletion & { toolCallId: string; ok: boolean }
+  > = [];
   for (const msg of messages) {
     if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
     for (const part of msg.content) {
@@ -71,10 +98,18 @@ function collectCompletedDocumentToolIds(
         DOCUMENT_MUTATING_TOOLS.has(candidate.toolName) &&
         candidate.result !== undefined
       ) {
+        const ok =
+          Boolean(candidate.result) &&
+          typeof candidate.result === "object" &&
+          (candidate.result as { ok?: unknown }).ok === true;
         completed.push({
           toolCallId: candidate.toolCallId,
           toolName: candidate.toolName,
+          ok,
+          documentId: extractTargetDocumentId(candidate.args, candidate.result),
+          affectedDocumentIds: extractAffectedDocumentIds(candidate.result),
           review:
+            ok &&
             candidate.toolName === "edit_document" &&
             isReviewRequestedToolCall(candidate.args, candidate.result),
         });
@@ -105,10 +140,7 @@ export function useChatSessionSync({
   onSessionChange: (session: PersistedChatSession) => void;
   onRunComplete?: () => void;
   onRunningChange?: (running: boolean) => void;
-  onDocumentToolComplete?: (
-    toolName: string,
-    options?: { review?: boolean },
-  ) => void;
+  onDocumentToolComplete?: (completion: DocumentToolCompletion) => void;
 }) {
   const lastReportedJsonRef = useRef<string>(JSON.stringify(initialSession));
   const pendingImportRef = useRef<PersistedChatSession | null>(
@@ -169,9 +201,14 @@ export function useChatSessionSync({
         for (const item of collectCompletedDocumentToolIds(state.messages)) {
           if (!seen.has(item.toolCallId)) {
             seen.add(item.toolCallId);
-            onDocumentToolCompleteRef.current?.(item.toolName, {
-              review: item.review,
-            });
+            if (item.ok) {
+              onDocumentToolCompleteRef.current?.({
+                toolName: item.toolName,
+                documentId: item.documentId,
+                affectedDocumentIds: item.affectedDocumentIds,
+                review: item.review,
+              });
+            }
           }
         }
         return;
@@ -182,9 +219,14 @@ export function useChatSessionSync({
         for (const item of collectCompletedDocumentToolIds(state.messages)) {
           if (!seen.has(item.toolCallId)) {
             seen.add(item.toolCallId);
-            onDocumentToolCompleteRef.current?.(item.toolName, {
-              review: item.review,
-            });
+            if (item.ok) {
+              onDocumentToolCompleteRef.current?.({
+                toolName: item.toolName,
+                documentId: item.documentId,
+                affectedDocumentIds: item.affectedDocumentIds,
+                review: item.review,
+              });
+            }
           }
         }
         wasRunningRef.current = false;

@@ -1,7 +1,8 @@
 import { createContextManager } from "./compaction";
 import type { OpenRouterProvider } from "@openrouter/ai-sdk-provider";
 import { convertToModelMessages, isStepCount, streamText } from "ai";
-import { readDocumentMeta } from "@/lib/document/storage";
+import { DocumentNotFoundError } from "@/lib/document/errors";
+import { documentExists, readDocumentMeta } from "@/lib/document/storage";
 import { readAppSettings } from "@/lib/settings/storage";
 import {
   DEFAULT_APP_SETTINGS,
@@ -12,7 +13,10 @@ import {
   createAnthropicCachedSystemMessage,
   isAnthropicModelId,
 } from "./context-window";
-import { buildDocumentCapabilities } from "./document-tools";
+import {
+  buildDocumentCapabilities,
+  buildWalkthroughReaderTool,
+} from "./document-tools";
 import { resolveAssistantModel, resolveAssistantModelId } from "./model";
 import { getModelContextLimits, type ModelContextLimits } from "./model-catalog";
 import {
@@ -53,15 +57,20 @@ export async function prepareAssistantCall(
   } = {},
 ) {
   const rawMessages = await convertToModelMessages(request.messages);
+  if (request.document && !(await documentExists(request.document.id))) {
+    throw new DocumentNotFoundError(request.document.id);
+  }
   const documentCapabilities = request.document
-    ? buildDocumentCapabilities(request.document)
+    ? buildDocumentCapabilities(request.document, {
+        reviewMode: request.reviewMode === true,
+      })
     : undefined;
 
-  // During playback only expose document reading, even for an explicit edit request.
-  const discussing = request.walkthroughQuestion && documentCapabilities;
+  // During playback only expose a host-bound document reader, even for an explicit edit request.
+  const discussing = request.walkthroughQuestion && request.document && documentCapabilities;
   const sharedCapabilities = await buildSharedCapabilities(!discussing && options.includeMemory !== false);
   const mergedTools = discussing ? {
-    read_document: documentCapabilities.tools.read_document,
+    ...buildWalkthroughReaderTool(request.document!),
   } : {
     ...documentCapabilities?.tools,
     ...sharedCapabilities.tools,
@@ -136,6 +145,7 @@ export async function prepareAssistantCall(
       documentContext: request.documentContext,
       reviewMode: request.reviewMode,
     }),
+    activeDocumentId: request.document?.id,
   });
 
   const enableAnthropicCache = isAnthropicModelId(modelId);

@@ -16,6 +16,12 @@ const MAX_SIDEBAR_CONTEXT_CHARS = 6_000;
 export const HIGHLIGHTED_TEXT_HEADING = "Currently highlighted text:";
 
 /**
+ * Line inside `[Request context]` (and inline comment dynamic instructions)
+ * identifying the currently open article's documentId for explicit-ID tools.
+ */
+export const ACTIVE_DOCUMENT_ID_PREFIX = "Active article documentId: ";
+
+/**
  * Stable base identity and universal guardrails shared by every Wale surface
  * (sidebar chat and inline margin comments). Kept completely free of dynamic
  * per-request values so provider prompt caching can hit across the system
@@ -92,11 +98,13 @@ export function applyRequestContextsToUserMessages({
   uiMessages,
   requestContexts,
   fallbackLatestContext,
+  activeDocumentId,
 }: {
   messages: ReadonlyArray<ModelMessage>;
   uiMessages: ReadonlyArray<UIMessage>;
   requestContexts?: Readonly<Record<string, string>>;
   fallbackLatestContext: string;
+  activeDocumentId?: string;
 }): ModelMessage[] {
   const userUiIds = uiMessages
     .filter((message) => message.role === "user")
@@ -111,6 +119,10 @@ export function applyRequestContextsToUserMessages({
   }
   if (lastUserMessageIndex === -1) return [...messages];
 
+  const activeDocLine = activeDocumentId
+    ? `${ACTIVE_DOCUMENT_ID_PREFIX}${activeDocumentId}`
+    : undefined;
+
   let userTurnIndex = 0;
   return messages.map((message, index) => {
     if (message.role !== "user") return message;
@@ -118,9 +130,18 @@ export function applyRequestContextsToUserMessages({
     userTurnIndex += 1;
 
     const frozen = uiId ? requestContexts?.[uiId]?.trim() : undefined;
-    const contextToAttach =
+    const baseContext =
       frozen ||
       (index === lastUserMessageIndex ? fallbackLatestContext : undefined);
+
+    let contextToAttach = baseContext;
+    if (activeDocLine) {
+      if (!contextToAttach) {
+        contextToAttach = `${REQUEST_CONTEXT_HEADER}\n\n${activeDocLine}`;
+      } else if (!contextToAttach.includes(ACTIVE_DOCUMENT_ID_PREFIX)) {
+        contextToAttach = `${contextToAttach}\n\n${activeDocLine}`;
+      }
+    }
 
     return contextToAttach
       ? appendTextSuffixToUserMessage(message, contextToAttach)
@@ -193,6 +214,7 @@ export function buildChatSystemPrompt({
 export function buildCommentSystemPromptParts({
   modelId,
   capabilityInstructions,
+  activeDocumentId,
   highlightedText,
   essayMarkdown,
   essayTruncated = false,
@@ -200,6 +222,7 @@ export function buildCommentSystemPromptParts({
 }: {
   modelId: string;
   capabilityInstructions: ReadonlyArray<string>;
+  activeDocumentId?: string;
   highlightedText: string;
   essayMarkdown: string;
   essayTruncated?: boolean;
@@ -214,7 +237,7 @@ export function buildCommentSystemPromptParts({
       "You are responding inside an inline margin comment (like Google Docs). Keep replies brief and thoughtful.",
       "Treat the highlighted span as an anchor and starting point—not a hard editing boundary. Writers often highlight a single word, phrase, or sentence as a convenient place to leave a comment even when the best edit naturally spills into surrounding sentences, transitions, adjacent paragraphs, or other parts of the essay.",
       "When the writer explicitly asks you to edit, rewrite, tighten, fix, rephrase, link, cut, move, or merge text, never awkwardly contort prose just to stay inside the highlighted span—you are completely free to edit outside the selection whenever that produces a better or more natural result. Choose whichever of these two editing paths fits best:",
-      "1. Use `read_document` and then `edit_document` whenever a cleaner or more complete edit touches anything outside the highlighted span—such as smoothing surrounding sentences or transitions, fixing adjacent capitalization/punctuation/spacing, merging/splitting/moving/deleting blocks, or making related updates elsewhere in the document (preferring targeted `replace_substring`, `delete_block`, `insert_block`, `set_link`, etc. over full-block `replace_text`).",
+      "1. Use `read_document` and then `edit_document` (passing the Active article documentId) whenever a cleaner or more complete edit touches anything outside the highlighted span—such as smoothing surrounding sentences or transitions, fixing adjacent capitalization/punctuation/spacing, merging/splitting/moving/deleting blocks, or making related updates elsewhere in the document (preferring targeted `replace_substring`, `delete_block`, `insert_block`, `insert_markdown`, `set_link`, etc. over full-block `replace_text`).",
       "2. Use `replace_highlighted_text` when the edit naturally stays strictly inside the highlighted span, passing only the exact replacement for that span (do not include surrounding unhighlighted text). Inline Markdown such as `[link text](https://example.com)`, `**bold**`, `*italic*`, and `` `code` `` is automatically converted into rich clickable links and formatting.",
       "Never mix `replace_highlighted_text` and `edit_document` in the same turn, and never claim an edit was made unless the tool returned `ok: true`.",
       "Never edit the document speculatively when the writer is asking a question, discussing an idea, seeking feedback, or when their intent is ambiguous—answer conversationally without calling any edit tool, and suggest wording in your reply if helpful.",
@@ -223,6 +246,9 @@ export function buildCommentSystemPromptParts({
   ].join("\n\n");
 
   const dynamicSections = [
+    ...(activeDocumentId
+      ? [`${ACTIVE_DOCUMENT_ID_PREFIX}${activeDocumentId}`]
+      : []),
     `${HIGHLIGHTED_TEXT_HEADING}\n"""\n${highlightedText}\n"""`,
   ];
 

@@ -6,6 +6,7 @@ import type { PlateEditor } from "platejs/react";
 import {
   archiveConflictDraft,
   DocumentConflictError,
+  DocumentDeletedError,
   fetchDocumentFromApi,
   saveDocumentToApi,
   SessionExpiredError,
@@ -115,6 +116,9 @@ export function useDocumentSync({
   const [conflict, setConflict] = useState<DocumentConflict | null>(null);
   const conflictRef = useRef<DocumentConflict | null>(null);
   conflictRef.current = conflict;
+  const [deleted, setDeleted] = useState(false);
+  const deletedRef = useRef(false);
+  deletedRef.current = deleted;
   const resolvingConflictRef = useRef(false);
 
   const clearPendingTimer = useCallback(() => {
@@ -123,6 +127,14 @@ export function useDocumentSync({
       debounceTimerRef.current = null;
     }
   }, []);
+
+  const markDeleted = useCallback(() => {
+    clearPendingTimer();
+    deletedRef.current = true;
+    setDeleted(true);
+    setConflict(null);
+    conflictRef.current = null;
+  }, [clearPendingTimer]);
 
   const broadcastSaved = useCallback((revision: string) => {
     if (!revision || !channelRef.current) return;
@@ -198,6 +210,10 @@ export function useDocumentSync({
       if (comment) pendingComments.current.push(comment);
       clearPendingTimer();
 
+      if (deletedRef.current) {
+        return;
+      }
+
       if (conflictRef.current) {
         throw new DocumentConflictError(
           conflictRef.current.serverDoc,
@@ -261,6 +277,8 @@ export function useDocumentSync({
             } catch (err) {
               if (err instanceof DocumentConflictError) {
                 enterConflict(err, canonical);
+              } else if (err instanceof DocumentDeletedError) {
+                markDeleted();
               }
               throw err;
             }
@@ -273,6 +291,9 @@ export function useDocumentSync({
         } catch (err) {
           if (err instanceof DocumentConflictError) {
             // Conflict state was already set above; keep live draft intact.
+          } else if (err instanceof DocumentDeletedError) {
+            // Deleted state was already set above; keep live draft readable/copyable.
+            return;
           } else if (err instanceof SessionExpiredError) {
             setSaveStatus("expired");
           } else {
@@ -299,8 +320,12 @@ export function useDocumentSync({
     (canonical: string) => {
       epochRef.current += 1;
 
-      // While conflicted, keep the user's edits safely in the editor and pause
-      // automatic PUTs until they choose "Load latest" or "Keep mine".
+      // While deleted or conflicted, keep the user's edits safely in the editor
+      // and pause automatic PUTs.
+      if (deletedRef.current) {
+        clearPendingTimer();
+        return;
+      }
       if (conflictRef.current) {
         clearPendingTimer();
         setSaveStatus("conflict");
@@ -361,9 +386,10 @@ export function useDocumentSync({
             // `ignoreDeferral` call behind it still runs.
             if (isDeferred()) continue;
 
-            // Never pull while review mode is active, conflicted, debouncing,
-            // saving, or locally dirty.
+            // Never pull while deleted, review mode is active, conflicted,
+            // debouncing, saving, or locally dirty.
             if (
+              deletedRef.current ||
               pauseExternalSyncRef.current ||
               pendingComments.current.length > 0 ||
               conflictRef.current !== null ||
@@ -381,6 +407,10 @@ export function useDocumentSync({
             } catch (err) {
               if (err instanceof SessionExpiredError) {
                 setSaveStatus("expired");
+                return;
+              }
+              if (err instanceof DocumentDeletedError) {
+                markDeleted();
                 return;
               }
               // Silently skip transient network failures
@@ -551,13 +581,14 @@ export function useDocumentSync({
     void syncFromServer();
 
     const hasUnsavedChanges = () =>
-      pendingComments.current.length > 0 ||
-      canonicalJsonString(editor.children) !== lastSavedRef.current ||
-      activeSavePromiseRef.current !== null ||
-      conflictRef.current !== null ||
-      saveStatusRef.current === "error" ||
-      saveStatusRef.current === "expired" ||
-      saveStatusRef.current === "conflict";
+      !deletedRef.current &&
+      (pendingComments.current.length > 0 ||
+        canonicalJsonString(editor.children) !== lastSavedRef.current ||
+        activeSavePromiseRef.current !== null ||
+        conflictRef.current !== null ||
+        saveStatusRef.current === "error" ||
+        saveStatusRef.current === "expired" ||
+        saveStatusRef.current === "conflict");
 
     const flushOnLeave = () => {
       if (conflictRef.current) {
@@ -628,6 +659,7 @@ export function useDocumentSync({
     const interval = setInterval(() => {
       if (
         document.visibilityState === "visible" &&
+        !deletedRef.current &&
         saveStatusRef.current !== "expired"
       ) {
         void syncFromServer();
@@ -652,6 +684,7 @@ export function useDocumentSync({
     saveStatus,
     conflict,
     conflictError,
+    deleted,
     handleChange,
     save,
     getRevision,

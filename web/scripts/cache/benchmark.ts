@@ -77,7 +77,7 @@ async function session(stage: Stage, run: number) {
     const { revision } = await readDocumentForAssistant(doc.id);
     if (cold) nonce = randomUUID();
     let step = 0;
-    const { router, stepInfo } = createTransport(stage, turn, revision, nonce, prefix, () => {
+    const { router, stepInfo } = createTransport(stage, turn, revision, doc.id, nonce, prefix, () => {
       assert(spent < budget, `Stopped at $${spent.toFixed(5)} before next request`);
     });
     const options = await prepareAssistantCall(

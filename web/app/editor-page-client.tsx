@@ -16,8 +16,10 @@ import type { TRange, Value } from "platejs";
 import { ArticleChecklist } from "@/components/article-checklist";
 import type { ArticleTask, Checklist, DocumentMeta } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
+import { WORKSPACE_MUTATING_TOOLS } from "@/lib/assistant/article-tool-names";
 import { CHECKLIST_MUTATING_TOOLS } from "@/lib/assistant/checklist-tool-names";
 import { HUGO_MUTATING_TOOLS } from "@/lib/assistant/hugo-tool-names";
+import type { DocumentToolCompletion } from "@/lib/assistant/use-chat-persistence";
 import { HugoPanel } from "@/components/hugo-panel";
 import type { HugoMeta } from "@/lib/document/hugo-meta-schema";
 import { useHugoMeta } from "@/lib/document/use-hugo-meta";
@@ -63,7 +65,7 @@ import {
   HIDDEN_COMMENTS_INTERACTION,
   WaleDocumentPaper,
 } from "@/components/editor/wale-editor";
-import { DocumentListProvider } from "@/components/document-list";
+import { DocumentListProvider, useDocumentList } from "@/components/document-list";
 import { FileExplorer } from "@/components/file-explorer";
 import { TokenUsage } from "@/components/token-usage";
 import type { PersistedChatSessions } from "@/lib/assistant/chat-session";
@@ -133,25 +135,7 @@ type DraftCommentState = {
   quotedText: string;
 };
 
-/**
- * Client-side shell for Wale's essay writing experience:
- * Top layout bar | Documents sidebar | Essay paper + Margin comments | Assistant chat.
- */
-export function EditorPageClient({
-  docId,
-  initialTitle,
-  initialValue,
-  initialRevision,
-  initialComments,
-  initialFeedbackCount = 0,
-  initialChecklist,
-  initialHugo,
-  initialUsage,
-  initialLastReplyUsage,
-  initialChatSessions,
-  initialSettings,
-  initialModelTier,
-}: {
+type EditorPageClientProps = {
   docId: string;
   initialTitle: string;
   initialValue: Value;
@@ -165,11 +149,45 @@ export function EditorPageClient({
   initialChatSessions: PersistedChatSessions;
   initialSettings: AppSettings;
   initialModelTier: AssistantModelTier;
-}) {
+};
+
+/**
+ * Client-side shell for Wale's essay writing experience:
+ * Top layout bar | Documents sidebar | Essay paper + Margin comments | Assistant chat.
+ */
+export function EditorPageClient(props: EditorPageClientProps) {
+  return (
+    <DocumentListProvider>
+      <EditorPageClientInner {...props} />
+    </DocumentListProvider>
+  );
+}
+
+function EditorPageClientInner({
+  docId,
+  initialTitle,
+  initialValue,
+  initialRevision,
+  initialComments,
+  initialFeedbackCount = 0,
+  initialChecklist,
+  initialHugo,
+  initialUsage,
+  initialLastReplyUsage,
+  initialChatSessions,
+  initialSettings,
+  initialModelTier,
+}: EditorPageClientProps) {
   const router = useRouter();
+  const { docs: listedDocs, fetchDocs } = useDocumentList();
   const canvasRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
   const [title, setTitle] = useState(initialTitle);
+  const listedTitle = listedDocs?.find((doc) => doc.id === docId)?.title;
+  const activeTitle = listedTitle ?? title;
+  useEffect(() => {
+    if (listedTitle) setTitle(listedTitle);
+  }, [listedTitle]);
   const [selectionText, setSelectionText] = useState<string | undefined>();
   const [wordStats, setWordStats] = useState<DocumentWordStats>(() =>
     getDocumentWordStats(initialValue),
@@ -195,6 +213,7 @@ export function EditorPageClient({
   const [reviewSession, setReviewSession] = useState<ReviewSession | null>(null);
   const reviewSnapshotRef = useRef<Value | null>(null);
   const reviewRequestedRef = useRef(false);
+  const activeDocEditedRef = useRef(false);
   const hasReviewEditsRef = useRef(false);
   const [layoutHydrated, setLayoutHydrated] = useState(false);
   const didPersist = useRef(false);
@@ -369,11 +388,12 @@ export function EditorPageClient({
   const handleBeforeExternalDocumentSync = useCallback(
     (prevDoc: Value, nextDoc: Value, { source }: { source: ExternalSyncSource }) => {
       // Review runs show their changes in the diff view, not as a flash on
-      // text the user hasn't accepted yet.
+      // text the user hasn't accepted yet. Only attribute sync polls as agent
+      // edits when this page actually received an active-article edit receipt.
       const shouldAnimate =
         !reviewRequestedRef.current &&
         (source === "agent" ||
-          (source === "sync" && isAssistantRunningRef.current));
+          (source === "sync" && activeDocEditedRef.current));
       if (!shouldAnimate) {
         pendingAgentFlashRef.current = null;
         return;
@@ -487,6 +507,7 @@ export function EditorPageClient({
     saveStatus,
     conflict,
     conflictError,
+    deleted,
     handleChange,
     save,
     getRevision,
@@ -507,6 +528,22 @@ export function EditorPageClient({
     onBeforeExternalSync: handleBeforeExternalDocumentSync,
     onExternalSync: handleExternalDocumentSync,
   });
+
+  // Refresh the sidebar ordering whenever a save settles (after mount).
+  const prevSaveStatusRef = useRef(saveStatus);
+  useEffect(() => {
+    const prev = prevSaveStatusRef.current;
+    prevSaveStatusRef.current = saveStatus;
+    if (prev !== "saved" && saveStatus === "saved") {
+      void fetchDocs();
+    }
+  }, [fetchDocs, saveStatus]);
+
+  useEffect(() => {
+    if (deleted) {
+      void fetchDocs();
+    }
+  }, [deleted, fetchDocs]);
 
   const checklist = useChecklist(docId, initialChecklist);
   const saveChecklist = checklist.save;
@@ -556,21 +593,37 @@ export function EditorPageClient({
   }, []);
 
   const handleAssistantDocumentToolComplete = useCallback(
-    (toolName: string, options?: { review?: boolean }) => {
-      if (toolName === "edit_document") {
-        if (options?.review) {
+    (completion: DocumentToolCompletion) => {
+      const affectsActive =
+        completion.documentId === docId ||
+        (completion.affectedDocumentIds?.includes(docId) ?? false);
+
+      if (
+        WORKSPACE_MUTATING_TOOLS.has(completion.toolName) ||
+        completion.toolName === "edit_document" ||
+        HUGO_MUTATING_TOOLS.has(completion.toolName)
+      ) {
+        void fetchDocs();
+      }
+
+      if (completion.toolName === "edit_document") {
+        if (!affectsActive) return;
+        activeDocEditedRef.current = true;
+        if (completion.review) {
           reviewRequestedRef.current = true;
         }
         void syncFromServer({ source: "agent" });
-      } else if (CHECKLIST_MUTATING_TOOLS.has(toolName)) {
-        void refreshChecklist();
-      } else if (HUGO_MUTATING_TOOLS.has(toolName)) {
-        void refreshHugo();
-      } else {
-        void syncFromServer().then(() => refreshComments());
+      } else if (CHECKLIST_MUTATING_TOOLS.has(completion.toolName)) {
+        if (affectsActive) void refreshChecklist();
+      } else if (HUGO_MUTATING_TOOLS.has(completion.toolName)) {
+        if (affectsActive) void refreshHugo();
+      } else if (!WORKSPACE_MUTATING_TOOLS.has(completion.toolName)) {
+        if (affectsActive) {
+          void syncFromServer().then(() => refreshComments());
+        }
       }
     },
-    [refreshChecklist, refreshComments, refreshHugo, syncFromServer],
+    [docId, fetchDocs, refreshChecklist, refreshComments, refreshHugo, syncFromServer],
   );
 
   const [usageVersion, setUsageVersion] = useState(0);
@@ -654,14 +707,19 @@ export function EditorPageClient({
 
   const handleAssistantRunEnd = useCallback(() => {
     setUsageVersion((v) => v + 1);
-    void syncFromServer({ source: "agent", ignoreDeferral: true }).then(() => {
-      void refreshComments();
+    const editedActive = activeDocEditedRef.current;
+    const syncPromise = editedActive
+      ? syncFromServer({ source: "agent", ignoreDeferral: true })
+      : Promise.resolve();
+    void syncPromise.then(() => {
+      if (editedActive) void refreshComments();
       // Wait for all concurrent chat tabs to settle before opening review.
       if (isAssistantRunningRef.current) return;
       const baseDoc = reviewSnapshotRef.current;
-      const shouldReview = reviewRequestedRef.current;
+      const shouldReview = reviewRequestedRef.current && activeDocEditedRef.current;
       reviewSnapshotRef.current = null;
       reviewRequestedRef.current = false;
+      activeDocEditedRef.current = false;
       if (!shouldReview || !baseDoc || hasLocalEdits()) return;
 
       const nextSession = buildReviewSession(baseDoc, editor.children);
@@ -1090,6 +1148,10 @@ export function EditorPageClient({
 
   // Keep decisions and undo history available until navigation can safely proceed.
   const saveBeforeLeaving = useCallback(async () => {
+    if (deleted) {
+      flushScrollMemory();
+      return true;
+    }
     if (reviewState) {
       applyReviewedDocument(reviewState.getFinalDoc("accepted"));
     }
@@ -1102,9 +1164,10 @@ export function EditorPageClient({
     setReviewSession(null);
     reviewSnapshotRef.current = null;
     reviewRequestedRef.current = false;
+    activeDocEditedRef.current = false;
     flushScrollMemory();
     return true;
-  }, [applyReviewedDocument, flushScrollMemory, reviewState, saveArticle]);
+  }, [applyReviewedDocument, deleted, flushScrollMemory, reviewState, saveArticle]);
 
   const handleSelectDoc = useCallback(
     async (targetId: string | null) => {
@@ -1303,8 +1366,11 @@ export function EditorPageClient({
         requestAnimationFrame(jump);
         return true;
       },
+      navigateToDoc: (targetId) => {
+        void handleSelectDoc(targetId);
+      },
     }),
-    [compact, editor, isReviewing, passageDocVersion],
+    [compact, editor, handleSelectDoc, isReviewing, passageDocVersion],
   );
 
   // Keep the highlighted/visible paragraph pinned at the exact same viewport
@@ -1340,10 +1406,9 @@ export function EditorPageClient({
   }, [presenting, resumeScrollMemory]);
 
   return (
-    <DocumentListProvider saved={saveStatus === "saved"}>
     <div className="flex h-dvh flex-col">
       {!presenting && <AppTopBar
-        title={title}
+        title={activeTitle}
         taskCount={checklist.value.tasks.filter((task) => !task.done).length}
         saveStatus={articleStatus}
         wordStats={wordStats}
@@ -1367,6 +1432,24 @@ export function EditorPageClient({
         showHugo
       />}
 
+      {deleted && (
+        <div
+          role="alert"
+          data-testid="article-deleted-banner"
+          className="flex items-center justify-center gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive"
+        >
+          <span>
+            This article was deleted in another tab. Your text is still visible below if you want to copy it.
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleSelectDoc(null)}
+            className="underline underline-offset-2 hover:opacity-80"
+          >
+            Go home
+          </button>
+        </div>
+      )}
       {conflictError && (
         <p role="alert" className="text-center text-sm text-destructive">
           Couldn’t load the latest version. Your draft is still here. Try again.
@@ -1376,7 +1459,7 @@ export function EditorPageClient({
       <HugoPanel
         compact={compact}
         docId={docId}
-        title={title}
+        title={activeTitle}
         value={hugo.value}
         error={hugo.error}
         onUpdate={hugo.update}
@@ -1456,7 +1539,7 @@ export function EditorPageClient({
               >
                 <WaleDocumentPaper
                   editor={editor}
-                  readOnly={presenting || !!conflict}
+                  readOnly={presenting || !!conflict || deleted}
                   onChange={handleEditorChange}
                   onSelectionChange={handleSelectionChange}
                   inheritCommentContext
@@ -1541,6 +1624,7 @@ export function EditorPageClient({
           )}
         >
           <WalkthroughContext.Provider value={{
+            docId,
             active: presenting ? presentation : null,
             disabled: isReviewing || assistantRunning,
             canvas: canvasRef,
@@ -1589,7 +1673,7 @@ export function EditorPageClient({
       {historyOpen && (
         <DocumentHistoryModal
           docId={docId}
-          docTitle={title}
+          docTitle={activeTitle}
           onClose={() => setHistoryOpen(false)}
           onBeforeRestore={preserveDraft}
           onRestored={handleRestoredRevision}
@@ -1599,13 +1683,15 @@ export function EditorPageClient({
       {shareOpen && (
         <ShareLinksModal
           docId={docId}
-          docTitle={title}
+          docTitle={activeTitle}
           disabledReason={
-            conflict
-              ? "Resolve the save conflict before creating a review link."
-              : isReviewing
-                ? "Finish reviewing AI edits before creating a review link."
-                : null
+            deleted
+              ? "This article was deleted."
+              : conflict
+                ? "Resolve the save conflict before creating a review link."
+                : isReviewing
+                  ? "Finish reviewing AI edits before creating a review link."
+                  : null
           }
           onBeforeCreate={handleBeforeCreateShareLink}
           onOpenFeedbackPage={
@@ -1618,6 +1704,5 @@ export function EditorPageClient({
         />
       )}
     </div>
-    </DocumentListProvider>
   );
 }

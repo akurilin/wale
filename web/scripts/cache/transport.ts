@@ -37,6 +37,7 @@ export function createTransport(
   stage: Stage,
   turn: number,
   revision: string,
+  documentId: string,
   nonce: string,
   prefix: { previous: string[]; tools?: string },
   checkBudget: () => void,
@@ -79,7 +80,7 @@ export function createTransport(
         replayUsage = result.usage;
         replayProvider = result.provider;
       }
-      return scriptedResponse(turn, step++, revision);
+      return scriptedResponse(turn, step++, revision, documentId);
     },
   });
   return { router, stepInfo: () => ({ wire, replayUsage, replayProvider }) };

@@ -36,6 +36,7 @@ const SHRINK_RATIO = 0.7;
 export type RevisionReason =
   | "autosave"
   | "shrink"
+  | "external"
   | "assistant"
   | "restore"
   | "conflict";
@@ -128,6 +129,7 @@ function normalizeRevisionReason(reason: string): RevisionReason {
   if (
     reason === "autosave" ||
     reason === "shrink" ||
+    reason === "external" ||
     reason === "assistant" ||
     reason === "restore" ||
     reason === "conflict"
@@ -229,6 +231,7 @@ async function maybeRecordRevision(
     hasRemovedOrReplacedImage(previousDoc, nextDoc);
 
   let shouldRecord =
+    reason === "external" ||
     reason === "assistant" ||
     reason === "restore" ||
     reason === "conflict" ||
@@ -847,9 +850,11 @@ export async function loadDocumentsForSearch({
  */
 export async function listArticlesForAssistant({
   includeDeleted = false,
+  deletedOnly = false,
   limit = 100,
 }: {
   includeDeleted?: boolean;
+  deletedOnly?: boolean;
   limit?: number;
 } = {}): Promise<{
   articles: AssistantListedArticle[];
@@ -866,26 +871,15 @@ export async function listArticlesForAssistant({
     createdAt: Date | string;
     deletedAt: Date | string | null;
   };
-  const rows = includeDeleted
-    ? await sql<Row[]>`
-        select id, title, hugo_slug as "hugoSlug",
-               content_modified_at as "modifiedAt",
-               created_at as "createdAt",
-               deleted_at as "deletedAt"
-        from documents
-        order by deleted_at is not null asc, content_modified_at desc, id asc
-        limit ${fetchLimit}
-      `
-    : await sql<Row[]>`
-        select id, title, hugo_slug as "hugoSlug",
-               content_modified_at as "modifiedAt",
-               created_at as "createdAt",
-               deleted_at as "deletedAt"
-        from documents
-        where deleted_at is null
-        order by content_modified_at desc, id asc
-        limit ${fetchLimit}
-      `;
+  const rows = await sql<Row[]>`
+    select id, title, hugo_slug as "hugoSlug", content_modified_at as "modifiedAt",
+           created_at as "createdAt", deleted_at as "deletedAt"
+    from documents
+    where case when ${deletedOnly} then deleted_at is not null
+               else ${includeDeleted} or deleted_at is null end
+    order by deleted_at is not null asc, content_modified_at desc, id asc
+    limit ${fetchLimit}
+  `;
   const truncated = rows.length > capped;
   const articles = rows.slice(0, capped).map((row) => ({
     id: row.id,
@@ -941,6 +935,34 @@ export async function deleteDocumentWithDetails(id: string): Promise<{
       disabledShareLinkCount: Number(shareCount?.count ?? 0),
     };
   });
+}
+
+/** Restore under the row lock so a retried restore reports no newly active links. */
+export async function restoreDocumentWithDetails(id: string) {
+  try {
+    return await getSql().begin(async (tx) => {
+      const [row] = await tx`
+        select id, title, deleted_at, source_path from documents where id = ${id} for update
+      `;
+      if (!row) throw new DocumentNotFoundError(id);
+      const article = { ok: true as const, documentId: id, title: row.title as string };
+      if (row.deleted_at === null) {
+        return { ...article, alreadyActive: true, reactivatedShareLinkCount: 0 };
+      }
+      await tx`update documents set deleted_at = null, updated_at = now() where id = ${id}`;
+      const [links] = await tx`
+        select count(*)::int as count from share_links where document_id = ${id} and revoked_at is null
+      `;
+      return { ...article, alreadyActive: false, reactivatedShareLinkCount: links.count as number };
+    });
+  } catch (error) {
+    // The active-source index arbitrates concurrent imports. The transaction has rolled back.
+    const pg = error as { code?: string; constraint_name?: string };
+    if (pg.code === "23505" && pg.constraint_name === "active_document_source") {
+      return { ok: false as const, documentId: id, conflict: "Another active article uses this Hugo source path." };
+    }
+    throw error;
+  }
 }
 
 /** Returns all persisted AI chat sessions for a document. */

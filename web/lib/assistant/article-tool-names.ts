@@ -6,5 +6,6 @@
 export const WORKSPACE_MUTATING_TOOLS: ReadonlySet<string> = new Set([
   "create_article",
   "rename_article",
+  "restore_article",
   "delete_article",
 ]);

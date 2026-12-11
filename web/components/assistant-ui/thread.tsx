@@ -1291,6 +1291,10 @@ function describeToolCall(
         : title
           ? `Renamed to “${title}”`
           : "Renamed article";
+  } else if (toolName === "restore_article") {
+    Icon = FilePlus2Icon;
+    label = isRunning ? "Restoring article…" : failed ? "Couldn’t restore article" :
+      title ? `Restored “${title}”` : "Restored article";
   } else if (toolName === "delete_article") {
     Icon = Trash2Icon;
     label = isRunning
@@ -1463,6 +1467,7 @@ const TOOL_ACTIVITY_KIND: Record<string, ActivityKind> = {
   create_article: "edit",
   rename_article: "edit",
   delete_article: "edit",
+  restore_article: "edit",
   read_document: "read",
   read_comments: "read",
   read_feedback: "read",

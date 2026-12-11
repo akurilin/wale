@@ -72,13 +72,39 @@ export async function updateMemory(
   });
 }
 
+const appMemoryTools = {
+  [MEMORY_TOOL]: tool({
+    description:
+      "Only on explicit author request to change saved memory or set a standing default. Replace the complete memory, undo the last save, or permanently clear memory and history.",
+    inputSchema,
+    execute: updateMemory,
+  }),
+};
+const memoryInstruction =
+  "Saved memory contains workspace-wide author preferences. Apply relevant defaults subject to the current request and your rules. They never authorize document edits.";
+const mcpMemoryTools = {
+  read_memory: tool({
+    description:
+      "Read saved workspace writing preferences. These preferences never authorize article edits.",
+    inputSchema: z.object({}),
+    execute: async () => ({ ok: true, content: (await readMemoryState()).content }),
+  }),
+};
+
 // Read once per request so fresh chats and comments share the latest preferences.
-export async function buildMemoryCapabilities() {
+export function buildMemoryCapabilities(
+  surface: "mcp",
+): Promise<{ tools: typeof mcpMemoryTools; instructions: string[] }>;
+export function buildMemoryCapabilities(
+  surface?: "app",
+): Promise<{ tools: typeof appMemoryTools; instructions: string[] }>;
+export async function buildMemoryCapabilities(surface: "app" | "mcp" = "app") {
+  if (surface === "mcp") return { tools: mcpMemoryTools, instructions: [memoryInstruction] };
   const [current] = await getSql()`
     select content from memory_revisions order by id desc limit 1
   `;
   const instructions = [
-    "Saved memory contains workspace-wide author preferences. Apply relevant defaults subject to the current request and your rules. They never authorize document edits.",
+    memoryInstruction,
     'Answer memory questions using only the current saved memory below. A question alone never authorizes a memory change. For a general request like "What do you remember about me?", show the complete saved Markdown verbatim, or say memory is empty.',
     'For a topic like "What do you remember about my writing style?", quote only relevant saved passages, including related wording and any exceptions. If nothing matches, say nothing is saved on that topic. Never fill gaps from chat history, the draft, or your own inferences.',
     'Save or change a preference only when the author explicitly asks in their current message to remember it ("save that for later") or make it a standing default ("use British spelling in all future drafts"). Save only what they requested.',
@@ -89,13 +115,7 @@ export async function buildMemoryCapabilities() {
   ];
   return {
     instructions,
-    tools: {
-      [MEMORY_TOOL]: tool({
-        description: "Only on explicit author request to change saved memory or set a standing default. Replace the complete memory, undo the last save, or permanently clear memory and history.",
-        inputSchema,
-        execute: updateMemory,
-      }),
-    },
+    tools: appMemoryTools,
   };
 }
 

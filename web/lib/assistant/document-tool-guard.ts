@@ -2,13 +2,21 @@ import { z } from "zod";
 import { DocumentNotFoundError } from "@/lib/document/errors";
 import { isValidDocumentId } from "@/lib/document/storage";
 
-export const documentIdSchema = z
+export type ToolSurface = "app" | "mcp";
+
+export const appDocumentId = z
   .string()
   .trim()
   .min(1)
   .describe(
     "Target article ID (use the Active article documentId from [Request context] for the open article, or an ID from list_articles / create_article).",
   );
+
+export function documentIdFor(surface: ToolSurface) {
+  return surface === "app"
+    ? appDocumentId
+    : appDocumentId.describe("Target article ID from list_articles, search_articles, or create_article.");
+}
 
 /**
  * Validates `documentId` and converts missing/deleted-document errors into a

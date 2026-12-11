@@ -9,7 +9,7 @@ import {
   type HugoMeta,
 } from "@/lib/document/hugo-meta-schema";
 import { readDocumentForHugoExport } from "@/lib/document/storage";
-import { documentIdSchema, withValidatedDocument } from "./document-tool-guard";
+import { documentIdFor, type ToolSurface, withValidatedDocument } from "./document-tool-guard";
 
 /**
  * Tools over the article's Hugo front matter (the Hugo panel in the top bar),
@@ -47,19 +47,20 @@ async function withTitle(docId: string, run: (title: string, id: string) => Prom
   });
 }
 
-const updateHugoInputSchema = hugoMetaPatchSchema
-  .extend({
-    documentId: documentIdSchema,
-  })
-  .refine(
-    (input) => {
-      const { documentId: _documentId, ...patch } = input;
-      return Object.keys(patch).length > 0;
-    },
-    { message: "Pass at least one Hugo metadata field to update." },
-  );
+export function buildHugoCapabilities(surface: ToolSurface = "app") {
+  const documentIdSchema = documentIdFor(surface);
+  const updateHugoInputSchema = hugoMetaPatchSchema
+    .extend({
+      documentId: documentIdSchema,
+    })
+    .refine(
+      (input) => {
+        const { documentId: _documentId, ...patch } = input;
+        return Object.keys(patch).length > 0;
+      },
+      { message: "Pass at least one Hugo metadata field to update." },
+    );
 
-export function buildHugoCapabilities() {
   const tools = {
     read_hugo_metadata: tool({
       description:

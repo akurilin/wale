@@ -73,7 +73,8 @@ export async function prepareAssistantCall(
     throw new DocumentNotFoundError(request.document.id);
   }
   const documentCapabilities = request.document
-    ? buildDocumentCapabilities(request.document, {
+    ? buildDocumentCapabilities({
+        surface: "app", document: request.document,
         reviewMode: request.reviewMode === true,
       })
     : undefined;

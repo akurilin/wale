@@ -2,7 +2,7 @@ import { tool } from "ai";
 import { z } from "zod";
 import { readChecklist, updateChecklist } from "@/lib/document/checklist";
 import type { ArticleTask } from "@/lib/document/envelope";
-import { documentIdSchema, withValidatedDocument } from "./document-tool-guard";
+import { documentIdFor, type ToolSurface, withValidatedDocument } from "./document-tool-guard";
 
 /**
  * Tools over the article checklist (the to-do list in the top bar). Each
@@ -19,12 +19,6 @@ const taskText = z
   .min(1)
   .max(MAX_TASK_LENGTH)
   .describe("The whole task in one line. Tasks have no separate notes field.");
-
-const taskId = z
-  .string()
-  .trim()
-  .min(1)
-  .describe("Task id from read_checklist (or from a Checklist task request context).");
 
 const CHECKLIST_TOOLS_INSTRUCTIONS = [
   "Each article has a checklist (the user may call it a to-do list or tasks). Use read_checklist to see it, add_checklist_tasks to add tasks, update_checklist_task to rename a task or mark it done or not done, and delete_checklist_task to remove one. Always pass the target article's `documentId`.",
@@ -63,11 +57,21 @@ function missing(id: string) {
   return `No checklist task with id ${JSON.stringify(id)}. Call read_checklist for current ids.`;
 }
 
-export function buildChecklistCapabilities() {
+export function buildChecklistCapabilities(surface: ToolSurface = "app") {
+  const documentIdSchema = documentIdFor(surface);
+  const taskId = z
+    .string()
+    .trim()
+    .min(1)
+    .describe(
+      surface === "mcp"
+        ? "Task id from read_checklist."
+        : "Task id from read_checklist (or from a Checklist task request context).",
+    );
+
   const tools = {
     read_checklist: tool({
-      description:
-        "Read an article's checklist: every task's id, text and done state, in order.",
+      description: "Read an article's checklist: every task's id, text and done state, in order.",
       inputSchema: z.object({ documentId: documentIdSchema }),
       execute: async ({ documentId }) =>
         withValidatedDocument(documentId, async (id) => ({

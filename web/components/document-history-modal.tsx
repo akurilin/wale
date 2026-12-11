@@ -13,6 +13,7 @@ import { cn } from "@/lib/utils";
 const REASON_LABELS: Record<RevisionReason, string> = {
   autosave: "Autosave",
   shrink: "Before large change",
+  external: "Before external edit",
   assistant: "Before AI edit",
   restore: "Before restore",
   conflict: "Conflict snapshot",

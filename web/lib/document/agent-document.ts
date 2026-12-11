@@ -1780,7 +1780,7 @@ export type ArticleSearchResultItem = {
   title: string;
   hugoSlug: string | null;
   modifiedAt: string;
-  isCurrent: boolean;
+  isCurrent?: boolean;
   deleted?: true;
   deletedAt?: string;
   titleMatch: boolean;
@@ -2025,7 +2025,7 @@ export async function searchDocumentsForAssistant({
         title: record.title,
         hugoSlug: record.hugoSlug,
         modifiedAt: record.modifiedAt,
-        isCurrent: record.id === activeDocumentId,
+        ...(activeDocumentId && { isCurrent: record.id === activeDocumentId }),
         ...(record.deletedAt
           ? { deleted: true as const, deletedAt: record.deletedAt }
           : {}),
@@ -2147,6 +2147,7 @@ export async function readDocumentForAssistant(
 export async function editDocument(
   documentId: string,
   input: EditDocumentInput,
+  revisionReason: "assistant" | "external" = "assistant",
 ): Promise<EditDocumentResult> {
   const lockIds = new Set<string>([documentId]);
   const crossDocMoveSourceIds = new Set<string>();
@@ -2169,7 +2170,7 @@ export async function editDocument(
 
   return withLockedDocuments<EditDocumentResult>(
     [...lockIds],
-    { revisionReason: "assistant" },
+    { revisionReason },
     async ({ docs, tx }) => {
       const targetEntry = docs.get(documentId)!;
       const currentRevision = getRevision(targetEntry.doc);

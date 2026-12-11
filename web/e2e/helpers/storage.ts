@@ -67,5 +67,5 @@ export async function readStoredDocumentMeta(id: string): Promise<DocumentMeta> 
 export async function resetTestDatabase(): Promise<void> {
   await assertTestDatabase();
   const sql = getSql();
-  await sql`truncate documents, memory_revisions, app_settings, assets, asset_blobs, api_token cascade`;
+  await sql`truncate documents, memory_revisions, app_settings, assets, asset_blobs, api_token, mcp_oauth_clients cascade`;
 }

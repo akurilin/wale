@@ -2,6 +2,7 @@ import { type NextRequest, NextResponse } from "next/server";
 import {
   API_TOKEN_PATH_RE,
   getAppUrl,
+  getAppOrigin,
   getSessionCookieName,
   isAllowedMutationOrigin,
   readBearerApiToken,
@@ -9,8 +10,14 @@ import {
   verifySessionToken,
 } from "@/lib/auth/session";
 
+import { AUTH_METADATA, MCP_PATH, REGISTER_PATH, RESOURCE_METADATA, REVOKE_PATH, TOKEN_PATH, AUTHORIZE_PATH } from "@/lib/mcp/protocol";
+
+const PUBLIC_OAUTH_POSTS = new Set([REGISTER_PATH, TOKEN_PATH, REVOKE_PATH]);
 const GONE = 410;
 const PUBLIC_PATHS = new Set([
+  AUTH_METADATA,
+  RESOURCE_METADATA,
+  RESOURCE_METADATA + MCP_PATH,
   "/login",
   "/api/health",
   "/api/version",
@@ -51,6 +58,15 @@ function isApiTokenRead(request: NextRequest): boolean {
  */
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+
+  // MCP authenticates its own bearer. Public OAuth clients may POST without a browser Origin.
+  if (pathname === MCP_PATH || (request.method === "POST" && PUBLIC_OAUTH_POSTS.has(pathname))) {
+    const origin = request.headers.get("origin");
+    if (origin !== null && origin !== getAppOrigin()) {
+      return NextResponse.json({ error: "Forbidden origin." }, { status: 403, headers: { "Cache-Control": "no-store" } });
+    }
+    return NextResponse.next();
+  }
 
   // Only bearer-only handlers can bypass the Origin check for CLI writes.
   const tokenWrite =
@@ -112,6 +128,10 @@ export function proxy(request: NextRequest) {
   }
 
   const response = NextResponse.next();
+  if (pathname === AUTHORIZE_PATH) {
+    response.headers.set("content-security-policy", "frame-ancestors 'none'");
+    response.headers.set("referrer-policy", "same-origin");
+  }
   // Keep `no-transform` on SSE chat streams so compression middleware and
   // reverse proxies do not buffer streamed assistant tokens. Let immutable
   // owner asset responses manage their own `private, max-age=..., immutable`

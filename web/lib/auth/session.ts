@@ -429,7 +429,7 @@ export function verifySessionToken(
 }
 
 const SAFE_NEXT_PATH_RE =
-  /^\/(?:settings|d\/[A-Za-z0-9_-]{4,64}(?:\/feedback)?)?$/;
+  /^\/(?:settings|oauth\/authorize|d\/[A-Za-z0-9_-]{4,64}(?:\/feedback)?)?$/;
 
 /**
  * Restricts post-login redirect targets to protected same-origin app routes

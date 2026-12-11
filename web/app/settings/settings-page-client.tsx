@@ -24,6 +24,7 @@ import {
 } from "@/lib/assistant/model-ids";
 import { type AppSettings, DEFAULT_APP_SETTINGS } from "@/lib/settings/types";
 import { cn } from "@/lib/utils";
+import { McpConnectionsSection } from "./mcp-connections-section";
 import { ApiTokenSection } from "./api-token-section";
 import { MemorySection } from "./memory-section";
 import { SkillsSection } from "./skills-section";
@@ -562,6 +563,7 @@ export function SettingsPageClient({
             onSettingsSaved={(nextSettings) => setSettings(nextSettings)}
           />
 
+          <McpConnectionsSection url={`${appUrl}/api/mcp`} />
           <ApiTokenSection initialApiToken={initialApiToken} appUrl={appUrl} />
         </div>
       </main>

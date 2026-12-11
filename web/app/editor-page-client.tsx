@@ -293,7 +293,7 @@ function EditorPageClientInner({
   }, [commentsOpen, compact, leftOpen, pageWidth, persistLayout, rightOpen]);
 
   // "Send to assistant" on a checklist task: show the chat and send the task.
-  // Cleared once the assistant has sent it.
+  // Cleared once the assistant has sent (or discarded) it.
   const [assistantPrompt, setAssistantPrompt] = useState<AssistantPrompt | null>(null);
   const handleAssistantPromptSent = useCallback((promptId: string) => {
     setAssistantPrompt((current) => (current?.id === promptId ? null : current));
@@ -1473,7 +1473,7 @@ function EditorPageClientInner({
         onClose={checklist.autosave}
         onOpen={() => setPanel(null)}
         onSendToAssistant={sendTaskToAssistant}
-        assistantBusy={assistantRunning}
+        assistantBusy={assistantRunning || assistantPrompt !== null}
       />
 
       </>}

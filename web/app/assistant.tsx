@@ -43,9 +43,9 @@ import {
 } from "@/lib/settings/types";
 
 /**
- * A message another part of the editor hands to the assistant to send right
- * away, e.g. a checklist task's "Send to assistant". `id` makes each request
- * distinct so sending the same task twice sends twice.
+ * A message another part of the editor hands to the assistant to send on the
+ * user's behalf, e.g. a checklist task's "Send to assistant". `id` makes each
+ * request distinct so sending the same task twice sends twice.
  */
 export type AssistantPrompt = {
   id: string;
@@ -75,7 +75,7 @@ const AssistantSession = ({
   initialSession,
   initialComposerText,
   queuedPrompt,
-  onPromptSent,
+  onClaimPrompt,
   selectionText,
   modelId,
   modelTier,
@@ -99,9 +99,16 @@ const AssistantSession = ({
   docId: string;
   initialSession: PersistedChatSession;
   initialComposerText?: string;
-  /** Sent once as a user message; dropped if this tab is mid-reply. */
+  /**
+   * Sent once as a user message; if this tab is mid-reply, queued until the
+   * thread becomes idle and sent then.
+   */
   queuedPrompt?: AssistantPrompt;
-  onPromptSent: (promptId: string) => void;
+  /**
+   * Synchronously claims `promptId` before sending; returns `false` if the
+   * prompt was already sent or dismissed (e.g. tab cleared or closed).
+   */
+  onClaimPrompt: (sessionId: string, promptId: string) => boolean;
   selectionText?: string;
   modelId: string;
   modelTier: AssistantModelTier;
@@ -258,19 +265,52 @@ const AssistantSession = ({
   }, [initialComposerText, runtime]);
 
   // Send a prompt handed over from elsewhere in the editor (see AssistantPrompt).
+  // If this tab is mid-reply (or still binding), wait until it becomes idle
+  // rather than dropping the prompt.
   const sentPromptIdRef = useRef<string | null>(null);
+  const onClaimPromptRef = useRef(onClaimPrompt);
+  onClaimPromptRef.current = onClaimPrompt;
   useEffect(() => {
     if (!queuedPrompt || sentPromptIdRef.current === queuedPrompt.id) return;
-    sentPromptIdRef.current = queuedPrompt.id;
-    if (!runtime.thread.getState().isRunning) {
+
+    const trySend = (): boolean => {
+      if (sentPromptIdRef.current === queuedPrompt.id) return true;
+      const state = runtime.thread.getState();
+      if (state.isRunning || state.isLoading) return false;
+      if (!onClaimPromptRef.current(sessionId, queuedPrompt.id)) {
+        sentPromptIdRef.current = queuedPrompt.id;
+        return true;
+      }
+      sentPromptIdRef.current = queuedPrompt.id;
       nextRunChecklistTaskIdRef.current = queuedPrompt.checklistTaskId;
       runtime.thread.append({
         role: "user",
         content: [{ type: "text", text: queuedPrompt.text }],
       });
+      return true;
+    };
+
+    if (trySend()) return;
+
+    let active = true;
+    const unsubscribe = runtime.thread.subscribe(() => {
+      if (!active) return;
+      if (trySend()) {
+        active = false;
+        unsubscribe();
+      }
+    });
+    // Re-check once after subscribing in case the thread became idle between
+    // the initial check and registering the listener.
+    if (trySend()) {
+      active = false;
+      unsubscribe();
     }
-    onPromptSent(queuedPrompt.id);
-  }, [onPromptSent, queuedPrompt, runtime]);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [queuedPrompt, runtime, sessionId]);
 
   return (
     <div
@@ -342,8 +382,10 @@ export const Assistant = ({
   usageIndicator?: ReactNode;
   /**
    * Message to send on the user's behalf in the active tab (see
-   * AssistantPrompt). Callers send only while the assistant is idle; the
-   * owner clears it in `onPromptSent` so a remounted tab never resends it.
+   * AssistantPrompt). Bound to the tab that was active when it arrived; if
+   * that tab is mid-reply, it waits until the tab becomes idle rather than
+   * dropping the prompt (and is discarded if that tab is cleared or closed).
+   * The owner clears it in `onPromptSent` so a remounted tab never resends it.
    */
   prompt?: AssistantPrompt | null;
   onPromptSent: (promptId: string) => void;
@@ -359,6 +401,26 @@ export const Assistant = ({
   const draftsBySessionIdRef = useRef<Map<string, string>>(new Map());
   const onAssistantRunningChangeRef = useRef(onAssistantRunningChange);
   onAssistantRunningChangeRef.current = onAssistantRunningChange;
+  const onPromptSentRef = useRef(onPromptSent);
+  onPromptSentRef.current = onPromptSent;
+
+  // Track prompt IDs already sent or dismissed so a prompt is never sent twice
+  // or re-bound to a different or remounted session.
+  const consumedPromptIdsRef = useRef<Set<string>>(new Set());
+  const [promptBinding, setPromptBinding] = useState<{
+    promptId: string;
+    sessionId: string;
+  } | null>(null);
+  const promptBindingRef = useRef<{
+    promptId: string;
+    sessionId: string;
+  } | null>(null);
+  promptBindingRef.current = promptBinding;
+  // Keep a background tab mounted across the microtask between calling
+  // `runtime.thread.append` and `useChat` reporting `isRunning: true`.
+  const [launchingPromptSessionId, setLaunchingPromptSessionId] = useState<
+    string | null
+  >(null);
 
   const {
     sessionsState,
@@ -402,6 +464,74 @@ export const Assistant = ({
 
   const activeModelId = getModelIdForTier(modelTier, settings);
   const activeThread = getActiveChatThread(sessionsState);
+  const promptRef = useRef(prompt);
+  promptRef.current = prompt;
+  const activeThreadIdRef = useRef(activeThread.id);
+  activeThreadIdRef.current = activeThread.id;
+
+  // Bind each new prompt to the session that was active when it arrived, or
+  // clear the binding once the prompt is gone or its target session disappears.
+  useEffect(() => {
+    if (!prompt || consumedPromptIdsRef.current.has(prompt.id)) {
+      if (promptBindingRef.current !== null) {
+        promptBindingRef.current = null;
+        setPromptBinding(null);
+      }
+      return;
+    }
+
+    const existing = promptBindingRef.current;
+    if (existing?.promptId === prompt.id) {
+      if (!sessionsState.sessions.some((t) => t.id === existing.sessionId)) {
+        consumedPromptIdsRef.current.add(prompt.id);
+        promptBindingRef.current = null;
+        setPromptBinding(null);
+        onPromptSentRef.current(prompt.id);
+      }
+      return;
+    }
+
+    const next = { promptId: prompt.id, sessionId: activeThread.id };
+    promptBindingRef.current = next;
+    setPromptBinding(next);
+  }, [activeThread.id, prompt, sessionsState.sessions]);
+
+  const handleClaimPrompt = useCallback(
+    (sessionId: string, promptId: string): boolean => {
+      if (consumedPromptIdsRef.current.has(promptId)) return false;
+      consumedPromptIdsRef.current.add(promptId);
+      if (promptBindingRef.current?.promptId === promptId) {
+        promptBindingRef.current = null;
+        setPromptBinding(null);
+      }
+      setLaunchingPromptSessionId(sessionId);
+      onPromptSentRef.current(promptId);
+      return true;
+    },
+    [],
+  );
+
+  const dismissPromptForSession = useCallback((sessionId: string) => {
+    setLaunchingPromptSessionId((cur) => (cur === sessionId ? null : cur));
+    const current = promptBindingRef.current;
+    if (current?.sessionId === sessionId) {
+      consumedPromptIdsRef.current.add(current.promptId);
+      promptBindingRef.current = null;
+      setPromptBinding(null);
+      onPromptSentRef.current(current.promptId);
+      return;
+    }
+    const unbound = promptRef.current;
+    if (
+      !current &&
+      unbound &&
+      sessionId === activeThreadIdRef.current &&
+      !consumedPromptIdsRef.current.has(unbound.id)
+    ) {
+      consumedPromptIdsRef.current.add(unbound.id);
+      onPromptSentRef.current(unbound.id);
+    }
+  }, []);
 
   const handleModelTierChange = useCallback(
     (tier: AssistantModelTier) => {
@@ -451,6 +581,9 @@ export const Assistant = ({
   const runningSessionIdsRef = useRef<Set<string>>(new Set());
   const handleRunningChange = useCallback(
     (sessionId: string, running: boolean) => {
+      if (running) {
+        setLaunchingPromptSessionId((cur) => (cur === sessionId ? null : cur));
+      }
       const prev = runningSessionIdsRef.current;
       if (prev.has(sessionId) === running) return;
       const next = new Set(prev);
@@ -484,6 +617,7 @@ export const Assistant = ({
 
   const handleCloseSession = useCallback(
     (sessionId: string) => {
+      dismissPromptForSession(sessionId);
       const runtime = runtimesByIdRef.current.get(sessionId);
       try {
         if (runtime?.thread.getState().isRunning) {
@@ -499,11 +633,18 @@ export const Assistant = ({
       handleRunningChange(sessionId, false);
       closeSession(sessionId);
     },
-    [activeThread.id, captureDraft, closeSession, handleRunningChange],
+    [
+      activeThread.id,
+      captureDraft,
+      closeSession,
+      dismissPromptForSession,
+      handleRunningChange,
+    ],
   );
 
   const handleResetActiveSession = useCallback(async () => {
     const targetId = activeThread.id;
+    dismissPromptForSession(targetId);
     const draftText = captureDraft(targetId);
     const runtime = runtimesByIdRef.current.get(targetId);
     try {
@@ -516,17 +657,32 @@ export const Assistant = ({
     draftsBySessionIdRef.current.set(targetId, draftText);
     handleRunningChange(targetId, false);
     await clearSession(targetId);
-  }, [activeThread.id, captureDraft, clearSession, handleRunningChange]);
+  }, [
+    activeThread.id,
+    captureDraft,
+    clearSession,
+    dismissPromptForSession,
+    handleRunningChange,
+  ]);
 
   const presenting = !!useContext(WalkthroughContext)?.active;
   const canResetActive =
     activeThread.session.messages.length > 0 ||
     runningSessionIds.has(activeThread.id);
 
-  // Keep the active tab plus any background streaming tabs mounted concurrently.
+  const activePromptSessionId =
+    prompt && promptBinding?.promptId === prompt.id
+      ? promptBinding.sessionId
+      : null;
+
+  // Keep the active tab, any background streaming tabs, and any tab holding
+  // or launching a queued prompt mounted concurrently.
   const mountedThreads = sessionsState.sessions.filter(
     (thread) =>
-      thread.id === activeThread.id || runningSessionIds.has(thread.id),
+      thread.id === activeThread.id ||
+      runningSessionIds.has(thread.id) ||
+      thread.id === activePromptSessionId ||
+      thread.id === launchingPromptSessionId,
   );
 
   return (
@@ -560,8 +716,12 @@ export const Assistant = ({
             docId={docId}
             initialSession={thread.session}
             initialComposerText={draftsBySessionIdRef.current.get(thread.id)}
-            queuedPrompt={isActive ? (prompt ?? undefined) : undefined}
-            onPromptSent={onPromptSent}
+            queuedPrompt={
+              thread.id === activePromptSessionId
+                ? (prompt ?? undefined)
+                : undefined
+            }
+            onClaimPrompt={handleClaimPrompt}
             selectionText={selectionText}
             modelId={activeModelId}
             modelTier={modelTier}

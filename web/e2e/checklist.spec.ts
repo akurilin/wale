@@ -65,6 +65,18 @@ test("hands a task to the assistant, which manages the checklist with tools", as
   const chat = page.getByTestId("assistant-panel");
 
   await test.step("send a task to the assistant from the checklist", async () => {
+    let releaseFirstReply: (() => void) | undefined;
+    await page.route(
+      "**/api/chat",
+      async (route) => {
+        await new Promise<void>((resolve) => {
+          releaseFirstReply = resolve;
+        });
+        await route.continue();
+      },
+      { times: 1 },
+    );
+
     await trigger.click();
     for (const task of ["Tighten the intro", "Find a cover image"]) {
       await input.fill(task);
@@ -74,8 +86,20 @@ test("hands a task to the assistant, which manages the checklist with tools", as
     await panel.getByLabel("Send Tighten the intro to assistant").click();
     await expect(panel).toBeHidden();
     await expect(chat.locator('[data-role="user"]')).toHaveText("Tighten the intro");
+    await expect(page.getByRole("button", { name: "Stop generating" })).toBeVisible();
+
+    await trigger.click();
+    await expect(
+      panel.getByLabel("Send Find a cover image to assistant"),
+    ).toBeDisabled();
+    releaseFirstReply?.();
+
     await expect(chat.getByText("Done — I ticked that task off your checklist.")).toBeVisible();
     await expect(trigger).toHaveText("1");
+    await expect(
+      panel.getByLabel("Send Find a cover image to assistant"),
+    ).toBeEnabled();
+    await panel.getByLabel("Close checklist").click();
   });
 
   await test.step("the assistant adds and removes tasks", async () => {

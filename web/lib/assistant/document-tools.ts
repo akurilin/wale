@@ -288,20 +288,66 @@ const deleteArticleInputSchema = z.object({
   documentId: documentIdSchema,
 });
 
-const readDocumentSidebarInputSchema = z.object({
-  documentId: documentIdSchema,
-  includeDeleted: z
-    .boolean()
+const readDocumentFilterFields = {
+  blockIds: z
+    .array(z.string().trim().min(1))
+    .min(1)
     .optional()
-    .default(false)
     .describe(
-      "Defaults to false. Set true ONLY when the user explicitly asks to inspect a soft-deleted article.",
+      "Optional list of specific block IDs (e.g. from search_articles or an earlier read) to read instead of the entire document. Preserves document order and each block's original 0-based index. Cannot be combined with startIndex or limit.",
     ),
-});
+  startIndex: z
+    .number()
+    .int()
+    .min(0)
+    .optional()
+    .describe(
+      "Optional 0-based starting block index to read a contiguous slice of a long document. Cannot be combined with blockIds.",
+    ),
+  limit: z
+    .number()
+    .int()
+    .min(1)
+    .optional()
+    .describe(
+      "Optional maximum number of top-level blocks to return starting at startIndex (defaults to 0). Cannot be combined with blockIds.",
+    ),
+};
 
-const readDocumentLocalInputSchema = z.object({
-  documentId: documentIdSchema,
-});
+function hasValidReadDocumentBounds(input: {
+  blockIds?: string[];
+  startIndex?: number;
+  limit?: number;
+}) {
+  return !(
+    input.blockIds !== undefined &&
+    (input.startIndex !== undefined || input.limit !== undefined)
+  );
+}
+
+const READ_DOCUMENT_BOUNDS_ERROR =
+  "Pass either blockIds or startIndex/limit, not both.";
+
+const readDocumentSidebarInputSchema = z
+  .object({
+    documentId: documentIdSchema,
+    includeDeleted: z
+      .boolean()
+      .optional()
+      .default(false)
+      .describe(
+        "Defaults to false. Set true ONLY when the user explicitly asks to inspect a soft-deleted article.",
+      ),
+    ...readDocumentFilterFields,
+  })
+  .refine(hasValidReadDocumentBounds, { message: READ_DOCUMENT_BOUNDS_ERROR });
+
+const readDocumentLocalInputSchema = z
+  .object({
+    documentId: documentIdSchema,
+    ...readDocumentFilterFields,
+  })
+  .refine(hasValidReadDocumentBounds, { message: READ_DOCUMENT_BOUNDS_ERROR });
 
 const readCommentsInputSchema = z.object({
   documentId: documentIdSchema,
@@ -390,6 +436,7 @@ const commentIdInputSchema = z.object({
 const DOCUMENT_TOOLS_INSTRUCTIONS = [
   "Articles in the workspace are available through tools, and every article-targeted tool requires an explicit `documentId`. The currently open article's ID is provided in `[Request context]` as `Active article documentId: <id>`.",
   "Use `list_articles` to discover other articles in the workspace (active articles only by default; pass `includeDeleted: true` only when the user explicitly asks to inspect deleted articles). Use `search_articles` to full-text search across all articles—or pass `documentIds` to restrict the search to a specific subset of articles—returning ranked matching articles with block IDs and snippets. Use `read_document` with the target `documentId` before making document-specific claims (pass `includeDeleted: true` only when explicitly asked to inspect a soft-deleted article).",
+  "On long manuscripts or when you already know specific block IDs (for example from `search_articles` or an earlier read), pass `blockIds` or `startIndex`/`limit` to `read_document` instead of re-reading the entire document—bounded reads still return the full document `revision`, `totalBlocks`, and each block's original 0-based `index`. After `edit_document` succeeds, do not call `read_document` again just to verify your edit: `edit_document` already returns `updatedBlocks` and the new `revision` for any follow-up edits.",
   "Only call `edit_document`, `create_article`, `rename_article`, or `delete_article` when the user explicitly asks you to make those changes—never create, edit, rename, or delete articles speculatively when the user is just conversing, brainstorming, asking questions, or seeking feedback (offer suggestions in chat instead, or ask before applying changes if their intent is ambiguous).",
   "Extra caution with `delete_article`: only delete a specific article when the user explicitly asks to delete it (if ambiguous which article they mean, ask first). `delete_article` cannot delete the currently open article; tell the user to switch to another article or delete it from the sidebar. If `delete_article` disables active share links (`disabledShareLinkCount > 0`), mention that briefly.",
   "When splitting an article or moving/copying existing sections or embedded images across articles, prefer `create_article` followed by `edit_document` with atomic `move_blocks` or `copy_blocks` (passing the exact `blockIds` from `read_document`). That preserves embedded images (with alt text, captions, and dimensions), inline formatting, links, and lists losslessly in a single atomic transaction—and avoids re-typing prose. `move_blocks` also carries open inline margin comment threads along with the moved prose (reporting `migratedComments`), while `copy_blocks` strips comment anchors. If `create_article` starts blank, it returns `emptyBlockId` so you can delete the empty starter paragraph in the same `edit_document` call right after `move_blocks`/`copy_blocks`. If `move_blocks` reports `danglingFootnotes` or `unanchoredCommentIds`, tell the writer (or move the matching footnote definition blocks as well).",
@@ -420,9 +467,9 @@ export function buildWalkthroughReaderTool(document: AssistantDocumentHandle) {
   return {
     read_document: tool({
       description:
-        "Read the currently open document's blocks with their stable IDs, types, plain text, and hyperlinks.",
+        "Read the currently open document's full revision, totalBlocks, and blocks with their stable IDs, 0-based indices, types, plain text, and hyperlinks. Pass optional blockIds or startIndex/limit on long manuscripts to read a bounded slice.",
       inputSchema: readDocumentLocalInputSchema,
-      execute: async ({ documentId }) => {
+      execute: async ({ documentId, blockIds, startIndex, limit }) => {
         if (documentId !== document.id) {
           return {
             ok: false as const,
@@ -432,7 +479,7 @@ export function buildWalkthroughReaderTool(document: AssistantDocumentHandle) {
           };
         }
         return withValidatedDocument(documentId, (id) =>
-          readDocumentForAssistant(id),
+          readDocumentForAssistant(id, { blockIds, startIndex, limit }),
         );
       },
     }),
@@ -452,9 +499,9 @@ export function buildCommentDocumentTools(
   return {
     read_document: tool({
       description:
-        "Read the current document's blocks with their stable IDs, types (p, h1, h2, h3, blockquote, code_block, hr, etc.), plain text, and any existing hyperlinks. Pass the Active article documentId.",
+        "Read the current document's full revision, totalBlocks, and blocks with their stable IDs, 0-based indices, types (p, h1, h2, h3, blockquote, code_block, hr, etc.), plain text, and any existing hyperlinks. Pass the Active article documentId, and optionally blockIds or startIndex/limit on long manuscripts.",
       inputSchema: readDocumentLocalInputSchema,
-      execute: async ({ documentId }) => {
+      execute: async ({ documentId, blockIds, startIndex, limit }) => {
         if (documentId !== document.id) {
           return {
             ok: false as const,
@@ -464,7 +511,7 @@ export function buildCommentDocumentTools(
           };
         }
         return withValidatedDocument(documentId, (id) =>
-          readDocumentForAssistant(id),
+          readDocumentForAssistant(id, { blockIds, startIndex, limit }),
         );
       },
     }),
@@ -654,14 +701,23 @@ export function buildDocumentCapabilities(
       }),
       read_document: tool({
         description:
-          "Read an article's title, revision, and blocks with their stable IDs, types (p, h1, h2, h3, blockquote, code_block, hr, img, etc.), plain text, hyperlinks, and image metadata. Always pass the target documentId.",
+          "Read an article's title, full revision, totalBlocks, and blocks with their stable IDs, 0-based indices, types (p, h1, h2, h3, blockquote, code_block, hr, img, etc.), plain text, hyperlinks, and image metadata. Always pass the target documentId; pass optional blockIds or startIndex/limit on long manuscripts to read a bounded slice.",
         inputSchema: readDocumentSidebarInputSchema,
-        execute: async ({ documentId, includeDeleted }) =>
+        execute: async ({
+          documentId,
+          includeDeleted,
+          blockIds,
+          startIndex,
+          limit,
+        }) =>
           withValidatedDocument(documentId, async (id) => {
             const snapshot = await readDocumentForAssistant(id, {
               includeDeleted,
+              blockIds,
+              startIndex,
+              limit,
             });
-            if (id === document.id && !snapshot.deleted) {
+            if (id === document.id && !snapshot.deleted && !snapshot.truncated) {
               hasActiveSnapshot = true;
             }
             return snapshot;
@@ -833,7 +889,7 @@ export function buildDocumentCapabilities(
             return {
               ok: false,
               error:
-                "Call read_document on the currently open article in this turn before creating a walkthrough.",
+                "Call read_document on the currently open article (without blockIds/startIndex/limit) in this turn before creating a walkthrough.",
             };
           }
           // Match the editor's flattened text, including nested blockquotes.

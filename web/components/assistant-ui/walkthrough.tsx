@@ -69,8 +69,21 @@ export const WalkthroughCard: ToolCallMessagePartComponent = ({
       if (part.type !== "tool-call") continue;
       if (part.toolCallId === toolCallId) break;
       if (part.toolName !== "read_document") continue;
-      const res = part.result as { ok?: unknown; documentId?: unknown; deleted?: unknown } | undefined;
-      if (!res || res.ok === false || res.deleted === true) continue;
+      const res = part.result as
+        | {
+            ok?: unknown;
+            documentId?: unknown;
+            deleted?: unknown;
+            truncated?: unknown;
+          }
+        | undefined;
+      if (
+        !res ||
+        res.ok === false ||
+        res.deleted === true ||
+        res.truncated === true
+      )
+        continue;
       const argDocId = (part.args as { documentId?: unknown } | undefined)?.documentId;
       const targetDocId =
         typeof res.documentId === "string"

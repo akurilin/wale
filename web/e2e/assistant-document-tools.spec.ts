@@ -105,6 +105,71 @@ test.describe("Assistant Document Tools", () => {
     }).toPass({ timeout: 10_000 });
   });
 
+  test("supports bounded read_document slices by blockIds and startIndex/limit directly with edit_document", async ({
+    request,
+  }) => {
+    const doc = await seedDocument(
+      [
+        { id: "b0", type: "p", children: [{ text: "Zero opening block." }] },
+        { id: "b1", type: "p", children: [{ text: "First middle block." }] },
+        { id: "b2", type: "p", children: [{ text: "Second middle block." }] },
+        { id: "b3", type: "p", children: [{ text: "Third target block." }] },
+        { id: "b4", type: "p", children: [{ text: "Fourth closing block." }] },
+      ],
+      "Bounded Read Draft",
+    );
+
+    const send = async (id: string, text: string) => {
+      const response = await request.post("/api/chat", {
+        headers: { origin: E2E_APP_URL },
+        data: {
+          document: { id: doc.id },
+          messages: [{ id, role: "user", parts: [{ type: "text", text }] }],
+        },
+      });
+      expect(response.ok()).toBe(true);
+      return response.text();
+    };
+
+    await test.step("reads specific blockIds in document order with original indices and inserts via full revision", async () => {
+      const reply = await send(
+        "bounded-blocks",
+        'Bounded read blocks [b3, b1, missing-id] and insert after last "Inserted after third."',
+      );
+      expect(reply).toContain(
+        "BOUNDED_BLOCKS: ids=b1,b3 indices=1,3 missing=missing-id total=5 truncated=true editOk=true",
+      );
+      const stored = await readStoredDocument(doc.id);
+      expect(stored.map((block) => getNodeText(block))).toEqual([
+        "Zero opening block.",
+        "First middle block.",
+        "Second middle block.",
+        "Third target block.",
+        "Inserted after third.",
+        "Fourth closing block.",
+      ]);
+    });
+
+    await test.step("reads a startIndex/limit slice and edits it via full revision", async () => {
+      const reply = await send(
+        "bounded-range",
+        'Bounded read range 1 2 and replace "Second middle" with "Revised second"',
+      );
+      expect(reply).toContain(
+        "BOUNDED_RANGE: ids=b1,b2 indices=1,2 range=1-3 total=6 truncated=true editOk=true",
+      );
+      const stored = await readStoredDocument(doc.id);
+      expect(stored.map((block) => getNodeText(block))).toEqual([
+        "Zero opening block.",
+        "First middle block.",
+        "Revised second block.",
+        "Third target block.",
+        "Inserted after third.",
+        "Fourth closing block.",
+      ]);
+    });
+  });
+
   test("creates and reads inline margin comments through assistant tools", async ({
     page,
   }) => {

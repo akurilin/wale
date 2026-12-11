@@ -261,7 +261,11 @@ type ReadDocumentResult = {
   documentId?: string;
   title?: string;
   revision: string;
-  blocks: Array<{ id: string; type: string; text: string }>;
+  totalBlocks?: number;
+  truncated?: boolean;
+  range?: { startIndex: number; endIndex: number };
+  missingBlockIds?: string[];
+  blocks: Array<{ id: string; index?: number; type: string; text: string }>;
 };
 
 type ListArticlesResult = {
@@ -1106,6 +1110,92 @@ export function createMockAssistantModel() {
       }
 
       const activeDocId = getActiveDocumentId(prompt);
+
+      const boundedBlocksMatch = userText.match(
+        /^bounded read blocks \[([^\]]+)\] and insert after last "([^"]+)"/i,
+      );
+      if (boundedBlocksMatch) {
+        const requestedIds = boundedBlocksMatch[1]
+          .split(",")
+          .map((id) => id.trim())
+          .filter(Boolean);
+        const insertedText = boundedBlocksMatch[2];
+        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
+          prompt,
+          "read_document",
+        );
+        if (!readResult) {
+          return createToolStep("tool-read-bounded-blocks", "read_document", {
+            documentId: activeDocId,
+            blockIds: requestedIds,
+          });
+        }
+        const editResult = getToolResultSinceLastUser<{ ok: boolean; revision?: string }>(
+          prompt,
+          "edit_document",
+        );
+        if (!editResult) {
+          const lastBlock = readResult.blocks.at(-1);
+          return createToolStep("tool-edit-bounded-blocks", "edit_document", {
+            documentId: activeDocId,
+            baseRevision: readResult.revision,
+            operations: [
+              {
+                type: "insert_block",
+                index: (lastBlock?.index ?? 0) + 1,
+                blockType: "p",
+                text: insertedText,
+              },
+            ],
+          });
+        }
+        return createTextStep(
+          `BOUNDED_BLOCKS: ids=${readResult.blocks.map((b) => b.id).join(",")} indices=${readResult.blocks.map((b) => b.index).join(",")} missing=${(readResult.missingBlockIds ?? []).join(",")} total=${readResult.totalBlocks} truncated=${readResult.truncated === true} editOk=${editResult.ok}`,
+        );
+      }
+
+      const boundedRangeMatch = userText.match(
+        /^bounded read range (\d+)\s+(\d+) and replace "([^"]+)" with "([^"]+)"/i,
+      );
+      if (boundedRangeMatch) {
+        const startIndex = Number(boundedRangeMatch[1]);
+        const limit = Number(boundedRangeMatch[2]);
+        const target = boundedRangeMatch[3];
+        const replacement = boundedRangeMatch[4];
+        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
+          prompt,
+          "read_document",
+        );
+        if (!readResult) {
+          return createToolStep("tool-read-bounded-range", "read_document", {
+            documentId: activeDocId,
+            startIndex,
+            limit,
+          });
+        }
+        const editResult = getToolResultSinceLastUser<{ ok: boolean; revision?: string }>(
+          prompt,
+          "edit_document",
+        );
+        if (!editResult) {
+          const targetBlock = readResult.blocks.find((b) => b.text.includes(target));
+          return createToolStep("tool-edit-bounded-range", "edit_document", {
+            documentId: activeDocId,
+            baseRevision: readResult.revision,
+            operations: [
+              {
+                type: "replace_substring",
+                blockId: targetBlock?.id ?? "",
+                target,
+                replacement,
+              },
+            ],
+          });
+        }
+        return createTextStep(
+          `BOUNDED_RANGE: ids=${readResult.blocks.map((b) => b.id).join(",")} indices=${readResult.blocks.map((b) => b.index).join(",")} range=${readResult.range?.startIndex}-${readResult.range?.endIndex} total=${readResult.totalBlocks} truncated=${readResult.truncated === true} editOk=${editResult.ok}`,
+        );
+      }
 
       const multiArticleStep = mockMultiArticleStep(prompt, userText, activeDocId);
       if (multiArticleStep) return multiArticleStep;

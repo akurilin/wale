@@ -85,6 +85,7 @@ export type AssistantDocumentImage = {
 
 export type AssistantDocumentBlock = {
   id: string;
+  index?: number;
   type: string;
   text: string;
   listType?: string;
@@ -93,12 +94,23 @@ export type AssistantDocumentBlock = {
   image?: AssistantDocumentImage;
 };
 
+export type ReadDocumentForAssistantOptions = {
+  includeDeleted?: boolean;
+  blockIds?: readonly string[];
+  startIndex?: number;
+  limit?: number;
+};
+
 export type ReadDocumentForAssistantResult = {
   ok: true;
   documentId: string;
   title: string;
   revision: string;
+  totalBlocks: number;
   blocks: AssistantDocumentBlock[];
+  truncated?: true;
+  range?: { startIndex: number; endIndex: number };
+  missingBlockIds?: string[];
   deleted?: true;
   deletedAt?: string;
 };
@@ -254,7 +266,10 @@ function extractBlockLinks(nodes: unknown[]): AssistantDocumentLink[] {
   return links;
 }
 
-function toAssistantBlock(block: PlateBlock): AssistantDocumentBlock {
+function toAssistantBlock(
+  block: PlateBlock,
+  index?: number,
+): AssistantDocumentBlock {
   if (block.type === "img" && typeof block.assetId === "string") {
     const details = [
       block.alt?.trim() ? `alt: "${block.alt.trim()}"` : null,
@@ -262,6 +277,7 @@ function toAssistantBlock(block: PlateBlock): AssistantDocumentBlock {
     ].filter(Boolean);
     return {
       id: block.id,
+      ...(typeof index === "number" ? { index } : {}),
       type: block.type,
       text:
         details.length > 0 ? `[Image (${details.join(", ")})]` : "[Image]",
@@ -277,6 +293,7 @@ function toAssistantBlock(block: PlateBlock): AssistantDocumentBlock {
 
   const summary: AssistantDocumentBlock = {
     id: block.id,
+    ...(typeof index === "number" ? { index } : {}),
     type: block.type,
     text: getEditableBlockText(block),
   };
@@ -2038,22 +2055,85 @@ export async function searchDocumentsForAssistant({
   };
 }
 
-/** Exposes a revision token, title, and all top-level blocks with stable IDs. */
+/**
+ * Exposes the full document revision, title, total block count, and either all
+ * top-level blocks or a bounded slice (`blockIds` or `startIndex`/`limit`),
+ * preserving each block's original 0-based `index` in the document.
+ */
 export async function readDocumentForAssistant(
   documentId: string,
-  options?: { includeDeleted?: boolean },
+  options?: ReadDocumentForAssistantOptions,
 ): Promise<ReadDocumentForAssistantResult> {
+  const hasBlockIds = options?.blockIds !== undefined;
+  const hasRange =
+    options?.startIndex !== undefined || options?.limit !== undefined;
+  if (hasBlockIds && hasRange) {
+    throw new Error("Pass either blockIds or startIndex/limit, not both.");
+  }
+
   const { id, title, doc, deletedAt } = await readDocumentTitleAndValue(
     documentId,
-    options,
+    options?.includeDeleted ? { includeDeleted: true } : undefined,
   );
+
+  const revision = getRevision(doc);
+  const totalBlocks = doc.length;
+
+  let blocks: AssistantDocumentBlock[];
+  let truncated = false;
+  let range: { startIndex: number; endIndex: number } | undefined;
+  let missingBlockIds: string[] | undefined;
+
+  if (hasBlockIds) {
+    const requestedIds = [
+      ...new Set(
+        options.blockIds!.map((blockId) => blockId.trim()).filter(Boolean),
+      ),
+    ];
+    const requestedSet = new Set(requestedIds);
+    const foundIds = new Set<string>();
+    blocks = [];
+    for (let index = 0; index < doc.length; index++) {
+      const block = doc[index];
+      if (requestedSet.has(block.id)) {
+        foundIds.add(block.id);
+        blocks.push(toAssistantBlock(block, index));
+      }
+    }
+    const missing = requestedIds.filter((blockId) => !foundIds.has(blockId));
+    if (missing.length > 0) {
+      missingBlockIds = missing;
+    }
+    truncated = blocks.length < totalBlocks;
+  } else if (hasRange) {
+    const rawStart = Number.isFinite(options?.startIndex)
+      ? options!.startIndex!
+      : 0;
+    const start = Math.min(Math.max(0, Math.trunc(rawStart)), totalBlocks);
+    const end =
+      options?.limit !== undefined && Number.isFinite(options.limit)
+        ? Math.min(totalBlocks, start + Math.max(1, Math.trunc(options.limit)))
+        : totalBlocks;
+    blocks = [];
+    for (let index = start; index < end; index++) {
+      blocks.push(toAssistantBlock(doc[index], index));
+    }
+    range = { startIndex: start, endIndex: end };
+    truncated = blocks.length < totalBlocks;
+  } else {
+    blocks = doc.map((block, index) => toAssistantBlock(block, index));
+  }
 
   return {
     ok: true,
     documentId: id,
     title,
-    revision: getRevision(doc),
-    blocks: doc.map(toAssistantBlock),
+    revision,
+    totalBlocks,
+    blocks,
+    ...(truncated ? { truncated: true as const } : {}),
+    ...(range ? { range } : {}),
+    ...(missingBlockIds ? { missingBlockIds } : {}),
     ...(deletedAt ? { deleted: true as const, deletedAt } : {}),
   };
 }
@@ -2218,8 +2298,10 @@ export async function editDocument(
           title: targetEntry.title,
           revision: getRevision(normalizedTarget),
           updatedBlocks: [...touchedIds].flatMap((id) => {
-            const block = findBlock(normalizedTarget, id);
-            return block ? [toAssistantBlock(block)] : [];
+            const index = normalizedTarget.findIndex((block) => block.id === id);
+            return index >= 0
+              ? [toAssistantBlock(normalizedTarget[index], index)]
+              : [];
           }),
           ...(affectedDocumentIds.length > 1 ? { affectedDocumentIds } : {}),
           ...(migratedComments.length > 0 ? { migratedComments } : {}),

@@ -85,6 +85,9 @@ test.describe("Personal API token", () => {
         expect((await asAgent(firstToken, "/api/settings")).status()).toBe(
           UNAUTHORIZED,
         );
+        expect((await asAgent(firstToken, "/api/memory")).status()).toBe(
+          UNAUTHORIZED,
+        );
 
         await page.reload();
         await expect(page.getByTestId("api-token-last-used")).toContainText(

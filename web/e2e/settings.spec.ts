@@ -1,4 +1,5 @@
 import { expect, test } from "./helpers/test";
+import { E2E_APP_URL } from "./global-setup";
 import {
   DEFAULT_DEEP_MODEL_ID,
   DEFAULT_FAST_MODEL_ID,
@@ -139,5 +140,110 @@ test.describe("Assistant Model Tiers & Settings", () => {
     await expect.poll(() => sentRequests.length).toBe(2);
     expect(sentRequests[1]?.model).toBe("deepseek/deepseek-v4.1-flash");
     expect(sentRequests[1]?.modelTier).toBe("fast");
+  });
+
+  test("edits, persists, undoes, enforces UTF-8 byte limit, and clears Assistant Memory", async ({
+    page,
+    request,
+  }) => {
+    const firstMemory = "- Use British spelling\n- Keep paragraphs punchy";
+    const secondMemory = "- Prefer Oxford commas\n- Avoid em-dashes";
+    const firstBytes = Buffer.byteLength(firstMemory, "utf8");
+
+    const textarea = page.getByTestId("memory-textarea");
+    const byteCount = page.getByTestId("memory-byte-count");
+    const saveBtn = page.getByTestId("memory-save");
+    const undoBtn = page.getByTestId("memory-undo");
+    const clearBtn = page.getByTestId("memory-clear");
+    const status = page.getByTestId("memory-status");
+
+    await test.step("starts empty and saves first revision", async () => {
+      await page.goto("/settings");
+      await expect(textarea).toHaveValue("");
+      await expect(byteCount).toHaveText("0 / 4,096 bytes");
+      await expect(saveBtn).toBeDisabled();
+      await expect(undoBtn).toBeDisabled();
+      await expect(clearBtn).toBeDisabled();
+
+      await textarea.fill(firstMemory);
+      await expect(byteCount).toHaveText(`${firstBytes} / 4,096 bytes`);
+      await expect(saveBtn).toBeEnabled();
+
+      await saveBtn.click();
+      await expect(status).toHaveText("Saved");
+      await expect(saveBtn).toBeDisabled();
+      await expect(undoBtn).toBeEnabled();
+      await expect(clearBtn).toBeEnabled();
+    });
+
+    await test.step("persists across reload and enforces the 4,096 UTF-8 byte limit", async () => {
+      await page.reload();
+      await expect(textarea).toHaveValue(firstMemory);
+      await expect(undoBtn).toBeEnabled();
+
+      // 2,049 2-byte UTF-8 characters = 4,098 bytes (> 4,096 byte cap).
+      const overLimit = "é".repeat(2049);
+      await textarea.fill(overLimit);
+      await expect(byteCount).toContainText("4,098 / 4,096 bytes");
+      await expect(byteCount).toContainText("over limit");
+      await expect(textarea).toHaveAttribute("aria-invalid", "true");
+      await expect(saveBtn).toBeDisabled();
+
+      const overLimitRes = await request.put("/api/memory", {
+        headers: { origin: E2E_APP_URL },
+        data: { action: "replace", content: overLimit },
+      });
+      expect(overLimitRes.status()).toBe(400);
+      const overLimitBody = await overLimitRes.json();
+      expect(overLimitBody.ok).toBe(false);
+      expect(overLimitBody.memory.content).toBe(firstMemory);
+    });
+
+    await test.step("saves a second revision and undoes back to the first", async () => {
+      await textarea.fill(secondMemory);
+      await expect(saveBtn).toBeEnabled();
+      await saveBtn.click();
+      await expect(status).toHaveText("Saved");
+
+      await undoBtn.click();
+      await expect(textarea).toHaveValue(firstMemory);
+      await expect(status).toContainText("Restored");
+
+      await page.reload();
+      await expect(textarea).toHaveValue(firstMemory);
+      await expect(undoBtn).toBeEnabled();
+    });
+
+    await test.step("permanently clears memory and history after inline confirmation", async () => {
+      await clearBtn.click();
+      const banner = page.getByTestId("memory-clear-confirm-banner");
+      await expect(banner).toBeVisible();
+      await expect(banner).toContainText("undo history");
+
+      await page.getByTestId("memory-clear-cancel").click();
+      await expect(banner).toBeHidden();
+      await expect(textarea).toHaveValue(firstMemory);
+
+      await clearBtn.click();
+      await page.getByTestId("memory-clear-confirm").click();
+      await expect(banner).toBeHidden();
+      await expect(textarea).toHaveValue("");
+      await expect(byteCount).toHaveText("0 / 4,096 bytes");
+      await expect(undoBtn).toBeDisabled();
+      await expect(clearBtn).toBeDisabled();
+
+      await page.reload();
+      await expect(textarea).toHaveValue("");
+      await expect(undoBtn).toBeDisabled();
+
+      const getRes = await request.get("/api/memory");
+      expect(getRes.status()).toBe(200);
+      expect(getRes.headers()["cache-control"]).toContain("no-store");
+      expect(await getRes.json()).toEqual({
+        content: "",
+        canUndo: false,
+        maxBytes: 4096,
+      });
+    });
   });
 });

@@ -41,6 +41,7 @@ test.describe("Authentication Gate", () => {
         `/api/document?id=${doc.id}`,
         `/api/document/revisions?id=${doc.id}`,
         "/api/export",
+        "/api/memory",
         "/api/models",
         "/api/settings",
       ]) {

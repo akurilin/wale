@@ -1,3 +1,4 @@
+import { readMemoryState } from "@/lib/assistant/memory";
 import { listToolCapableModels } from "@/lib/assistant/model-catalog";
 import { readApiToken } from "@/lib/auth/api-token";
 import { requirePageAuth } from "@/lib/auth/server";
@@ -36,11 +37,13 @@ export default async function SettingsPage({
     settingsPath({ from: fromDocId }),
   );
 
-  const [initialSettings, initialModels, initialApiToken] = await Promise.all([
-    readAppSettings(),
-    listToolCapableModels().catch(() => []),
-    readApiToken(),
-  ]);
+  const [initialSettings, initialModels, initialApiToken, initialMemory] =
+    await Promise.all([
+      readAppSettings(),
+      listToolCapableModels().catch(() => []),
+      readApiToken(),
+      readMemoryState(),
+    ]);
 
   const backHref = fromDocId
     ? docPath(fromDocId)
@@ -51,6 +54,7 @@ export default async function SettingsPage({
       initialSettings={initialSettings}
       initialModels={initialModels}
       initialApiToken={initialApiToken}
+      initialMemory={initialMemory}
       appUrl={getAppUrl()}
       backHref={backHref}
     />

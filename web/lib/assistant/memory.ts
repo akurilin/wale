@@ -2,16 +2,33 @@ import { tool, type UIMessageChunk } from "ai";
 import { z } from "zod";
 import { getSql } from "@/lib/db/client";
 
-const MEMORY_BYTES = 4 * 1024;
+export const MEMORY_BYTES = 4 * 1024;
 const REVISION_LIMIT = 10;
 const MEMORY_TOOL = "update_memory";
+
+export type MemoryState = {
+  content: string;
+  canUndo: boolean;
+  maxBytes: number;
+};
 
 const inputSchema = z.object({
   action: z.enum(["replace", "undo", "clear"]),
   content: z.string().optional().describe("Complete Markdown for replace only."),
 });
 
-async function updateMemory(
+export async function readMemoryState(): Promise<MemoryState> {
+  const [latest, previous] = await getSql()`
+    select content from memory_revisions order by id desc limit 2
+  `;
+  return {
+    content: latest?.content ?? "",
+    canUndo: previous !== undefined,
+    maxBytes: MEMORY_BYTES,
+  };
+}
+
+export async function updateMemory(
   { action, content }: z.infer<typeof inputSchema>,
   options?: { abortSignal?: AbortSignal },
 ) {

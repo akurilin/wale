@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { WaleLogo } from "@/components/wale-logo";
 import type { ApiTokenInfo } from "@/lib/auth/api-token";
+import type { MemoryState } from "@/lib/assistant/memory";
 import type { CatalogModel } from "@/lib/assistant/model-catalog";
 import {
   DEFAULT_DEEP_MODEL_ID,
@@ -23,6 +24,7 @@ import {
 import { type AppSettings, DEFAULT_APP_SETTINGS } from "@/lib/settings/types";
 import { cn } from "@/lib/utils";
 import { ApiTokenSection } from "./api-token-section";
+import { MemorySection } from "./memory-section";
 
 function formatPriceAmount(usdPerMillion: number): string {
   if (usdPerMillion === 0) return "Free";
@@ -285,12 +287,14 @@ export function SettingsPageClient({
   initialSettings,
   initialModels,
   initialApiToken,
+  initialMemory,
   appUrl,
   backHref,
 }: {
   initialSettings: AppSettings;
   initialModels: CatalogModel[];
   initialApiToken: ApiTokenInfo | null;
+  initialMemory: MemoryState;
   appUrl: string;
   backHref: string;
 }) {
@@ -493,6 +497,8 @@ export function SettingsPageClient({
               )}
             </div>
           </section>
+
+          <MemorySection initialMemory={initialMemory} />
 
           <ApiTokenSection initialApiToken={initialApiToken} appUrl={appUrl} />
         </div>

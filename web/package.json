@@ -23,6 +23,7 @@
     "@assistant-ui/react-ai-sdk": "^1.4.25",
     "@assistant-ui/react-markdown": "^0.14.26",
     "@base-ui/react": "^1.9.0",
+    "@modelcontextprotocol/server": "^2.5.0",
     "@openrouter/ai-sdk-provider": "^3.1.0",
     "@platejs/basic-nodes": "^53.0.0",
     "@platejs/comment": "^53.0.0",
@@ -50,6 +51,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "^2.5.0",
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4.3.5",
     "@types/node": "^20.19.43",

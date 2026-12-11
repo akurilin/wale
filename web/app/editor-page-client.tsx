@@ -1439,8 +1439,9 @@ function EditorPageClientInner({
           className="flex items-center justify-center gap-3 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive"
         >
           <span>
-            This article was deleted in another tab. Your text is still visible below if you want to copy it.
+            This article was deleted. Your text is still visible below if you want to copy it.
           </span>
+          <button type="button" onClick={() => window.location.reload()} className="underline underline-offset-2 hover:opacity-80">Reload</button>
           <button
             type="button"
             onClick={() => void handleSelectDoc(null)}

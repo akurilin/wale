@@ -4,18 +4,17 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { KEEPALIVE_BODY_LIMIT_BYTES, SessionExpiredError } from "./api";
 import type { Checklist } from "./envelope";
 import type { SaveStatus } from "./use-document-sync";
+import { useRefreshOnFocus } from "./use-refresh-on-focus";
 
 const UNAUTHORIZED = 401;
 const EMPTY_CHECKLIST: Checklist = { tasks: [] };
 
-export function useChecklist(
-  docId: string,
-  initial = EMPTY_CHECKLIST,
-) {
+export function useChecklist(docId: string, initial = EMPTY_CHECKLIST) {
   const [value, setValue] = useState(initial);
   const [status, setStatus] = useState<SaveStatus>("saved");
   const saved = useRef(initial);
   const latest = useRef(initial);
+  const generation = useRef(0);
   const saving = useRef<Promise<void> | null>(null);
 
   // Serialize edits and send only changed rows. A quick series of checkmarks
@@ -81,6 +80,7 @@ export function useChecklist(
   }, [autosave]);
 
   function update(next: Checklist) {
+    generation.current++;
     latest.current = next;
     setValue(next);
     autosave();
@@ -92,18 +92,25 @@ export function useChecklist(
    * flight, their newer local copy wins and is saved on top.
    */
   const refresh = useCallback(async () => {
-    await save().catch(() => {});
-    const before = latest.current;
+    const request = ++generation.current;
+    try {
+      await save();
+    } catch {
+      return;
+    }
     const params = new URLSearchParams({ id: docId });
     const response = await fetch(`/api/document/checklist?${params}`, {
       cache: "no-store",
     });
-    if (!response.ok || latest.current !== before) return;
+    if (!response.ok) return;
     const { checklist } = (await response.json()) as { checklist: Checklist };
+    if (request !== generation.current || latest.current !== saved.current) return;
     latest.current = checklist;
     saved.current = checklist;
     setValue(checklist);
   }, [docId, save]);
+
+  useRefreshOnFocus(refresh);
 
   return { value, update, save, autosave, refresh, status };
 }

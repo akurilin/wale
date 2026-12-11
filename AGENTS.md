@@ -4,8 +4,9 @@ Wale is a web-based document editor — a reimagining of Kale (an Electron markd
 
 ### Testing
 
-- don't bother with unit tests and integration tests
-- only implement a few solid high-leverag e2e smoke tests to validate you didn't break core flows
+- don't bother with unit tests or integration tests
+- permanent e2e tests are strictly for **core user journeys** — not for proving individual bug fixes, internal invariants, or niche corner cases. It is completely fine (and preferred) to ship a bug fix without adding a permanent test, as long as you verify it works and the existing smoke suite stays green
+- only add or extend a permanent e2e spec when introducing a new core flow or when an existing core flow wasn't covered at all
 - Import `test` and `expect` from `./helpers/test` in e2e specs so uncaught browser errors fail the test across all tabs and reviewer contexts.
 - never let Playwright open its HTML report (`localhost:9323`) in the default browser — keep `open: "never"` in `playwright.config.ts` and/or pass `--reporter=list`
 - never run manual testing against deployed/official production versions of the product — always test locally or against isolated temporary storage so you never pollute or accidentally delete real user content
@@ -20,7 +21,7 @@ Wale is a web-based document editor — a reimagining of Kale (an Electron markd
 
 1. **Build:** `make build` (typecheck + production build).
 2. **Run the closest tests:** `cd web && npx playwright test e2e/<area>.spec.ts` (e.g. `comments`, `editor`, `share-links`). Playwright boots its own server on a free port against the isolated `wale_test` database, with a minted session cookie and the deterministic `mock-document-edit` assistant model, so it never touches real content or a live LLM.
-3. **Look at the UI when you changed it:** write a throwaway `web/e2e/scratch-<topic>.spec.ts` (gitignored; the one exception to the `/tmp/` rule, because Playwright only runs specs under `e2e/`). Seed data with `e2e/helpers/storage.ts`, drive the flow, `await page.screenshot({ path: "/tmp/wale/verify/<name>.png" })`, then open the PNG and check it. Delete the scratch spec when you're done. Don't sign in to `make dev` with a real account to test.
+3. **Verify your change directly (UI or bug repro):** when you changed UI or fixed a bug not covered by an existing smoke test, write a throwaway `web/e2e/scratch-<topic>.spec.ts` (gitignored; the one exception to the `/tmp/` rule, because Playwright only runs specs under `e2e/`). Seed data with `e2e/helpers/storage.ts`, drive the repro/flow, and for UI changes take a screenshot (`await page.screenshot({ path: "/tmp/wale/verify/<name>.png" })`) and inspect the PNG. **Delete the scratch spec once verified** — don't promote one-off repros into the permanent suite. Don't sign in to `make dev` with a real account to test.
 4. **Full suite before you commit/push:** `make test` (property tests, then all e2e).
 5. **On failure:** read the `list` output, then the failure artifacts under `/tmp/wale/<workspace-hash>/test-results/<test>/`: `test-failed-1.png`, `error-context.md` (page snapshot), and `trace.zip`. In CI they're in the `playwright-report` artifact.
 6. **Escalate:** if the same check still fails after three honest fix attempts, stop and report to the user with the failing output instead of loosening the test.

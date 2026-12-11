@@ -11,7 +11,9 @@ import {
 import {
   ElementApi,
   KEYS,
+  RangeApi,
   TextApi,
+  type RangeRef,
   type TElement,
   type TRange,
   type TText,
@@ -83,60 +85,81 @@ export function getCommentText(editor: PlateEditor, commentId: string): string {
 }
 
 /**
- * Applies a transient draft comment highlight WITHOUT recording an undo step,
- * so canceling a draft leaves the editor's Cmd+Z stack completely untouched.
+ * UI-only Slate decoration flag (intentionally outside the `comment_` mark
+ * namespace) that tells `CommentLeaf` to paint the active draft highlight
+ * without mutating `editor.children` or persisting anything to Postgres.
  */
-export function applyDraftCommentMark(
-  editor: PlateEditor,
-  range: TRange,
-): void {
-  const draftKey = getDraftCommentKey();
-  editor.tf.withoutSaving(() => {
-    editor.tf.setNodes(
-      { [KEYS.comment]: true, [draftKey]: true },
-      { at: range, match: TextApi.isText, split: true },
-    );
-  });
+export const DRAFT_COMMENT_DECORATION_KEY = "waleDraftCommentDecoration";
+
+const draftRangeRefs = new WeakMap<object, RangeRef>();
+
+function safeRedecorate(editor: PlateEditor): void {
+  try {
+    editor.api.redecorate();
+  } catch {
+    // Editor may not be mounted yet or already torn down
+  }
 }
 
-/** Removes any transient `comment_draft` highlight without recording history. */
-export function clearDraftCommentMark(editor: PlateEditor): void {
-  const draftKey = getDraftCommentKey();
-  const draftNodes = [
-    ...editor.api.nodes({
-      at: [],
-      match: (n) =>
-        TextApi.isText(n) &&
-        Boolean((n as Record<string, unknown>)[draftKey]),
-    }),
-  ];
-
-  if (draftNodes.length === 0) return;
-
-  editor.tf.withoutSaving(() => {
-    editor.tf.withoutNormalizing(() => {
-      for (const [node, path] of draftNodes) {
-        const hasRealComments = getCommentCount(node as TText) > 0;
-        const keysToUnset = hasRealComments
-          ? [draftKey]
-          : [KEYS.comment, draftKey];
-        editor.tf.unsetNodes(keysToUnset, { at: path });
-      }
-    });
-  });
+function isPointValidInEditor(
+  editor: PlateEditor,
+  point: { path: number[]; offset: number },
+): boolean {
+  const entry = editor.api.node(point.path);
+  if (!entry || !TextApi.isText(entry[0])) return false;
+  return point.offset >= 0 && point.offset <= entry[0].text.length;
 }
 
 /**
- * Converts the transient draft highlight into a real, undoable `comment_<id>`
- * mark in one atomic history batch. Pressing Cmd+Z removes the mark cleanly.
+ * Registers or clears the live `RangeRef` backing the transient draft comment
+ * decoration and triggers a redecorate without touching document state.
+ */
+export function setDraftCommentRangeRef(
+  editor: PlateEditor,
+  rangeRef: RangeRef | null,
+): void {
+  if (rangeRef) {
+    draftRangeRefs.set(editor, rangeRef);
+  } else if (!draftRangeRefs.delete(editor)) {
+    // Nothing was registered; avoid calling redecorate() on initial mount
+    // before Plate's EditorMethodsEffect has wired it up.
+    return;
+  }
+  safeRedecorate(editor);
+}
+
+/** Returns whether this editor currently tracks a live draft comment `RangeRef`. */
+export function hasDraftCommentRangeRef(editor: object): boolean {
+  return draftRangeRefs.has(editor);
+}
+
+/**
+ * Returns the current forward, non-collapsed `TRange` for the active draft
+ * comment (tracked via Slate's `RangeRef`), or `null` if none / collapsed /
+ * invalidated by a whole-document replacement.
+ */
+export function getDraftCommentRange(editor: PlateEditor): TRange | null {
+  const current = draftRangeRefs.get(editor)?.current ?? null;
+  if (!current || RangeApi.isCollapsed(current)) return null;
+  const [anchor, focus] = RangeApi.edges(current);
+  if (
+    !isPointValidInEditor(editor, anchor) ||
+    !isPointValidInEditor(editor, focus)
+  ) {
+    return null;
+  }
+  return { anchor, focus };
+}
+
+/**
+ * Applies a real, undoable `comment_<id>` mark in one atomic history batch.
+ * Pressing Cmd+Z removes the mark cleanly.
  */
 export function commitCommentMark(
   editor: PlateEditor,
   range: TRange,
   commentId: string,
 ): void {
-  clearDraftCommentMark(editor);
-
   const commentKey = getCommentKey(commentId);
   editor.tf.withoutMerging(() => {
     editor.tf.setNodes(

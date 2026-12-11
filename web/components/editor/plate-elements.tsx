@@ -18,6 +18,7 @@ import {
   useFocused,
   useSelected,
 } from "platejs/react";
+import { DRAFT_COMMENT_DECORATION_KEY } from "@/lib/document/comment-editor-ops";
 import { getFootnotes, isFootnoteParagraph } from "@/lib/document/footnotes";
 import { useArticleLink } from "../document-list";
 import { cn } from "@/lib/utils";
@@ -218,7 +219,7 @@ export function CommentLeaf(props: PlateLeafProps) {
 
   const leaf = props.leaf as TText & Record<string, unknown>;
   const draftKey = getDraftCommentKey();
-  const isDraft = Boolean(leaf[draftKey]);
+  const isDraft = leaf[DRAFT_COMMENT_DECORATION_KEY] === true;
 
   const commentIds = getCommentKeys(leaf)
     .filter((key) => key !== draftKey && leaf[key] === true)

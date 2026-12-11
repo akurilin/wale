@@ -12,7 +12,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { useRouter } from "next/navigation";
-import type { TRange, Value } from "platejs";
+import { RangeApi, type TRange, type Value } from "platejs";
 import { ArticleChecklist } from "@/components/article-checklist";
 import type { ArticleTask, Checklist, DocumentMeta } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
@@ -87,13 +87,14 @@ import {
   type ReviewSession,
 } from "@/lib/document/review-hunks";
 import {
-  applyDraftCommentMark,
-  clearDraftCommentMark,
   commitCommentMark,
   getActiveCommentIds,
   getCommentText,
+  getDraftCommentRange,
+  hasDraftCommentRangeRef,
   removeCommentMark,
   replaceCommentedRange,
+  setDraftCommentRangeRef,
 } from "@/lib/document/comment-editor-ops";
 import type { CommentAction, CommentEdit, DocumentComment } from "@/lib/document/comments";
 import {
@@ -131,7 +132,8 @@ function subscribeToWidth(update: () => void) {
 }
 
 type DraftCommentState = {
-  range: TRange;
+  id: number;
+  initialRange: TRange;
   quotedText: string;
 };
 
@@ -333,6 +335,7 @@ function EditorPageClientInner({
   );
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [hoveredCommentId, setHoveredCommentId] = useState<string | null>(null);
+  const draftIdRef = useRef(0);
   const [draftComment, setDraftComment] = useState<DraftCommentState | null>(
     null,
   );
@@ -346,8 +349,21 @@ function EditorPageClientInner({
     onSelectionTextChange: setSelectionText,
   });
 
-  useEffect(() => {
+  useIsomorphicLayoutEffect(() => {
     setBlurredSelectionSuppressed(editor, draftComment !== null);
+    if (!draftComment) {
+      setDraftCommentRangeRef(editor, null);
+      return;
+    }
+    const rangeRef = editor.api.rangeRef(draftComment.initialRange, {
+      affinity: "inward",
+    });
+    setDraftCommentRangeRef(editor, rangeRef);
+    setLayoutVersion((v) => v + 1);
+    return () => {
+      rangeRef.unref();
+      setDraftCommentRangeRef(editor, null);
+    };
   }, [draftComment, editor]);
 
   const refreshComments = useCallback(async () => {
@@ -650,6 +666,12 @@ function EditorPageClientInner({
         }
         return nextAnchorIds;
       });
+      if (hasDraftCommentRangeRef(editor)) {
+        const liveRange = getDraftCommentRange(editor);
+        if (!liveRange || !editor.api.string(liveRange).trim()) {
+          setDraftComment(null);
+        }
+      }
       setLayoutVersion((v) => v + 1);
     },
     [editor, handleChange, schedulePassageRecheck],
@@ -800,21 +822,24 @@ function EditorPageClientInner({
     const quotedText = editor.api.string(editor.selection).trim();
     if (!quotedText) return;
 
-    const range: TRange = {
-      anchor: { ...editor.selection.anchor },
-      focus: { ...editor.selection.focus },
+    const [start, end] = RangeApi.edges(editor.selection);
+    const initialRange: TRange = {
+      anchor: { ...start },
+      focus: { ...end },
     };
 
-    const anchorBlock = editor.children[range.anchor.path[0]] as
+    const anchorBlock = editor.children[initialRange.anchor.path[0]] as
       | { id?: string }
       | undefined;
     captureScrollAnchor(
       typeof anchorBlock?.id === "string" ? anchorBlock.id : undefined,
     );
 
-    clearDraftCommentMark(editor);
-    applyDraftCommentMark(editor, range);
-    setDraftComment({ range, quotedText });
+    setDraftComment({
+      id: ++draftIdRef.current,
+      initialRange,
+      quotedText,
+    });
     if (compact) {
       setPanel("comments");
     } else if (!commentsOpen) {
@@ -844,7 +869,6 @@ function EditorPageClientInner({
     persistLayout({ leftOpen, rightOpen, commentsOpen: next, pageWidth });
     if (!next) {
       if (draftComment) {
-        clearDraftCommentMark(editor);
         setDraftComment(null);
       }
       setActiveCommentId(null);
@@ -856,7 +880,6 @@ function EditorPageClientInner({
     commentsOpen,
     compact,
     draftComment,
-    editor,
     leftOpen,
     pageWidth,
     persistLayout,
@@ -867,11 +890,10 @@ function EditorPageClientInner({
 
   const cancelDraftComment = useCallback(() => {
     captureScrollAnchor();
-    clearDraftCommentMark(editor);
     setPanel(null);
     setDraftComment(null);
     setLayoutVersion((v) => v + 1);
-  }, [captureScrollAnchor, editor]);
+  }, [captureScrollAnchor]);
 
   const askWaleInComment = useCallback(
     async (commentId: string, pendingText?: string) => {
@@ -975,16 +997,22 @@ function EditorPageClientInner({
   const submitDraftComment = useCallback(
     async (message: string, askWale: boolean) => {
       if (!draftComment) return;
+      const liveRange = getDraftCommentRange(editor);
+      const quotedText = liveRange ? editor.api.string(liveRange).trim() : "";
+      if (!liveRange || !quotedText) {
+        setDraftComment(null);
+        return;
+      }
 
       const id = `c_${crypto.randomUUID()}`;
-      commitCommentMark(editor, draftComment.range, id);
+      commitCommentMark(editor, liveRange, id);
       setActiveAnchorIds(getActiveCommentIds(editor.children));
       const now = new Date().toISOString();
       setPendingNotes((prev) => [...prev, {
         id,
         documentId: docId,
         status: "open",
-        quotedText: draftComment.quotedText,
+        quotedText,
         messages: [{ id, role: "user", content: message, createdAt: now }],
         createdAt: now,
         updatedAt: now,
@@ -997,7 +1025,7 @@ function EditorPageClientInner({
           comment: {
             type: "create",
             id,
-            quotedText: draftComment.quotedText,
+            quotedText,
             initialMessage: message,
           },
         });

@@ -49,8 +49,13 @@ import {
   type TElement,
   type TText,
 } from "platejs";
+import type { PlateEditor } from "platejs/react";
 import { createPlatePlugin, ParagraphPlugin } from "platejs/react";
 import { extractImageFilesFromDataTransfer } from "@/lib/assets/client";
+import {
+  DRAFT_COMMENT_DECORATION_KEY,
+  getDraftCommentRange,
+} from "@/lib/document/comment-editor-ops";
 import {
   extractStandaloneUrl,
   getLinkAbove,
@@ -90,7 +95,26 @@ import {
  * - Typing at the *trailing or leading outer edge* of a commented phrase strips
  *   the comment mark so new prose typed after/before it doesn't stay yellow.
  */
-const WaleCommentPlugin = CommentPlugin.withComponent(CommentLeaf).overrideEditor(
+const WaleCommentPlugin = CommentPlugin.withComponent(CommentLeaf)
+  .extend({
+    decorate: ({ editor, entry: [, path] }) => {
+      if (path.length !== 1) return [];
+      const draftRange = getDraftCommentRange(editor as unknown as PlateEditor);
+      if (!draftRange) return [];
+      const blockRange = editor.api.range(path);
+      if (!blockRange) return [];
+      const intersection = RangeApi.intersection(draftRange, blockRange);
+      if (!intersection || RangeApi.isCollapsed(intersection)) return [];
+      return [
+        {
+          ...intersection,
+          [KEYS.comment]: true,
+          [DRAFT_COMMENT_DECORATION_KEY]: true,
+        },
+      ];
+    },
+  })
+  .overrideEditor(
   ({ editor, tf: { insertText } }) => ({
     transforms: {
       insertText(text, options) {

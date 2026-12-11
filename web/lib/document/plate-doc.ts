@@ -148,11 +148,102 @@ export function isValidPlateDocumentInput(raw: unknown): raw is Value {
   });
 }
 
+const DRAFT_COMMENT_KEY = "comment_draft";
+
+function hasRealCommentKey(leaf: Record<string, unknown>): boolean {
+  return Object.entries(leaf).some(
+    ([key, value]) =>
+      key.startsWith("comment_") && key !== DRAFT_COMMENT_KEY && value === true,
+  );
+}
+
+function haveIdenticalLeafMarks(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+): boolean {
+  const keysA = Object.keys(a).filter((k) => k !== "text" && a[k] !== undefined);
+  const keysB = Object.keys(b).filter((k) => k !== "text" && b[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  return keysA.every((k) => Object.is(a[k], b[k]));
+}
+
+function stripDraftCommentMarksInChildren(
+  children: Array<PlateLeaf | TElement>,
+): { children: Array<PlateLeaf | TElement>; changed: boolean } {
+  let changed = false;
+  let strippedHere = false;
+  const cleaned: Array<PlateLeaf | TElement> = [];
+
+  for (const child of children) {
+    if (isTextLeaf(child)) {
+      const record = child as Record<string, unknown>;
+      if (Object.prototype.hasOwnProperty.call(record, DRAFT_COMMENT_KEY)) {
+        changed = true;
+        strippedHere = true;
+        const nextLeaf: Record<string, unknown> = { ...record };
+        delete nextLeaf[DRAFT_COMMENT_KEY];
+        if (!hasRealCommentKey(nextLeaf)) {
+          delete nextLeaf.comment;
+        }
+        cleaned.push(nextLeaf as PlateLeaf);
+      } else {
+        cleaned.push(child);
+      }
+    } else if (
+      child &&
+      typeof child === "object" &&
+      "children" in child &&
+      Array.isArray(child.children)
+    ) {
+      const inner = stripDraftCommentMarksInChildren(
+        child.children as Array<PlateLeaf | TElement>,
+      );
+      if (inner.changed) {
+        changed = true;
+        cleaned.push({ ...child, children: inner.children } as TElement);
+      } else {
+        cleaned.push(child);
+      }
+    } else {
+      cleaned.push(child);
+    }
+  }
+
+  if (!changed) return { children, changed: false };
+  if (!strippedHere) return { children: cleaned, changed: true };
+
+  // Coalesce adjacent text siblings split by a removed draft mark only when
+  // every remaining non-text property matches identically.
+  const merged: Array<PlateLeaf | TElement> = [];
+  for (const node of cleaned) {
+    const prev = merged.at(-1);
+    if (
+      prev &&
+      isTextLeaf(prev) &&
+      isTextLeaf(node) &&
+      haveIdenticalLeafMarks(
+        prev as Record<string, unknown>,
+        node as Record<string, unknown>,
+      )
+    ) {
+      merged[merged.length - 1] = {
+        ...prev,
+        text: `${prev.text}${node.text}`,
+      };
+    } else {
+      merged.push(node);
+    }
+  }
+
+  return { children: merged, changed: true };
+}
+
 /**
  * Ensures every top-level block has a non-empty `id` and valid `children`.
  * Preserves existing IDs so references remain stable across saves, and derives
  * deterministic fallback IDs when missing so read-only normalization is
- * idempotent across polls.
+ * idempotent across polls. Also strips any transient `comment_draft` marks so
+ * legacy affected rows heal on read and drafts can never be persisted.
  */
 export function ensureBlockIds(value: Value): PlateValue {
   if (!Array.isArray(value) || value.length === 0) {
@@ -165,10 +256,12 @@ export function ensureBlockIds(value: Value): PlateValue {
         ? block.id
         : deterministicBlockId(`block:${index}:${JSON.stringify(block)}`);
 
-    const children =
+    const rawChildren =
       Array.isArray(block.children) && block.children.length > 0
-        ? block.children
+        ? (block.children as Array<PlateLeaf | TElement>)
         : [{ text: "" }];
+
+    const { children } = stripDraftCommentMarksInChildren(rawChildren);
 
     return {
       ...block,

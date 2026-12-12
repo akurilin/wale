@@ -13,7 +13,7 @@ import {
 import { getSql } from "@/lib/db/client";
 import { DocumentNotFoundError } from "@/lib/document/errors";
 import { normalizeDocument, type PlateValue } from "@/lib/document/plate-doc";
-import { documentExists } from "@/lib/document/storage";
+import { documentExists, type DbTransaction } from "@/lib/document/storage";
 import {
   buildSanitizedSnapshotDoc,
   getShareSnapshotRevision,
@@ -1671,11 +1671,65 @@ export type ReviewerMutationErrorCode =
   | "validation_error"
   | "owner_replied";
 
-/**
- * Appends a reviewer reply to their own isolated thread under consistent
- * `share_links` (FOR SHARE) -> `reviewer_copies` (FOR SHARE) -> `feedback_comments` (FOR UPDATE) locks.
- * Automatically reopens a resolved thread so the owner sees the follow-up.
- */
+const NOT_FOUND = 404;
+
+// Lock in the same order for every mutation of an existing reviewer thread.
+// Only the first comment needs the separate snapshot-freezing path.
+async function lockReviewerComment(
+  tx: DbTransaction,
+  shareLinkId: string,
+  reviewerId: string,
+  commentId: string,
+) {
+  const [activeLink] = await tx<{ id: string }[]>`
+    select sl.id
+    from share_links sl
+    join documents d on d.id = sl.document_id
+    where sl.id = ${shareLinkId}
+      and sl.revoked_at is null
+      and d.deleted_at is null
+    for share of sl
+  `;
+  if (!activeLink) {
+    return {
+      ok: false,
+      status: NOT_FOUND,
+      code: "link_unavailable",
+      error: "This share link is no longer available.",
+    } as const;
+  }
+
+  const notFound = {
+    ok: false,
+    status: NOT_FOUND,
+    code: "comment_not_found",
+    error: "Comment not found.",
+  } as const;
+  const [copy] = await tx<{ id: string; reviewer_name: string }[]>`
+    select id, reviewer_name
+    from reviewer_copies
+    where share_link_id = ${shareLinkId}
+      and reviewer_id = ${reviewerId}
+    for share
+  `;
+  if (!copy) return notFound;
+
+  const [comment] = await tx<Pick<FeedbackRow, "messages">[]>`
+    select messages
+    from feedback_comments
+    where id = ${commentId}
+      and reviewer_copy_id = ${copy.id}
+      and author_id = ${reviewerId}
+      and status <> 'deleted'
+    for update
+  `;
+  if (!comment) return notFound;
+
+  const messages = Array.isArray(comment.messages) ? comment.messages : [];
+  return { ok: true, messages, reviewerName: copy.reviewer_name } as const;
+}
+
+/** A reply reopens a resolved thread so the author sees the follow-up. */
 export async function replyToReviewerComment({
   shareLinkId,
   commentId,
@@ -1701,62 +1755,10 @@ export async function replyToReviewerComment({
   }
 
   return getSql().begin(async (tx) => {
-    const [activeLink] = await tx<{ id: string }[]>`
-      select sl.id
-      from share_links sl
-      join documents d on d.id = sl.document_id
-      where sl.id = ${shareLinkId}
-        and sl.revoked_at is null
-        and d.deleted_at is null
-      for share of sl
-    `;
-    if (!activeLink) {
-      return {
-        ok: false,
-        status: 404,
-        code: "link_unavailable",
-        error: "This share link is no longer available.",
-      };
-    }
-
-    const [copy] = await tx<{ id: string; reviewer_name: string }[]>`
-      select id, reviewer_name
-      from reviewer_copies
-      where share_link_id = ${shareLinkId}
-        and reviewer_id = ${reviewerId}
-      for share
-    `;
-    if (!copy) {
-      return {
-        ok: false,
-        status: 404,
-        code: "comment_not_found",
-        error: "Comment not found.",
-      };
-    }
-
-    const [existing] = await tx<FeedbackRow[]>`
-      select id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
-      from feedback_comments
-      where id = ${commentId}
-        and reviewer_copy_id = ${copy.id}
-        and author_id = ${reviewerId}
-        and status <> 'deleted'
-      for update
-    `;
-    if (!existing) {
-      return {
-        ok: false,
-        status: 404,
-        code: "comment_not_found",
-        error: "Comment not found.",
-      };
-    }
-
-    const currentMessages = Array.isArray(existing.messages)
-      ? existing.messages
-      : [];
-    if (currentMessages.length >= MAX_MESSAGES_PER_THREAD) {
+    const thread = await lockReviewerComment(tx, shareLinkId, reviewerId, commentId);
+    if (!thread.ok) return thread;
+    const { messages, reviewerName } = thread;
+    if (messages.length >= MAX_MESSAGES_PER_THREAD) {
       return {
         ok: false,
         status: 400,
@@ -1766,11 +1768,11 @@ export async function replyToReviewerComment({
     }
 
     const nextMessages: FeedbackMessage[] = [
-      ...currentMessages,
+      ...messages,
       {
         id: generateFeedbackMessageId(),
         authorType: "reviewer",
-        authorName: copy.reviewer_name,
+        authorName: reviewerName,
         content: trimmed,
         createdAt: new Date().toISOString(),
       },
@@ -1778,7 +1780,7 @@ export async function replyToReviewerComment({
 
     const [updated] = await tx<FeedbackRow[]>`
       update feedback_comments
-      set status = 'open', messages = ${tx.json(nextMessages as never)}, author_name = ${copy.reviewer_name}, updated_at = now()
+      set status = 'open', messages = ${tx.json(nextMessages as never)}, author_name = ${reviewerName}, updated_at = now()
       where id = ${commentId}
       returning id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
     `;
@@ -1818,64 +1820,12 @@ export async function editReviewerMessage({
   }
 
   return getSql().begin(async (tx) => {
-    const [activeLink] = await tx<{ id: string }[]>`
-      select sl.id
-      from share_links sl
-      join documents d on d.id = sl.document_id
-      where sl.id = ${shareLinkId}
-        and sl.revoked_at is null
-        and d.deleted_at is null
-      for share of sl
-    `;
-    if (!activeLink) {
-      return {
-        ok: false,
-        status: 404,
-        code: "link_unavailable",
-        error: "This share link is no longer available.",
-      };
-    }
-
-    const [copy] = await tx<{ id: string }[]>`
-      select id
-      from reviewer_copies
-      where share_link_id = ${shareLinkId}
-        and reviewer_id = ${reviewerId}
-      for share
-    `;
-    if (!copy) {
-      return {
-        ok: false,
-        status: 404,
-        code: "comment_not_found",
-        error: "Comment not found.",
-      };
-    }
-
-    const [existing] = await tx<FeedbackRow[]>`
-      select id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
-      from feedback_comments
-      where id = ${commentId}
-        and reviewer_copy_id = ${copy.id}
-        and author_id = ${reviewerId}
-        and status <> 'deleted'
-      for update
-    `;
-    if (!existing) {
-      return {
-        ok: false,
-        status: 404,
-        code: "comment_not_found",
-        error: "Comment not found.",
-      };
-    }
-
-    const currentMessages = Array.isArray(existing.messages)
-      ? existing.messages
-      : [];
+    const thread = await lockReviewerComment(tx, shareLinkId, reviewerId, commentId);
+    if (!thread.ok) return thread;
+    const { messages } = thread;
     let found = false;
     const now = new Date().toISOString();
-    const nextMessages = currentMessages.map((m) => {
+    const nextMessages = messages.map((m) => {
       if (m.id === messageId && m.authorType === "reviewer") {
         found = true;
         return { ...m, content: trimmed, editedAt: now };
@@ -1886,7 +1836,7 @@ export async function editReviewerMessage({
     if (!found) {
       return {
         ok: false,
-        status: 404,
+        status: NOT_FOUND,
         code: "comment_not_found",
         error: "Message not found.",
       };
@@ -1906,11 +1856,7 @@ export async function editReviewerMessage({
   });
 }
 
-/**
- * Deletes the reviewer's own thread ONLY when no owner reply exists, verified
- * atomically under `share_links` (FOR SHARE) -> `reviewer_copies` (FOR SHARE) ->
- * `feedback_comments` (FOR UPDATE). The reviewer's copy stays locked.
- */
+/** Removing an unanswered thread leaves the reviewer's snapshot locked. */
 export async function deleteReviewerComment({
   shareLinkId,
   commentId,
@@ -1924,59 +1870,9 @@ export async function deleteReviewerComment({
   | { ok: false; status: 404 | 409; code: ReviewerMutationErrorCode; error: string }
 > {
   return getSql().begin(async (tx) => {
-    const [activeLink] = await tx<{ id: string }[]>`
-      select sl.id
-      from share_links sl
-      join documents d on d.id = sl.document_id
-      where sl.id = ${shareLinkId}
-        and sl.revoked_at is null
-        and d.deleted_at is null
-      for share of sl
-    `;
-    if (!activeLink) {
-      return {
-        ok: false,
-        status: 404,
-        code: "link_unavailable",
-        error: "This share link is no longer available.",
-      };
-    }
-
-    const [copy] = await tx<{ id: string }[]>`
-      select id
-      from reviewer_copies
-      where share_link_id = ${shareLinkId}
-        and reviewer_id = ${reviewerId}
-      for share
-    `;
-    if (!copy) {
-      return {
-        ok: false,
-        status: 404,
-        code: "comment_not_found",
-        error: "Comment not found.",
-      };
-    }
-
-    const [existing] = await tx<FeedbackRow[]>`
-      select id, share_link_id, reviewer_copy_id, document_id, status, author_id, author_name, anchor, messages, created_at, updated_at
-      from feedback_comments
-      where id = ${commentId}
-        and reviewer_copy_id = ${copy.id}
-        and author_id = ${reviewerId}
-        and status <> 'deleted'
-      for update
-    `;
-    if (!existing) {
-      return {
-        ok: false,
-        status: 404,
-        code: "comment_not_found",
-        error: "Comment not found.",
-      };
-    }
-
-    const messages = Array.isArray(existing.messages) ? existing.messages : [];
+    const thread = await lockReviewerComment(tx, shareLinkId, reviewerId, commentId);
+    if (!thread.ok) return thread;
+    const { messages } = thread;
     if (messages.some((m) => m.authorType === "owner")) {
       return {
         ok: false,

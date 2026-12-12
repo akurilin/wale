@@ -328,16 +328,13 @@ async function loadColumn<K extends "doc" | "meta" | "messages">(
   return row[column];
 }
 
-/** Creates a new document with a random ID and freeform title. */
-export async function createDocument({
-  id = generateDocumentId(),
-  title,
-  content,
-}: {
+type NewDocument = {
   id?: string;
   title?: string;
   content?: unknown;
-} = {}): Promise<DocumentSummary> {
+};
+
+async function insertDocument({ id = generateDocumentId(), title, content }: NewDocument) {
   const sql = getSql();
   const doc = content ? normalizeDocument(content) : createEmptyDocument();
   const cleanTitle = normalizeTitle(title);
@@ -347,39 +344,17 @@ export async function createDocument({
     values (${id}, ${cleanTitle}, ${sql.json(doc as never)})
     returning id, title
   `;
-  return row;
+  return { summary: row, doc };
 }
 
-/** Creates a new document and returns its normalized value, revision, and summary. */
-export async function createDocumentWithRevision({
-  id = generateDocumentId(),
-  title,
-  content,
-}: {
-  id?: string;
-  title?: string;
-  content?: unknown;
-} = {}): Promise<{
-  id: string;
-  title: string;
-  doc: PlateValue;
-  revision: string;
-}> {
-  const sql = getSql();
-  const doc = content ? normalizeDocument(content) : createEmptyDocument();
-  const cleanTitle = normalizeTitle(title);
+export async function createDocument(input: NewDocument = {}): Promise<DocumentSummary> {
+  const { summary } = await insertDocument(input);
+  return summary;
+}
 
-  const [row] = await sql<DocumentSummary[]>`
-    insert into documents (id, title, doc)
-    values (${id}, ${cleanTitle}, ${sql.json(doc as never)})
-    returning id, title
-  `;
-  return {
-    id: row.id,
-    title: row.title,
-    doc,
-    revision: getDocumentRevision(doc),
-  };
+export async function createDocumentWithRevision(input: NewDocument = {}) {
+  const { summary, doc } = await insertDocument(input);
+  return { ...summary, doc, revision: getDocumentRevision(doc) };
 }
 
 /** Checks whether a document exists. */
@@ -563,14 +538,7 @@ export async function writeDocument(
 
 export type DbTransaction = TransactionSql;
 
-/**
- * Executes `fn` inside a Postgres transaction holding a `FOR UPDATE` row lock
- * on the document, serializing concurrent mutations (such as parallel assistant
- * `add_comment` or `edit_document` tool calls) so they never overwrite each
- * other. If `fn` returns `nextDoc`, the previous state is snapshotted into
- * `document_revisions` when warranted and the normalized value is persisted
- * inside the same transaction.
- */
+/** Keep single-document callers simple while sharing the revision and save rules. */
 export async function withLockedDocument<T>(
   id: string,
   options: { revisionReason?: RevisionReason },
@@ -580,38 +548,10 @@ export async function withLockedDocument<T>(
     tx: DbTransaction;
   }) => Promise<{ nextDoc?: PlateValue; result: T }>,
 ): Promise<T> {
-  const revisionReason = options.revisionReason ?? "autosave";
-  return getSql().begin(async (tx) => {
-    const [row] = await tx<Pick<DocumentRow, "title" | "doc">[]>`
-      select title, doc from documents
-      where id = ${id} and deleted_at is null
-      for update
-    `;
-    if (!row) throw new DocumentNotFoundError(id);
-
-    const doc = normalizeDocument(row.doc);
-    const { nextDoc, result } = await fn({ doc, title: row.title, tx });
-
-    if (nextDoc) {
-      const normalized = normalizeDocument(nextDoc);
-      // Re-saving the same content shouldn't change sidebar order.
-      if (canonicalJsonString(doc) === canonicalJsonString(normalized)) return result;
-      await maybeRecordRevision(tx, {
-        documentId: id,
-        title: row.title,
-        previousDoc: doc,
-        nextDoc: normalized,
-        reason: revisionReason,
-      });
-      await tx`
-        update documents
-        set doc = ${tx.json(normalized as never)}, updated_at = now(),
-            content_modified_at = now()
-        where id = ${id} and deleted_at is null
-      `;
-    }
-
-    return result;
+  return withLockedDocuments<T>([id], options, async ({ docs, tx }) => {
+    const { doc, title } = docs.get(id)!;
+    const { nextDoc, result } = await fn({ doc, title, tx });
+    return { result, updates: nextDoc ? new Map([[id, nextDoc]]) : undefined };
   });
 }
 
@@ -663,6 +603,7 @@ export async function withLockedDocuments<T>(
         if (!nextDoc) continue;
         const entry = docs.get(id)!;
         const normalized = normalizeDocument(nextDoc);
+        // Re-saving unchanged prose shouldn't reorder the sidebar.
         if (canonicalJsonString(entry.doc) === canonicalJsonString(normalized)) {
           continue;
         }

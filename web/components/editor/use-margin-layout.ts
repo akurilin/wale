@@ -12,7 +12,7 @@ import {
 const CARD_GAP = 12;
 const DEFAULT_CARD_HEIGHT = 120;
 
-export type MarginLayoutEntry = {
+type MarginLayoutEntry = {
   id: string;
   idealY: number;
   height: number;
@@ -23,7 +23,7 @@ export type MarginLayoutEntry = {
  * Keeps bubbles in document order, pins the active bubble directly beside its
  * anchor, and glides neighboring bubbles out of the way cleanly.
  */
-export function resolveVerticalLayout(
+function resolveVerticalLayout(
   entries: MarginLayoutEntry[],
   activeId: string | null,
 ): Record<string, number> {
@@ -160,6 +160,7 @@ export function useMarginLayout({
     return () => cancelAnimationFrame(raf);
   }, [recomputePositions, layoutVersion]);
 
+  // Animate only after the first position paints so new cards never slide in from the top.
   useEffect(() => {
     const currentIds = new Set(Object.keys(positions));
     const hasStale = Array.from(animatedIds).some((id) => !currentIds.has(id));
@@ -247,6 +248,5 @@ export function useMarginLayout({
     animatedIds,
     cardRefs,
     setCardRef,
-    recomputePositions,
   };
 }

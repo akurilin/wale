@@ -2,7 +2,6 @@
 
 import {
   memo,
-  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -26,9 +25,7 @@ import type { DocumentComment } from "@/lib/document/comments";
 import { useSheetKeyboard } from "@/components/use-sheet-keyboard";
 import { cn } from "@/lib/utils";
 import { getCommentOrigin } from "./comment-context";
-
-const CARD_GAP = 12;
-const DEFAULT_CARD_HEIGHT = 120;
+import { useMarginLayout } from "./use-margin-layout";
 
 const COMMENT_REMARK_PLUGINS = [remarkGfm];
 
@@ -114,75 +111,6 @@ const CommentMarkdown = memo(function CommentMarkdown({
     </div>
   );
 });
-
-type LayoutEntry = {
-  id: string;
-  idealY: number;
-  height: number;
-};
-
-/**
- * 1D collision-free vertical layout with Google Docs-style active-card pinning.
- * Keeps bubbles in document order, pins the active bubble directly beside its
- * anchor, and glides neighboring bubbles out of the way cleanly.
- */
-function resolveVerticalLayout(
-  entries: LayoutEntry[],
-  activeId: string | null,
-): Record<string, number> {
-  if (entries.length === 0) return {};
-
-  const sorted = [...entries].sort((a, b) => a.idealY - b.idealY);
-  const positions = new Array<number>(sorted.length);
-  const activeIdx = activeId
-    ? sorted.findIndex((entry) => entry.id === activeId)
-    : -1;
-
-  if (activeIdx === -1) {
-    let cursor = 0;
-    for (let i = 0; i < sorted.length; i++) {
-      const y = Math.max(sorted[i].idealY, cursor);
-      positions[i] = y;
-      cursor = y + sorted[i].height + CARD_GAP;
-    }
-  } else {
-    // Pin the active card at its anchor
-    positions[activeIdx] = Math.max(0, sorted[activeIdx].idealY);
-
-    // Push cards below active downward
-    let lowerCursor =
-      positions[activeIdx] + sorted[activeIdx].height + CARD_GAP;
-    for (let i = activeIdx + 1; i < sorted.length; i++) {
-      const y = Math.max(sorted[i].idealY, lowerCursor);
-      positions[i] = y;
-      lowerCursor = y + sorted[i].height + CARD_GAP;
-    }
-
-    // Push cards above active upward
-    let upperLimit = positions[activeIdx] - CARD_GAP;
-    for (let i = activeIdx - 1; i >= 0; i--) {
-      const y = Math.min(sorted[i].idealY, upperLimit - sorted[i].height);
-      positions[i] = y;
-      upperLimit = y - CARD_GAP;
-    }
-
-    // If upper cards got pushed above 0, clamp and sweep downward
-    if (positions[0] < 0) {
-      let cursor = 0;
-      for (let i = 0; i < sorted.length; i++) {
-        const y = Math.max(positions[i], cursor);
-        positions[i] = y;
-        cursor = y + sorted[i].height + CARD_GAP;
-      }
-    }
-  }
-
-  const map: Record<string, number> = {};
-  for (let i = 0; i < sorted.length; i++) {
-    map[sorted[i].id] = Math.round(positions[i]);
-  }
-  return map;
-}
 
 function DraftCommentBubble({
   quotedText,
@@ -749,165 +677,22 @@ export function CommentRail({
   onUndoEdit: () => void;
 }) {
   const railRef = useRef<HTMLDivElement>(null);
-  const cardRefs = useRef<Map<string, HTMLDivElement>>(new Map());
-  const [animatedIds, setAnimatedIds] = useState<Set<string>>(() => new Set());
-  const [positions, setPositions] = useState<Record<string, number>>({});
-  const [minHeight, setMinHeight] = useState(200);
-
   const visibleIds = useMemo(() => {
     const ids = comments.map((c) => c.id);
     if (draftQuotedText !== null) ids.push("draft");
     return ids;
   }, [comments, draftQuotedText]);
 
-  const recomputePositions = useCallback(() => {
-    if (compact) return;
-    const paperEl = paperRef.current;
-    const railEl = railRef.current;
-    if (!paperEl || !railEl) return;
-
-    const railRect = railEl.getBoundingClientRect();
-    const entries: LayoutEntry[] = [];
-
-    for (const id of visibleIds) {
-      const anchor =
-        id === "draft"
-          ? paperEl.querySelector<HTMLElement>('[data-comment-draft="true"]')
-          : (paperEl.querySelector<HTMLElement>(
-              `[data-comment-ids~="${id}"]`,
-            ) ??
-            paperEl.querySelector<HTMLElement>(`[data-comment-id="${id}"]`));
-
-      if (!anchor) continue;
-
-      const anchorRect = anchor.getBoundingClientRect();
-      const cardEl = cardRefs.current.get(id);
-      const height = cardEl?.offsetHeight || DEFAULT_CARD_HEIGHT;
-
-      entries.push({
-        id,
-        idealY: Math.max(0, anchorRect.top - railRect.top),
-        height,
-      });
-    }
-
-    const next = resolveVerticalLayout(
-      entries,
-      draftQuotedText !== null ? "draft" : activeCommentId,
-    );
-
-    let maxBottom = 200;
-    for (const entry of entries) {
-      const y = next[entry.id] ?? 0;
-      maxBottom = Math.max(maxBottom, y + entry.height + 32);
-    }
-    setMinHeight(maxBottom);
-
-    setPositions((prev) => {
-      const prevKeys = Object.keys(prev);
-      const nextKeys = Object.keys(next);
-      if (
-        prevKeys.length === nextKeys.length &&
-        nextKeys.every((k) => prev[k] === next[k])
-      ) {
-        return prev;
-      }
-      return next;
+  const pinnedId = draftQuotedText !== null ? "draft" : activeCommentId;
+  const { positions, minHeight, animatedIds, cardRefs, setCardRef } =
+    useMarginLayout({
+      compact,
+      paperRef,
+      railRef,
+      visibleIds,
+      pinnedId,
+      layoutVersion,
     });
-  }, [compact, paperRef, visibleIds, draftQuotedText, activeCommentId]);
-
-  useLayoutEffect(() => {
-    recomputePositions();
-    const raf = requestAnimationFrame(recomputePositions);
-    return () => cancelAnimationFrame(raf);
-  }, [recomputePositions, layoutVersion, comments]);
-
-  // Enable smooth gliding only AFTER a card's initial position has painted,
-  // so brand-new bubbles appear right beside their anchor instead of sliding
-  // down from y=0. Prune unmounted IDs (especially `"draft"`) immediately so
-  // subsequent drafts also mount without animating from the top.
-  useEffect(() => {
-    const currentIds = new Set(Object.keys(positions));
-    const hasStale = Array.from(animatedIds).some((id) => !currentIds.has(id));
-    const newlyPositioned = Object.keys(positions).filter(
-      (id) => !animatedIds.has(id),
-    );
-    if (!hasStale && newlyPositioned.length === 0) return;
-
-    if (hasStale) {
-      setAnimatedIds((prev) => {
-        const next = new Set<string>();
-        for (const id of prev) {
-          if (currentIds.has(id)) next.add(id);
-        }
-        return next;
-      });
-    }
-
-    if (newlyPositioned.length === 0) return;
-
-    const raf = requestAnimationFrame(() => {
-      setAnimatedIds((prev) => {
-        const next = new Set(prev);
-        for (const id of newlyPositioned) {
-          if (currentIds.has(id)) next.add(id);
-        }
-        return next;
-      });
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [positions, animatedIds]);
-
-  useEffect(() => {
-    if (compact) return;
-    const paperEl = paperRef.current;
-    const railEl = railRef.current;
-    if (!paperEl || !railEl) return;
-
-    const resizeObserver = new ResizeObserver(() => {
-      recomputePositions();
-    });
-
-    resizeObserver.observe(paperEl);
-    resizeObserver.observe(railEl);
-    for (const card of cardRefs.current.values()) {
-      resizeObserver.observe(card);
-    }
-
-    // Recompute immediately whenever Slate adds/removes/updates comment spans
-    // inside the essay DOM (e.g. draft -> committed, Cmd+Z, AI edits).
-    const mutationObserver = new MutationObserver(() => {
-      recomputePositions();
-    });
-    mutationObserver.observe(paperEl, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: [
-        "data-comment-id",
-        "data-comment-ids",
-        "data-comment-draft",
-      ],
-    });
-
-    window.addEventListener("resize", recomputePositions);
-    return () => {
-      resizeObserver.disconnect();
-      mutationObserver.disconnect();
-      window.removeEventListener("resize", recomputePositions);
-    };
-  }, [compact, paperRef, recomputePositions, visibleIds]);
-
-  const setCardRef = useCallback(
-    (id: string) => (el: HTMLDivElement | null) => {
-      if (el) {
-        cardRefs.current.set(id, el);
-      } else {
-        cardRefs.current.delete(id);
-      }
-    },
-    [],
-  );
 
   useSheetKeyboard(railRef, open);
 
@@ -915,11 +700,10 @@ export function CommentRail({
   // so the reader keeps their place in the document.
   useLayoutEffect(() => {
     if (!open || !railRef.current) return;
-    const target = draftQuotedText !== null ? "draft" : activeCommentId;
-    const card = target ? cardRefs.current.get(target) : null;
+    const card = pinnedId ? cardRefs.current.get(pinnedId) : null;
     const headerHeight = railRef.current.firstElementChild?.clientHeight ?? 0;
     railRef.current.scrollTop = card ? card.offsetTop - headerHeight : 0;
-  }, [open, activeCommentId, draftQuotedText]);
+  }, [open, pinnedId, cardRefs]);
 
   return (
     <div

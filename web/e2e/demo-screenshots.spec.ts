@@ -27,7 +27,7 @@ import {
 } from "../lib/document/storage";
 import { replyToFeedbackAsOwner } from "../lib/share/storage";
 import { E2E_APP_URL } from "./helpers/env";
-import { selectReadOnlyText } from "./helpers/reviewer";
+import { leaveReviewerComment } from "./helpers/reviewer";
 import { resetTestDatabase } from "./helpers/storage";
 import { waitForUiSettled } from "./helpers/ui";
 
@@ -482,17 +482,6 @@ async function openReviewerPage(
   );
   await identifyReviewer(page, name);
   return { context, page };
-}
-
-/** Highlights a passage in the reviewer view and leaves a margin comment. */
-async function leaveReviewerComment(page: Page, passage: string, body: string) {
-  const bubbles = page.locator('[data-testid^="feedback-bubble-"]');
-  const before = await bubbles.count();
-  await selectReadOnlyText(page, passage);
-  await page.getByTestId("reviewer-comment-pill").click();
-  await page.getByTestId("feedback-draft-bubble").locator("textarea").fill(body);
-  await page.getByTestId("feedback-draft-submit").click();
-  await expect(bubbles).toHaveCount(before + 1);
 }
 
 async function capture(page: Page, name: string) {

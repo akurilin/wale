@@ -34,3 +34,14 @@ export async function selectReadOnlyText(page: Page, targetText: string) {
     true,
   );
 }
+
+/** Highlights a passage in the reviewer view and leaves a margin comment. */
+export async function leaveReviewerComment(page: Page, passage: string, body: string) {
+  const bubbles = page.locator('[data-testid^="feedback-bubble-"]');
+  const before = await bubbles.count();
+  await selectReadOnlyText(page, passage);
+  await page.getByTestId("reviewer-comment-pill").click();
+  await page.getByTestId("feedback-draft-bubble").locator("textarea").fill(body);
+  await page.getByTestId("feedback-draft-submit").click();
+  await expect(bubbles).toHaveCount(before + 1);
+}

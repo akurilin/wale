@@ -1229,31 +1229,44 @@ export function EditorPageClient({
     return getRevision();
   }, [getRevision, save]);
 
-  // Fetch rather than navigate so we know when the first export has pinned
-  // the slug and date, then show them in the Hugo panel.
+  const [exportError, setExportError] = useState<string | null>(null);
   const handleExportHugo = useCallback(async () => {
-    await waitForUploadsRef.current?.();
-    await Promise.all([save().catch(() => {}), saveHugo().catch(() => {})]);
-    const params = new URLSearchParams({
-      tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    });
-    const response = await fetch(
-      `/api/export/hugo/${encodeURIComponent(docId)}?${params}`,
-      { cache: "no-store" },
-    );
-    if (!response.ok) return;
-    const filename =
-      response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ??
-      "hugo.zip";
-    const url = URL.createObjectURL(await response.blob());
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    void refreshHugo();
+    setExportError(null);
+    // The export reads persisted data and pins the slug and date on first use.
+    try {
+      await waitForUploadsRef.current?.();
+      await Promise.all([save(), saveHugo()]);
+    } catch {
+      setExportError("Couldn’t save your changes. Try exporting again after saving.");
+      return;
+    }
+
+    try {
+      const params = new URLSearchParams({
+        tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      });
+      const response = await fetch(
+        `/api/export/hugo/${encodeURIComponent(docId)}?${params}`,
+        { cache: "no-store" },
+      );
+      if (!response.ok) throw new Error(response.statusText);
+      const filename =
+        response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] ??
+        "hugo.zip";
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch {
+      setExportError("Couldn’t download the Hugo bundle. Try again.");
+      return;
+    }
+    // The ZIP is already downloaded. A failed refresh can wait for the next focus.
+    void refreshHugo().catch(() => {});
   }, [docId, refreshHugo, save, saveHugo]);
 
   const handleOpenFeedback = useCallback(async () => {
@@ -1482,9 +1495,12 @@ export function EditorPageClient({
         docId={docId}
         title={activeTitle}
         value={hugo.value}
-        error={hugo.error}
+        error={hugo.error ?? exportError}
         onUpdate={hugo.update}
-        onOpen={() => setPanel(null)}
+        onOpen={() => {
+          setPanel(null);
+          setExportError(null);
+        }}
         onExport={() => void handleExportHugo()}
       />
       <ArticleChecklist

@@ -7,7 +7,7 @@ import { documentIdFor, type ToolSurface, withValidatedDocument } from "./docume
 /**
  * Tools over the article checklist (the to-do list in the top bar). Each
  * write returns the full updated list so the model never has to re-read it.
- * Writes must keep their names in `checklist-tool-names.ts` so the editor
+ * Writes must keep their names in `document-tool-effects.ts` so the editor
  * refetches the list when they finish.
  */
 

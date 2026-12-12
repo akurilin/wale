@@ -33,8 +33,8 @@ import {
 } from "@/lib/assistant/chat-session";
 import type { AssistantModelTier } from "@/lib/assistant/model-ids";
 import { buildRequestContextSuffix } from "@/lib/assistant/request-context";
+import type { DocumentToolCompletion } from "@/lib/assistant/document-tool-effects";
 import {
-  type DocumentToolCompletion,
   useChatSessionSync,
   useMultiSessionPersistence,
 } from "@/lib/assistant/use-chat-persistence";

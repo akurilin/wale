@@ -14,7 +14,7 @@ import { documentIdFor, type ToolSurface, withValidatedDocument } from "./docume
 /**
  * Tools over the article's Hugo front matter (the Hugo panel in the top bar),
  * so the writer can ask the assistant to fill in the description, subtitle,
- * tagline and tags. Writes must keep their names in `hugo-tool-names.ts` so
+ * tagline and tags. Writes must keep their names in `document-tool-effects.ts` so
  * the editor refetches the panel when they finish.
  */
 

@@ -16,10 +16,7 @@ import { RangeApi, type TRange, type Value } from "platejs";
 import { ArticleChecklist } from "@/components/article-checklist";
 import type { ArticleTask, Checklist, DocumentMeta } from "@/lib/document/envelope";
 import { useChecklist } from "@/lib/document/use-checklist";
-import { WORKSPACE_MUTATING_TOOLS } from "@/lib/assistant/article-tool-names";
-import { CHECKLIST_MUTATING_TOOLS } from "@/lib/assistant/checklist-tool-names";
-import { HUGO_MUTATING_TOOLS } from "@/lib/assistant/hugo-tool-names";
-import type { DocumentToolCompletion } from "@/lib/assistant/use-chat-persistence";
+import type { DocumentToolCompletion } from "@/lib/assistant/document-tool-effects";
 import { HugoPanel } from "@/components/hugo-panel";
 import type { HugoMeta } from "@/lib/document/hugo-meta-schema";
 import { useHugoMeta } from "@/lib/document/use-hugo-meta";
@@ -606,34 +603,27 @@ export function EditorPageClient({
   }, []);
 
   const handleAssistantDocumentToolComplete = useCallback(
-    (completion: DocumentToolCompletion) => {
-      const affectsActive =
-        completion.documentId === docId ||
-        (completion.affectedDocumentIds?.includes(docId) ?? false);
-
-      if (
-        WORKSPACE_MUTATING_TOOLS.has(completion.toolName) ||
-        completion.toolName === "edit_document" ||
-        HUGO_MUTATING_TOOLS.has(completion.toolName)
-      ) {
+    ({ effect, documentIds, review }: DocumentToolCompletion) => {
+      if (effect === "workspace" || effect === "document" || effect === "hugo") {
         void fetchDocs();
       }
+      if (!documentIds.includes(docId)) return;
 
-      if (completion.toolName === "edit_document") {
-        if (!affectsActive) return;
-        activeDocEditedRef.current = true;
-        if (completion.review) {
-          reviewRequestedRef.current = true;
-        }
-        void syncFromServer({ source: "agent" });
-      } else if (CHECKLIST_MUTATING_TOOLS.has(completion.toolName)) {
-        if (affectsActive) void refreshChecklist();
-      } else if (HUGO_MUTATING_TOOLS.has(completion.toolName)) {
-        if (affectsActive) void refreshHugo();
-      } else if (!WORKSPACE_MUTATING_TOOLS.has(completion.toolName)) {
-        if (affectsActive) {
+      switch (effect) {
+        case "document":
+          activeDocEditedRef.current = true;
+          if (review) reviewRequestedRef.current = true;
+          void syncFromServer({ source: "agent" });
+          break;
+        case "comments":
           void syncFromServer().then(() => refreshComments());
-        }
+          break;
+        case "checklist":
+          void refreshChecklist();
+          break;
+        case "hugo":
+          void refreshHugo();
+          break;
       }
     },
     [docId, fetchDocs, refreshChecklist, refreshComments, refreshHugo, syncFromServer],

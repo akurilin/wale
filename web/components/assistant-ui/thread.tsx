@@ -1,4 +1,5 @@
 import { WalkthroughCard, WalkthroughContext } from "./walkthrough";
+import { extractToolTargetDocId } from "@/lib/assistant/document-tool-effects";
 import { WALKTHROUGH_TOOL } from "@/lib/assistant/walkthrough";
 import { MarkdownText } from "@/components/assistant-ui/markdown-text";
 import {
@@ -1146,18 +1147,6 @@ function isToolCallFailed({
     return true;
   }
   return false;
-}
-
-function extractToolTargetDocId(args: unknown, result: unknown): string {
-  if (result && typeof result === "object") {
-    const id = (result as { documentId?: unknown }).documentId;
-    if (typeof id === "string" && id.trim()) return id;
-  }
-  if (args && typeof args === "object") {
-    const id = (args as { documentId?: unknown }).documentId;
-    if (typeof id === "string" && id.trim()) return id;
-  }
-  return "";
 }
 
 /**

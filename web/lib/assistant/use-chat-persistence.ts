@@ -14,109 +14,15 @@ import {
   type PersistedChatSessions,
   type PersistedChatThread,
 } from "./chat-session";
-import { WORKSPACE_MUTATING_TOOLS } from "./article-tool-names";
-import { CHECKLIST_MUTATING_TOOLS } from "./checklist-tool-names";
-import { HUGO_MUTATING_TOOLS } from "./hugo-tool-names";
+import {
+  documentToolCompletion,
+  type DocumentToolCompletion,
+} from "./document-tool-effects";
 
 const SESSION_TITLE_URL = "/api/chat/title";
 
 // Fetch spec cap on in-flight `keepalive` request bodies (64 KiB).
 const KEEPALIVE_BODY_LIMIT_BYTES = 64 * 1024;
-
-const DOCUMENT_MUTATING_TOOLS = new Set([
-  "edit_document",
-  "add_comment",
-  "reply_to_comment",
-  "resolve_comment",
-  "delete_comment",
-  ...WORKSPACE_MUTATING_TOOLS,
-  ...CHECKLIST_MUTATING_TOOLS,
-  ...HUGO_MUTATING_TOOLS,
-]);
-
-export type DocumentToolCompletion = {
-  toolName: string;
-  documentId?: string;
-  affectedDocumentIds?: string[];
-  review: boolean;
-};
-
-function isReviewRequestedToolCall(args: unknown, result: unknown): boolean {
-  if (!result || typeof result !== "object") return false;
-  const resultRecord = result as { ok?: unknown; review?: unknown };
-  if (resultRecord.ok !== true) return false;
-  if (resultRecord.review === true) return true;
-  return (
-    Boolean(args) &&
-    typeof args === "object" &&
-    (args as { review?: unknown }).review === true
-  );
-}
-
-function extractTargetDocumentId(args: unknown, result: unknown): string | undefined {
-  if (result && typeof result === "object") {
-    const resDocId = (result as { documentId?: unknown }).documentId;
-    if (typeof resDocId === "string" && resDocId.trim()) return resDocId;
-  }
-  if (args && typeof args === "object") {
-    const argDocId = (args as { documentId?: unknown }).documentId;
-    if (typeof argDocId === "string" && argDocId.trim()) return argDocId;
-  }
-  return undefined;
-}
-
-function extractAffectedDocumentIds(result: unknown): string[] | undefined {
-  if (!result || typeof result !== "object") return undefined;
-  const raw = (result as { affectedDocumentIds?: unknown }).affectedDocumentIds;
-  if (!Array.isArray(raw)) return undefined;
-  const ids = raw.filter((id): id is string => typeof id === "string" && id.trim().length > 0);
-  return ids.length > 0 ? ids : undefined;
-}
-
-function collectCompletedDocumentToolIds(
-  messages: readonly { role?: string; content?: readonly unknown[] }[],
-): Array<DocumentToolCompletion & { toolCallId: string; ok: boolean }> {
-  const completed: Array<
-    DocumentToolCompletion & { toolCallId: string; ok: boolean }
-  > = [];
-  for (const msg of messages) {
-    if (msg.role !== "assistant" || !Array.isArray(msg.content)) continue;
-    for (const part of msg.content) {
-      if (!part || typeof part !== "object") continue;
-      const candidate = part as {
-        type?: unknown;
-        toolCallId?: unknown;
-        toolName?: unknown;
-        args?: unknown;
-        result?: unknown;
-      };
-      if (
-        candidate.type === "tool-call" &&
-        typeof candidate.toolCallId === "string" &&
-        typeof candidate.toolName === "string" &&
-        DOCUMENT_MUTATING_TOOLS.has(candidate.toolName) &&
-        candidate.result !== undefined
-      ) {
-        const ok =
-          Boolean(candidate.result) &&
-          typeof candidate.result === "object" &&
-          (candidate.result as { ok?: unknown }).ok === true;
-        completed.push({
-          toolCallId: candidate.toolCallId,
-          toolName: candidate.toolName,
-          ok,
-          documentId: extractTargetDocumentId(candidate.args, candidate.result),
-          affectedDocumentIds: extractAffectedDocumentIds(candidate.result),
-          review:
-            ok &&
-            candidate.toolName === "edit_document" &&
-            isReviewRequestedToolCall(candidate.args, candidate.result),
-        });
-      }
-    }
-  }
-  return completed;
-}
 
 /**
  * Watches a single mounted `AssistantSession` thread runtime:
@@ -177,65 +83,40 @@ export function useChatSessionSync({
 
       const state = runtime.thread.getState();
 
-      // Seed seen tool call IDs before any live run so historical completed
-      // tool calls loaded from Postgres never trigger live sync/flash cues.
-      if (seenToolCallIdsRef.current === null) {
-        const initialSeen = new Set<string>();
-        for (const item of collectCompletedDocumentToolIds(state.messages)) {
-          initialSeen.add(item.toolCallId);
-        }
-        seenToolCallIdsRef.current = initialSeen;
+      const live =
+        seenToolCallIdsRef.current !== null &&
+        (state.isRunning || wasRunningRef.current);
+      seenToolCallIdsRef.current ??= new Set<string>();
+      const seen = seenToolCallIdsRef.current;
+      if (state.isRunning && !wasRunningRef.current) {
+        wasRunningRef.current = true;
+        onRunningChangeRef.current?.(true);
       }
 
-      if (state.isRunning) {
-        if (!wasRunningRef.current) {
-          wasRunningRef.current = true;
-          onRunningChangeRef.current?.(true);
-        }
-
-        // Detect newly completed document/comment tool calls mid-stream so the
-        // editor updates and flashes immediately instead of waiting for the
-        // entire reply to finish streaming.
-        const seen = seenToolCallIdsRef.current;
-        for (const item of collectCompletedDocumentToolIds(state.messages)) {
-          if (!seen.has(item.toolCallId)) {
-            seen.add(item.toolCallId);
-            if (item.ok) {
-              onDocumentToolCompleteRef.current?.({
-                toolName: item.toolName,
-                documentId: item.documentId,
-                affectedDocumentIds: item.affectedDocumentIds,
-                review: item.review,
-              });
-            }
+      // Remember history silently. A live result can arrive mid-stream or
+      // in the final update, and must reach the editor before onRunComplete.
+      for (const message of state.messages) {
+        if (message.role !== "assistant") continue;
+        for (const part of message.content) {
+          if (
+            part.type !== "tool-call" ||
+            part.result === undefined ||
+            seen.has(part.toolCallId)
+          ) {
+            continue;
           }
+          seen.add(part.toolCallId);
+          if (!live) continue;
+          const completion = documentToolCompletion(part.toolName, part.args, part.result);
+          if (completion) onDocumentToolCompleteRef.current?.(completion);
         }
-        return;
       }
 
+      if (state.isRunning) return;
       if (wasRunningRef.current) {
-        const seen = seenToolCallIdsRef.current;
-        for (const item of collectCompletedDocumentToolIds(state.messages)) {
-          if (!seen.has(item.toolCallId)) {
-            seen.add(item.toolCallId);
-            if (item.ok) {
-              onDocumentToolCompleteRef.current?.({
-                toolName: item.toolName,
-                documentId: item.documentId,
-                affectedDocumentIds: item.affectedDocumentIds,
-                review: item.review,
-              });
-            }
-          }
-        }
         wasRunningRef.current = false;
         onRunningChangeRef.current?.(false);
         onRunCompleteRef.current?.();
-      } else {
-        const seen = seenToolCallIdsRef.current;
-        for (const item of collectCompletedDocumentToolIds(state.messages)) {
-          seen.add(item.toolCallId);
-        }
       }
 
       let rawExternalState: unknown;

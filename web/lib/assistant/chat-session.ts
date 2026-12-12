@@ -198,21 +198,6 @@ export function getActiveSessionMessages(
   return chain.reverse();
 }
 
-/** Returns true when the session has at least one persisted message. */
-export function hasSessionMessages(session: PersistedChatSession): boolean {
-  return session.messages.length > 0;
-}
-
-/**
- * Returns the JSON value written into Postgres `documents.messages`.
- * Empty sessions are stored as `[]` to match the table column's default.
- */
-export function serializeChatSessionForDb(
-  session: PersistedChatSession,
-): PersistedChatSession | [] {
-  return session.messages.length === 0 ? [] : session;
-}
-
 export const DEFAULT_CHAT_SESSION_ID = "default";
 export const DEFAULT_CHAT_SESSION_TITLE = "New chat";
 const MAX_DERIVED_TITLE_CHARS = 32;

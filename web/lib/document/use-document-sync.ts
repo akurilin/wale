@@ -678,8 +678,6 @@ export function useDocumentSync({
     [editor],
   );
 
-  const getRevision = useCallback(() => baseRevisionRef.current, []);
-
   return {
     saveStatus,
     conflict,
@@ -687,7 +685,6 @@ export function useDocumentSync({
     deleted,
     handleChange,
     save,
-    getRevision,
     syncFromServer,
     applyServerDoc,
     preserveDraft,

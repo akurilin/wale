@@ -38,12 +38,8 @@ const assistantRequestSchema = z.object({
 
 type AssistantRequestSchema = z.output<typeof assistantRequestSchema>;
 
-export type AssistantMode = AssistantRequestSchema["mode"];
 export type AssistantDocumentHandle = NonNullable<
   AssistantRequestSchema["document"]
->;
-export type AssistantDocumentContext = NonNullable<
-  AssistantRequestSchema["documentContext"]
 >;
 export type AssistantRequest = Omit<AssistantRequestSchema, "messages"> & {
   messages: UIMessage[];

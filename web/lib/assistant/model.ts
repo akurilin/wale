@@ -20,11 +20,6 @@ const useMockAssistantModel =
  */
 const openrouter = createOpenRouter();
 
-/** The model used when a request doesn't name one. */
-export const defaultModelId = useMockAssistantModel
-  ? MOCK_MODEL_ID
-  : DEFAULT_MODEL_ID;
-
 /**
  * Resolves the effective model ID from an optional per-request override, an
  * optional saved document model selection, and the global default.
@@ -76,20 +71,6 @@ export function resolveAssistantModel({
       ...(reasoningEffort ? { reasoning: { effort: reasoningEffort } } : {}),
     }),
   };
-}
-
-/**
- * Creates a model instance for the given OpenRouter model ID (for example
- * "anthropic/claude-haiku-5.5"). Usage accounting is switched on so each
- * response reports its actual dollar cost, which run-assistant records per
- * document. When the mock model is active the ID is ignored.
- */
-export function createModel(
-  modelId?: string,
-  reasoningEffort?: AssistantReasoningEffort,
-) {
-  return resolveAssistantModel({ requestedModel: modelId, reasoningEffort })
-    .model;
 }
 
 /**

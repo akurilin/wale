@@ -1,5 +1,5 @@
 import { promisify } from "node:util";
-import { deflateRaw, deflateRawSync } from "node:zlib";
+import { deflateRaw } from "node:zlib";
 
 const deflateRawAsync = promisify(deflateRaw);
 
@@ -209,43 +209,4 @@ export function createStreamingZipStream(
       iterator = null;
     },
   });
-}
-
-/**
- * Builds a standard PKZIP archive in memory (useful for small archives/tests).
- */
-export function buildZipBuffer(entries: ZipEntryInput[]): Buffer {
-  const { time, dosDate } = toDosTimeDate(new Date());
-  const localChunks: Uint8Array[] = [];
-  const centralChunks: Buffer[] = [];
-  let offset = 0;
-
-  for (const entry of entries) {
-    const nameBytes = Buffer.from(entry.name, "utf8");
-    const rawBytes = toRawBytes(entry.content);
-    const useStore = entry.compression === "store";
-    const method: 0 | 8 = useStore ? 0 : 8;
-    const payload = useStore ? rawBytes : deflateRawSync(rawBytes);
-    const checksum = crc32(rawBytes);
-
-    const { localHeader, centralHeader } = buildEntryHeaders({
-      nameBytes,
-      method,
-      time,
-      dosDate,
-      checksum,
-      compressedLength: payload.byteLength,
-      rawLength: rawBytes.byteLength,
-      offset,
-    });
-
-    localChunks.push(localHeader, nameBytes, payload);
-    centralChunks.push(centralHeader, nameBytes);
-    offset += localHeader.length + nameBytes.length + payload.byteLength;
-  }
-
-  const centralDirectory = Buffer.concat(centralChunks);
-  const eocd = buildEocd(entries.length, centralDirectory.length, offset);
-
-  return Buffer.concat([...localChunks, centralDirectory, eocd]);
 }

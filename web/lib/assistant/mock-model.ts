@@ -4,11 +4,8 @@ import type {
 } from "@ai-sdk/provider";
 import { simulateReadableStream } from "ai";
 import { MockLanguageModelV4 } from "ai/test";
-import {
-  ACTIVE_DOCUMENT_ID_PREFIX,
-  HIGHLIGHTED_TEXT_HEADING,
-  REQUEST_CONTEXT_HEADER,
-} from "./prompt";
+import { ACTIVE_DOCUMENT_ID_PREFIX, REQUEST_CONTEXT_HEADER } from "./prompt";
+import { MOCK_MODEL_ID } from "./model-ids";
 
 /**
  * Builds the minimal token accounting payload the mock streaming responses need
@@ -42,26 +39,15 @@ function nextMockToolCallId(prefix: string): string {
  * outer assistant loop can execute that tool result.
  */
 function createToolStep(toolCallId: string, toolName: string, input: unknown) {
-  return createMultiToolStep([
-    { toolCallId: nextMockToolCallId(toolCallId), toolName, input },
-  ]);
-}
-
-/**
- * Simulates a single model step issuing multiple tool calls in parallel.
- */
-function createMultiToolStep(
-  calls: Array<{ toolCallId: string; toolName: string; input: unknown }>,
-) {
   return {
     stream: simulateReadableStream({
       chunks: [
-        ...calls.map((call) => ({
+        {
           type: "tool-call" as const,
-          toolCallId: call.toolCallId,
-          toolName: call.toolName,
-          input: JSON.stringify(call.input),
-        })),
+          toolCallId: nextMockToolCallId(toolCallId),
+          toolName,
+          input: JSON.stringify(input),
+        },
         {
           type: "finish" as const,
           finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
@@ -261,11 +247,7 @@ type ReadDocumentResult = {
   documentId?: string;
   title?: string;
   revision: string;
-  totalBlocks?: number;
-  truncated?: boolean;
-  range?: { startIndex: number; endIndex: number };
-  missingBlockIds?: string[];
-  blocks: Array<{ id: string; index?: number; type: string; text: string }>;
+  blocks: Array<{ id: string; type: string; text: string }>;
 };
 
 type ListArticlesResult = {
@@ -722,38 +704,6 @@ function buildRequestedOperations(
     ];
   }
 
-  const linkMatch = userText.match(/link "([^"]+)" to (\S+)/i);
-  if (linkMatch) {
-    const linkText = linkMatch[1];
-    const url = linkMatch[2].replace(/[.,!?;:]+$/, "");
-    const blockWithText =
-      readResult.blocks.find((block) => block.text.includes(linkText)) ??
-      targetBlock;
-    return [
-      {
-        type: "set_link" as const,
-        blockId: blockWithText?.id ?? "0",
-        text: linkText,
-        url,
-      },
-    ];
-  }
-
-  const removeLinkMatch = userText.match(/remove the link on "([^"]+)"/i);
-  if (removeLinkMatch) {
-    const linkText = removeLinkMatch[1];
-    const blockWithText =
-      readResult.blocks.find((block) => block.text.includes(linkText)) ??
-      targetBlock;
-    return [
-      {
-        type: "remove_link" as const,
-        blockId: blockWithText?.id ?? "0",
-        text: linkText,
-      },
-    ];
-  }
-
   const headingMatch = userText.match(
     /turn the first paragraph into a level\s*(\d)\s*heading/i,
   );
@@ -770,16 +720,6 @@ function buildRequestedOperations(
     ];
   }
 
-  const deleteSecondMatch = userText.match(/delete the second paragraph/i);
-  if (deleteSecondMatch && readResult.blocks[1]) {
-    return [
-      {
-        type: "delete_block" as const,
-        blockId: readResult.blocks[1].id,
-      },
-    ];
-  }
-
   return [
     {
       type: "replace_text" as const,
@@ -790,16 +730,12 @@ function buildRequestedOperations(
   ];
 }
 
-/**
- * Creates a deterministic assistant model for unit tests.
- * The mock always follows the same read -> apply edits -> confirm flow so the
- * surrounding tool wiring can be tested without a live model backend.
- */
+/** Exercises assistant workflows without calling a live model. */
 export function createMockAssistantModel() {
   return new MockLanguageModelV4({
     provider: "mock",
-    modelId: "mock-document-edit",
-    doGenerate: async ({ prompt, tools }) => {
+    modelId: MOCK_MODEL_ID,
+    doGenerate: async ({ prompt }) => {
       if (getSystemText(prompt).startsWith("Summarize this writing conversation")) {
         return {
           content: [{ type: "text" as const, text: "Mock continuation notes" }],
@@ -808,23 +744,6 @@ export function createMockAssistantModel() {
           warnings: [],
         };
       }
-      const hasEditDocResult = Boolean(
-        getToolResultSinceLastUser(prompt, "edit_document"),
-      );
-      if (hasEditDocResult) {
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: "Merged the highlighted passage into the paragraph above.",
-            },
-          ],
-          finishReason: { unified: "stop" as const, raw: "stop" },
-          usage: createUsage(),
-          warnings: [],
-        };
-      }
-
       const hasToolResult = Boolean(
         getToolResult(prompt, "replace_highlighted_text"),
       );
@@ -852,142 +771,6 @@ export function createMockAssistantModel() {
           warnings: [],
         };
       }
-      if (/merge this into the paragraph above/i.test(userText)) {
-        const activeDocId = getActiveDocumentId(prompt);
-        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
-          prompt,
-          "read_document",
-        );
-        if (!readResult) {
-          return {
-            content: [
-              {
-                type: "tool-call" as const,
-                toolCallId: nextMockToolCallId("tool-comment-read-doc"),
-                toolName: "read_document",
-                input: JSON.stringify({ documentId: activeDocId }),
-              },
-            ],
-            finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
-            usage: createUsage(),
-            warnings: [],
-          };
-        }
-
-        const firstBlock = readResult.blocks[0];
-        const secondBlock = readResult.blocks[1];
-        if (firstBlock && secondBlock) {
-          return {
-            content: [
-              {
-                type: "tool-call" as const,
-                toolCallId: nextMockToolCallId("tool-comment-edit-doc"),
-                toolName: "edit_document",
-                input: JSON.stringify({
-                  documentId: activeDocId,
-                  baseRevision: readResult.revision,
-                  operations: [
-                    {
-                      type: "replace_text",
-                      blockId: firstBlock.id,
-                      expectedText: firstBlock.text,
-                      newText: `${firstBlock.text} ${secondBlock.text}`,
-                    },
-                    {
-                      type: "delete_block",
-                      blockId: secondBlock.id,
-                    },
-                  ],
-                }),
-              },
-            ],
-            finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
-            usage: createUsage(),
-            warnings: [],
-          };
-        }
-      }
-      if (/^report comment essay diagnostics\b/i.test(userText)) {
-        const systemText = getSystemText(prompt);
-        const lastUserRaw = getLastUserRawText(prompt);
-        const userMessages = prompt.filter(
-          (
-            message,
-          ): message is Extract<(typeof prompt)[number], { role: "user" }> =>
-            message.role === "user",
-        );
-        const allUsersHaveRequestContext =
-          userMessages.length > 0 &&
-          userMessages.every((message) =>
-            message.content.some(
-              (part) =>
-                part.type === "text" &&
-                part.text.includes(REQUEST_CONTEXT_HEADER),
-            ),
-          );
-        const userTimestamps = userMessages.map((message) => {
-          const text = message.content
-            .filter((part) => part.type === "text")
-            .map((part) => part.text)
-            .join("\n");
-          return text.match(/Current time:\s*(\S+)/)?.[1] ?? "none";
-        });
-        const toolNames = (tools ?? []).map((t) => t.name);
-        const toolsSorted =
-          toolNames.length > 0 &&
-          toolNames.every(
-            (name, index) => index === 0 || toolNames[index - 1] <= name,
-          );
-        const hasClockInSystem = systemText.includes("Current time:");
-        const hasRequestContextInUser = lastUserRaw.includes(
-          REQUEST_CONTEXT_HEADER,
-        );
-        const truncated = systemText.includes(
-          "omitted to fit context window",
-        );
-        return {
-          content: [
-            {
-              type: "text" as const,
-              text: `COMMENT_DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} allUsersHaveRequestContext=${allUsersHaveRequestContext} userTimestamps=${userTimestamps.join(",")} toolsSorted=${toolsSorted} truncated=${truncated} systemChars=${systemText.length}`,
-            },
-          ],
-          finishReason: { unified: "stop" as const, raw: "stop" },
-          usage: createUsage(),
-          warnings: [],
-        };
-      }
-
-      const githubLinkMatch = userText.match(/link.*github.*project\s+([a-z0-9_-]+)/i);
-      if (githubLinkMatch) {
-        const projectSlug = githubLinkMatch[1].toLowerCase();
-        const systemText = getSystemText(prompt);
-        const profileMatch = systemText.match(/https:\/\/github\.com\/[a-z0-9_-]+/i);
-        const highlightedMatch = systemText.match(
-          new RegExp(`${HIGHLIGHTED_TEXT_HEADING}\\n"""\\n([\\s\\S]*?)\\n"""`),
-        );
-        const label = highlightedMatch?.[1]?.trim() || projectSlug;
-        if (profileMatch) {
-          const url = `${profileMatch[0]}/${projectSlug}`;
-          return {
-            content: [
-              {
-                type: "tool-call" as const,
-                toolCallId: "tool-replace-highlighted-link",
-                toolName: "replace_highlighted_text",
-                input: JSON.stringify({
-                  newText: `[${label}](${url})`,
-                  summary: `Linked "${label}" to ${url}`,
-                }),
-              },
-            ],
-            finishReason: { unified: "tool-calls" as const, raw: "tool-calls" },
-            usage: createUsage(),
-            warnings: [],
-          };
-        }
-      }
-
       const rewriteMatch = userText.match(
         /(?:replace|rewrite|change)\s+(?:this\s+)?(?:to|with)\s*:?\s*(.+)$/i,
       );
@@ -1023,79 +806,10 @@ export function createMockAssistantModel() {
         warnings: [],
       };
     },
-    doStream: async ({ prompt, tools, toolChoice }) => {
+    doStream: async ({ prompt }) => {
       const userText = getLastUserText(prompt);
-      const memory = getToolResultSinceLastUser<{ message: string }>(prompt, "update_memory");
-      if (memory) return createTextStep(memory.message);
       const inspection = inspectMemory(prompt, userText);
       if (inspection) return createTextStep(inspection);
-      const preference = userText.match(/^Remember my preference: ([\s\S]+)$/);
-      if (preference) {
-        return createToolStep("memory", "update_memory", {
-          action: "replace", content: preference[1],
-        });
-      }
-      if (userText === "Undo memory" || userText === "Forget everything") {
-        return createToolStep("memory", "update_memory", {
-          action: userText === "Undo memory" ? "undo" : "clear",
-        });
-      }
-      if (userText.startsWith("[Conversation checkpoint]") && userText.includes("Check my oversized draft")) {
-        return createTextStep(
-          `Resumed oversized task with toolChoice=${toolChoice?.type ?? "auto"} tools=${tools?.length ?? 0}.`,
-        );
-      }
-      if (userText.startsWith("[System note]") && /tool-call budget/i.test(userText)) {
-        const reads = prompt
-          .filter((m) => m.role === "tool")
-          .flatMap((m) => m.content)
-          .filter((part) => part.type === "tool-result" && part.toolName === "read_document");
-        return createTextStep(
-          `Graceful step-limit wrap-up: toolChoice=${toolChoice?.type ?? "auto"} tools=${tools?.length ?? 0} reads=${reads.length}.`,
-        );
-      }
-      if (/^keep reading until the step limit\b/i.test(userText)) {
-        return createToolStep("tool-read-step", "read_document", {
-          documentId: getActiveDocumentId(prompt),
-        });
-      }
-
-      if (/^report prompt diagnostics\b/i.test(userText)) {
-        const systemText = getSystemText(prompt);
-        const lastUserRaw = getLastUserRawText(prompt);
-        const userMessages = prompt.filter(
-          (
-            message,
-          ): message is Extract<(typeof prompt)[number], { role: "user" }> =>
-            message.role === "user",
-        );
-        const allUsersHaveRequestContext =
-          userMessages.length > 0 &&
-          userMessages.every((message) =>
-            message.content.some(
-              (part) =>
-                part.type === "text" &&
-                part.text.includes(REQUEST_CONTEXT_HEADER),
-            ),
-          );
-        const reads = prompt.filter(m => m.role === "tool").flatMap(m => m.content)
-          .filter(part => part.type === "tool-result" && part.toolName === "read_document");
-        const transcript = JSON.stringify(prompt);
-        const hasClockInSystem = systemText.includes("Current time:");
-        const hasRequestContextInUser = lastUserRaw.includes(
-          REQUEST_CONTEXT_HEADER,
-        );
-        const toolNames = (tools ?? []).map((t) => t.name);
-        const toolsSorted =
-          toolNames.length > 0 &&
-          toolNames.every(
-            (name, index) => index === 0 || toolNames[index - 1] <= name,
-          );
-        return createTextStep(
-          `DIAGNOSTICS: systemClock=${hasClockInSystem} userRequestContext=${hasRequestContextInUser} allUsersHaveRequestContext=${allUsersHaveRequestContext} readDocTotal=${reads.length} compacted=${transcript.includes("Mock continuation notes")} priorReplies=${prompt.filter(m => m.role === "assistant").length} toolsSorted=${toolsSorted}`,
-        );
-      }
-
       const invokedSkillMatch = getLastUserRawText(prompt).match(
         /Invoked skill \(\/([a-z0-9_-]+)\):[\s\S]*?"""\n([\s\S]*?)\n"""/,
       );
@@ -1106,140 +820,7 @@ export function createMockAssistantModel() {
         );
       }
 
-      if (/^stream reasoning and text progressively\b/i.test(userText)) {
-        const chunks = [
-          { type: "reasoning-start" as const, id: "reason-1" },
-          {
-            type: "reasoning-delta" as const,
-            id: "reason-1",
-            delta: "Inspecting the draft structure ",
-          },
-          {
-            type: "reasoning-delta" as const,
-            id: "reason-1",
-            delta: "before composing a reply.",
-          },
-          { type: "reasoning-end" as const, id: "reason-1" },
-          { type: "text-start" as const, id: "text-1" },
-          {
-            type: "text-delta" as const,
-            id: "text-1",
-            delta: "First streamed clause, ",
-          },
-          {
-            type: "text-delta" as const,
-            id: "text-1",
-            delta: "second streamed clause, ",
-          },
-          {
-            type: "text-delta" as const,
-            id: "text-1",
-            delta: "and final streamed clause.",
-          },
-          { type: "text-end" as const, id: "text-1" },
-          {
-            type: "finish" as const,
-            finishReason: { unified: "stop" as const, raw: "stop" },
-            usage: createUsage(),
-          },
-        ];
-
-        return {
-          stream: simulateReadableStream({
-            initialDelayInMs: 50,
-            chunkDelayInMs: 180,
-            chunks,
-          }),
-        };
-      }
-
       const activeDocId = getActiveDocumentId(prompt);
-
-      const boundedBlocksMatch = userText.match(
-        /^bounded read blocks \[([^\]]+)\] and insert after last "([^"]+)"/i,
-      );
-      if (boundedBlocksMatch) {
-        const requestedIds = boundedBlocksMatch[1]
-          .split(",")
-          .map((id) => id.trim())
-          .filter(Boolean);
-        const insertedText = boundedBlocksMatch[2];
-        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
-          prompt,
-          "read_document",
-        );
-        if (!readResult) {
-          return createToolStep("tool-read-bounded-blocks", "read_document", {
-            documentId: activeDocId,
-            blockIds: requestedIds,
-          });
-        }
-        const editResult = getToolResultSinceLastUser<{ ok: boolean; revision?: string }>(
-          prompt,
-          "edit_document",
-        );
-        if (!editResult) {
-          const lastBlock = readResult.blocks.at(-1);
-          return createToolStep("tool-edit-bounded-blocks", "edit_document", {
-            documentId: activeDocId,
-            baseRevision: readResult.revision,
-            operations: [
-              {
-                type: "insert_block",
-                index: (lastBlock?.index ?? 0) + 1,
-                blockType: "p",
-                text: insertedText,
-              },
-            ],
-          });
-        }
-        return createTextStep(
-          `BOUNDED_BLOCKS: ids=${readResult.blocks.map((b) => b.id).join(",")} indices=${readResult.blocks.map((b) => b.index).join(",")} missing=${(readResult.missingBlockIds ?? []).join(",")} total=${readResult.totalBlocks} truncated=${readResult.truncated === true} editOk=${editResult.ok}`,
-        );
-      }
-
-      const boundedRangeMatch = userText.match(
-        /^bounded read range (\d+)\s+(\d+) and replace "([^"]+)" with "([^"]+)"/i,
-      );
-      if (boundedRangeMatch) {
-        const startIndex = Number(boundedRangeMatch[1]);
-        const limit = Number(boundedRangeMatch[2]);
-        const target = boundedRangeMatch[3];
-        const replacement = boundedRangeMatch[4];
-        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
-          prompt,
-          "read_document",
-        );
-        if (!readResult) {
-          return createToolStep("tool-read-bounded-range", "read_document", {
-            documentId: activeDocId,
-            startIndex,
-            limit,
-          });
-        }
-        const editResult = getToolResultSinceLastUser<{ ok: boolean; revision?: string }>(
-          prompt,
-          "edit_document",
-        );
-        if (!editResult) {
-          const targetBlock = readResult.blocks.find((b) => b.text.includes(target));
-          return createToolStep("tool-edit-bounded-range", "edit_document", {
-            documentId: activeDocId,
-            baseRevision: readResult.revision,
-            operations: [
-              {
-                type: "replace_substring",
-                blockId: targetBlock?.id ?? "",
-                target,
-                replacement,
-              },
-            ],
-          });
-        }
-        return createTextStep(
-          `BOUNDED_RANGE: ids=${readResult.blocks.map((b) => b.id).join(",")} indices=${readResult.blocks.map((b) => b.index).join(",")} range=${readResult.range?.startIndex}-${readResult.range?.endIndex} total=${readResult.totalBlocks} truncated=${readResult.truncated === true} editOk=${editResult.ok}`,
-        );
-      }
 
       const multiArticleStep = mockMultiArticleStep(prompt, userText, activeDocId);
       if (multiArticleStep) return multiArticleStep;
@@ -1309,66 +890,6 @@ export function createMockAssistantModel() {
             '1. Replace "all point" with "all points".\n2. Replace "involved into" with "involved in".',
           );
         }
-      }
-
-      if (/leave parallel comments on every paragraph/i.test(userText)) {
-        const readResult = getToolResultSinceLastUser<ReadDocumentResult>(
-          prompt,
-          "read_document",
-        );
-        if (!readResult) {
-          return createToolStep("tool-read-document", "read_document", {
-            documentId: activeDocId,
-          });
-        }
-
-        const addResult = getToolResultSinceLastUser<{ ok: boolean }>(
-          prompt,
-          "add_comment",
-        );
-        if (!addResult) {
-          return createMultiToolStep(
-            readResult.blocks.map((block, index) => ({
-              toolCallId: `tool-add-comment-${index + 1}`,
-              toolName: "add_comment",
-              input: {
-                documentId: activeDocId,
-                blockId: block.id,
-                quotedText: block.text,
-                comment: `Parallel note ${index + 1}`,
-              },
-            })),
-          );
-        }
-
-        return createTextStep(
-          `Added ${readResult.blocks.length} parallel comments on the document.`,
-        );
-      }
-
-      if (/delete the first comment/i.test(userText)) {
-        const commentsResult = getToolResultSinceLastUser<ReadCommentsResult>(
-          prompt,
-          "read_comments",
-        );
-        if (!commentsResult) {
-          return createToolStep("tool-read-comments", "read_comments", {
-            documentId: activeDocId,
-          });
-        }
-
-        const deleteResult = getToolResultSinceLastUser<{ ok: boolean }>(
-          prompt,
-          "delete_comment",
-        );
-        if (!deleteResult && commentsResult.comments[0]) {
-          return createToolStep("tool-delete-comment", "delete_comment", {
-            documentId: activeDocId,
-            commentId: commentsResult.comments[0].id,
-          });
-        }
-
-        return createTextStep("Deleted the first comment from the document.");
       }
 
       const addCommentMatch = userText.match(

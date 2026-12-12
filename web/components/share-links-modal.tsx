@@ -40,8 +40,7 @@ export function ShareLinksModal({
   docId: string;
   docTitle: string;
   disabledReason?: string | null;
-  /** Flushes unsaved edits and returns the acknowledged server revision. */
-  onBeforeCreate?: () => Promise<string | undefined>;
+  onBeforeCreate?: () => Promise<void>;
   onOpenFeedbackPage?: () => void;
   onClose: () => void;
 }) {

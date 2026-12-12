@@ -10,7 +10,6 @@ import {
   getActiveSessionMessages,
   getFirstExchangeText,
   normalizePersistedChatSession,
-  normalizePersistedChatSessions,
   type PersistedChatSession,
   type PersistedChatSessions,
   type PersistedChatThread,
@@ -373,39 +372,25 @@ export function useMultiSessionPersistence({
 
     fetch(buildUrl(), { cache: "no-store" })
       .then((res) => (res.ok ? res.json() : null))
-      .then(
-        (
-          body: {
-            sessions?: unknown;
-            session?: unknown;
-            messages?: unknown;
-          } | null,
-        ) => {
-          if (cancelled || hasLocalMutationRef.current || !body) return;
+      .then((body: { sessions: PersistedChatSessions } | null) => {
+        if (cancelled || hasLocalMutationRef.current || !body) return;
 
-          const raw =
-            body.sessions !== undefined
-              ? body.sessions
-              : body.session !== undefined
-                ? body.session
-                : body.messages;
-          const fetched = normalizePersistedChatSessions(raw);
-          const fetchedJson = JSON.stringify(fetched);
-          if (fetchedJson === lastPersistedJsonRef.current) return;
+        const fetched = body.sessions;
+        const fetchedJson = JSON.stringify(fetched);
+        if (fetchedJson === lastPersistedJsonRef.current) return;
 
-          lastPersistedJsonRef.current = fetchedJson;
-          sessionsRef.current = fetched;
-          setSessionsState(fetched);
-          // Bump mount nonce for fetched tabs so useChatRuntime hydrates fresh data
-          setRemountNonceById((prev) => {
-            const next = { ...prev };
-            for (const thread of fetched.sessions) {
-              next[thread.id] = (next[thread.id] ?? 0) + 1;
-            }
-            return next;
-          });
-        },
-      )
+        lastPersistedJsonRef.current = fetchedJson;
+        sessionsRef.current = fetched;
+        setSessionsState(fetched);
+        // Bump mount nonce for fetched tabs so useChatRuntime hydrates fresh data
+        setRemountNonceById((prev) => {
+          const next = { ...prev };
+          for (const thread of fetched.sessions) {
+            next[thread.id] = (next[thread.id] ?? 0) + 1;
+          }
+          return next;
+        });
+      })
       .catch(() => {});
 
     return () => {

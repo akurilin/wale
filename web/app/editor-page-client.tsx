@@ -518,7 +518,6 @@ export function EditorPageClient({
     deleted,
     handleChange,
     save,
-    getRevision,
     syncFromServer,
     applyServerDoc,
     preserveDraft,
@@ -1229,8 +1228,7 @@ export function EditorPageClient({
   const handleBeforeCreateShareLink = useCallback(async () => {
     await waitForUploadsRef.current?.();
     await save();
-    return getRevision();
-  }, [getRevision, save]);
+  }, [save]);
 
   const [exportError, setExportError] = useState<string | null>(null);
   const handleExportHugo = useCallback(async () => {

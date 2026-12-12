@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { constants as http } from "node:http2";
 import { expect, test } from "@playwright/test";
+import type { UIMessage } from "ai";
 import { unzipSync } from "fflate";
 import { E2E_APP_URL } from "../e2e/helpers/env";
 import { createParagraphDocument, resetTestDatabase, seedDocument } from "../e2e/helpers/storage";
+import { createEmptyChatSessions } from "../lib/assistant/chat-session";
 import { getSessionCookieName } from "../lib/auth/session";
 import { json } from "./http";
 
@@ -72,7 +74,7 @@ test("save an article's checklist, Hugo metadata and model selection", async ({ 
 test("stream an assistant reply, title it and save the chat", async ({ request }) => {
   const { id } = await seedDocument();
   const prompt = "Show saved preferences";
-  const message = { id: "question", role: "user", parts: [{ type: "text", text: prompt }] };
+  const message: UIMessage = { id: "question", role: "user", parts: [{ type: "text", text: prompt }] };
   const reply = await request.post("/api/chat", {
     headers: { accept: "text/event-stream" },
     data: { document: { id }, messages: [message] },
@@ -82,9 +84,12 @@ test("stream an assistant reply, title it and save the chat", async ({ request }
   expect((await json(request.post("/api/chat/title", { data: { userText: prompt } }))).title).toBeTruthy();
 
   const url = "/api/files/messages?id=" + id;
+  const chats = createEmptyChatSessions();
   const session = { headId: message.id, messages: [{ parentId: null, message }] };
-  await json(request.put(url, { data: { session } }));
-  expect((await json(request.get(url))).session).toMatchObject(session);
+  chats.sessions[0].session = session;
+  await json(request.put(url, { data: { sessions: chats } }));
+  const { sessions } = await json(request.get(url));
+  expect(sessions.sessions[0].session).toEqual(session);
   expect(await json(request.delete(url))).toEqual({ ok: true });
 });
 

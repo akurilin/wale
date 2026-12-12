@@ -252,7 +252,6 @@ export function FeedbackPageClient({
     conflictError,
     handleChange,
     save,
-    getRevision,
     loadLatestFromConflict,
     keepLocalDraft,
   } = useDocumentSync({
@@ -291,11 +290,6 @@ export function FeedbackPageClient({
     },
     [backHref, router, save],
   );
-
-  const handleBeforeCreateShareLink = useCallback(async () => {
-    await save();
-    return getRevision();
-  }, [getRevision, save]);
 
   const handleRetrySave = useCallback(() => {
     void save().catch(() => {});
@@ -1701,7 +1695,7 @@ export function FeedbackPageClient({
               ? "Resolve the save conflict before creating a review link."
               : null
           }
-          onBeforeCreate={handleBeforeCreateShareLink}
+          onBeforeCreate={save}
           onClose={() => {
             setShareModalOpen(false);
             void fetchPayload(selectedReviewerId, false);

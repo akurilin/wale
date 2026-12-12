@@ -109,10 +109,6 @@ function normalizeTitle(title?: string): string {
   return trimmed && trimmed.length > 0 ? trimmed : "Untitled";
 }
 
-function serializeDoc(doc: unknown): string {
-  return JSON.stringify(doc, null, 2);
-}
-
 function toIsoString(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : String(value);
 }
@@ -473,11 +469,6 @@ export async function readDocumentTitleAndValue(
     doc: normalizeDocument(row.doc),
     deletedAt: row.deleted_at ? toIsoString(row.deleted_at) : null,
   };
-}
-
-/** Returns a document's Plate JSON as a pretty-printed string. */
-export async function readDocument(id: string): Promise<string> {
-  return serializeDoc(await readDocumentValue(id));
 }
 
 /** Returns a document's metadata (token usage, selected model). */
@@ -1032,17 +1023,6 @@ export async function writeDocumentChatSessions(
   });
 }
 
-/** Replaces a document's persisted AI chat session (single-session legacy helper). */
-export async function writeDocumentChatSession(
-  id: string,
-  session: PersistedChatSession,
-): Promise<void> {
-  await writeDocumentChatSessions(
-    id,
-    normalizePersistedChatSessions(session),
-  );
-}
-
 /** Lists recent saved revisions for an active document (newest first). */
 export async function listDocumentRevisions(
   id: string,
@@ -1140,66 +1120,6 @@ export type ExportableDocument = {
     updatedAt: string;
   }>;
 };
-
-/** Loads all active documents and their non-deleted comments for backup export. */
-export async function listDocumentsForExport(): Promise<ExportableDocument[]> {
-  const sql = getSql();
-
-  const docRows = await sql<
-    (DocumentRow & { created_at: Date | string; updated_at: Date | string })[]
-  >`
-    select id, title, doc, ${backupMetadata()} as meta, messages, created_at, updated_at
-    from documents
-    where deleted_at is null
-    order by created_at asc, id asc
-  `;
-
-  if (docRows.length === 0) return [];
-
-  const commentRows = await sql<
-    {
-      id: string;
-      document_id: string;
-      status: string;
-      quoted_text: string;
-      messages: unknown;
-      created_at: Date | string;
-      updated_at: Date | string;
-    }[]
-  >`
-    select c.id, c.document_id, c.status, c.quoted_text, c.messages, c.created_at, c.updated_at
-    from document_comments c
-    join documents d on d.id = c.document_id
-    where d.deleted_at is null
-      and c.status <> 'deleted'
-    order by c.created_at asc, c.id asc
-  `;
-
-  const commentsByDoc = new Map<string, ExportableDocument["comments"]>();
-  for (const row of commentRows) {
-    const list = commentsByDoc.get(row.document_id) ?? [];
-    list.push({
-      id: row.id,
-      status: row.status,
-      quotedText: row.quoted_text,
-      messages: row.messages,
-      createdAt: toIsoString(row.created_at),
-      updatedAt: toIsoString(row.updated_at),
-    });
-    commentsByDoc.set(row.document_id, list);
-  }
-
-  return docRows.map((row) => ({
-    id: row.id,
-    title: row.title,
-    doc: normalizeDocument(row.doc),
-    meta: row.meta,
-    messages: row.messages,
-    createdAt: toIsoString(row.created_at),
-    updatedAt: toIsoString(row.updated_at),
-    comments: commentsByDoc.get(row.id) ?? [],
-  }));
-}
 
 /** Lists active document IDs in creation order for streaming workspace backups. */
 export async function listActiveDocumentIdsForExport(): Promise<string[]> {

@@ -10,10 +10,9 @@ const MAX_SIDEBAR_MESSAGES = 20;
 const MAX_SIDEBAR_CONTEXT_CHARS = 6_000;
 
 /**
- * Heading delimiting the highlighted passage inside comment prompts. Exported
- * so the deterministic mock model stays in sync with the real prompt format.
+ * Heading delimiting the highlighted passage inside comment prompts.
  */
-export const HIGHLIGHTED_TEXT_HEADING = "Currently highlighted text:";
+const HIGHLIGHTED_TEXT_HEADING = "Currently highlighted text:";
 
 /**
  * Line inside `[Request context]` (and inline comment dynamic instructions)
@@ -62,33 +61,6 @@ export function appendRequestContextToUserMessage(
         ...message,
         content: [...message.content, suffixPart],
       };
-}
-
-/**
- * Appends a labeled request-only context block onto the final user message in
- * the model-facing message array without mutating the input array or persisted
- * chat history.
- */
-export function appendRequestContextToLastUserMessage(
-  messages: ReadonlyArray<ModelMessage>,
-  requestContext: string,
-): ModelMessage[] {
-  if (!requestContext) return [...messages];
-
-  let lastUserIndex = -1;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === "user") {
-      lastUserIndex = i;
-      break;
-    }
-  }
-  if (lastUserIndex === -1) return [...messages];
-
-  return messages.map((message, index) =>
-    index === lastUserIndex
-      ? appendRequestContextToUserMessage(message, requestContext)
-      : message,
-  );
 }
 
 /**

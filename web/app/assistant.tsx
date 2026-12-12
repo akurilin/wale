@@ -387,6 +387,7 @@ export const Assistant = ({
   onBeforeAssistantRun,
   onAssistantRunEnd,
   onAssistantRunningChange,
+  onAbandonReview,
   onDocumentToolComplete,
   onOpenSettings,
   usageIndicator,
@@ -404,6 +405,7 @@ export const Assistant = ({
   onBeforeAssistantRun?: (review: boolean) => void;
   onAssistantRunEnd?: () => void;
   onAssistantRunningChange?: (running: boolean) => void;
+  onAbandonReview: () => void;
   onDocumentToolComplete?: (completion: DocumentToolCompletion) => void;
   onOpenSettings?: () => void;
   /** Spend indicator shown beside the model toggle of the visible tab. */
@@ -643,22 +645,31 @@ export const Assistant = ({
     addSession();
   }, [activeThread.id, addSession, captureDraft]);
 
-  const handleCloseSession = useCallback(
+  const cancelSessionRun = useCallback(
     (sessionId: string) => {
-      dismissPromptForSession(sessionId);
+      // Closing or clearing a tab can unmount it before run completion.
+      // Other running tabs still need the shared review snapshot.
+      const running = runningSessionIdsRef.current;
+      if (running.size === 1 && running.has(sessionId)) onAbandonReview();
       const runtime = runtimesByIdRef.current.get(sessionId);
       try {
-        if (runtime?.thread.getState().isRunning) {
-          runtime.thread.cancelRun();
-        }
+        if (runtime?.thread.getState().isRunning) runtime.thread.cancelRun();
       } catch {
         // Ignore if inner thread is not bound
       }
+      handleRunningChange(sessionId, false);
+    },
+    [handleRunningChange, onAbandonReview],
+  );
+
+  const handleCloseSession = useCallback(
+    (sessionId: string) => {
+      dismissPromptForSession(sessionId);
+      cancelSessionRun(sessionId);
       if (sessionId !== activeThread.id) {
         captureDraft(activeThread.id);
       }
       draftsBySessionIdRef.current.delete(sessionId);
-      handleRunningChange(sessionId, false);
       closeSession(sessionId);
     },
     [
@@ -666,31 +677,22 @@ export const Assistant = ({
       captureDraft,
       closeSession,
       dismissPromptForSession,
-      handleRunningChange,
+      cancelSessionRun,
     ],
   );
 
   const handleResetActiveSession = useCallback(async () => {
     const targetId = activeThread.id;
     dismissPromptForSession(targetId);
-    const draftText = captureDraft(targetId);
-    const runtime = runtimesByIdRef.current.get(targetId);
-    try {
-      if (runtime?.thread.getState().isRunning) {
-        runtime.thread.cancelRun();
-      }
-    } catch {
-      // Ignore if inner thread is not bound
-    }
-    draftsBySessionIdRef.current.set(targetId, draftText);
-    handleRunningChange(targetId, false);
+    captureDraft(targetId);
+    cancelSessionRun(targetId);
     await clearSession(targetId);
   }, [
     activeThread.id,
     captureDraft,
     clearSession,
     dismissPromptForSession,
-    handleRunningChange,
+    cancelSessionRun,
   ]);
 
   const presenting = !!useContext(WalkthroughContext)?.active;

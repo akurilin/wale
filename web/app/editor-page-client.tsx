@@ -580,6 +580,12 @@ export function EditorPageClient({
     ]);
   }, [save, saveChecklist, saveHugo]);
 
+  const clearPendingReview = useCallback(() => {
+    reviewSnapshotRef.current = null;
+    reviewRequestedRef.current = false;
+    activeDocEditedRef.current = false;
+  }, []);
+
   const handleBeforeAssistantRun = useCallback(
     (review: boolean) => {
       if (review) {
@@ -731,9 +737,7 @@ export function EditorPageClient({
       if (isAssistantRunningRef.current) return;
       const baseDoc = reviewSnapshotRef.current;
       const shouldReview = reviewRequestedRef.current && activeDocEditedRef.current;
-      reviewSnapshotRef.current = null;
-      reviewRequestedRef.current = false;
-      activeDocEditedRef.current = false;
+      clearPendingReview();
       if (!shouldReview || !baseDoc || hasLocalEdits()) return;
 
       const nextSession = buildReviewSession(baseDoc, editor.children);
@@ -747,6 +751,7 @@ export function EditorPageClient({
     });
   }, [
     captureScrollAnchor,
+    clearPendingReview,
     editor,
     hasLocalEdits,
     refreshComments,
@@ -1182,12 +1187,10 @@ export function EditorPageClient({
     }
     hasReviewEditsRef.current = false;
     setReviewSession(null);
-    reviewSnapshotRef.current = null;
-    reviewRequestedRef.current = false;
-    activeDocEditedRef.current = false;
+    clearPendingReview();
     flushScrollMemory();
     return true;
-  }, [applyReviewedDocument, deleted, flushScrollMemory, reviewState, saveArticle]);
+  }, [applyReviewedDocument, clearPendingReview, deleted, flushScrollMemory, reviewState, saveArticle]);
 
   const handleSelectDoc = useCallback(
     async (targetId: string | null) => {
@@ -1294,11 +1297,10 @@ export function EditorPageClient({
   const handleRestoredRevision = useCallback(
     (doc: Value, revision: string) => {
       setReviewSession(null);
-      reviewSnapshotRef.current = null;
-      reviewRequestedRef.current = false;
+      clearPendingReview();
       applyServerDoc(doc, revision, { broadcast: true, source: "restore" });
     },
-    [applyServerDoc],
+    [applyServerDoc, clearPendingReview],
   );
 
   const openCommentIds = useMemo(
@@ -1692,6 +1694,7 @@ export function EditorPageClient({
               onBeforeAssistantRun={handleBeforeAssistantRun}
               onAssistantRunEnd={handleAssistantRunEnd}
               onAssistantRunningChange={handleAssistantRunningChange}
+              onAbandonReview={clearPendingReview}
               onDocumentToolComplete={handleAssistantDocumentToolComplete}
               prompt={assistantPrompt}
               onPromptSent={handleAssistantPromptSent}
